@@ -1,0 +1,2 @@
+-keep class com.firesahc.xposed.godmodepro.inject.ModuleEntry { *; }
+-dontwarn de.robv.android.xposed.**
