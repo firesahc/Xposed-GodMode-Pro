@@ -1,0 +1,177 @@
+"""Run from a full checkout. --smoke only exercises a stock, non-injected emulator."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import time
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = "com.firesahc.xposed.godmodepro"
+HOST = APP + ".testtarget"
+ENTRY = APP + ".inject.ModuleEntry"
+WIN = os.name == "nt"
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def run(*args, timeout=60):
+    result = subprocess.run(args, stdout=subprocess.PIPE, encoding="utf-8", errors="replace",
+                            check=True, timeout=timeout)
+    return result.stdout.strip()
+
+
+def sdk_path():
+    properties = ROOT / "local.properties"
+    if properties.is_file():
+        sdk = re.search(r"^sdk\.dir\s*=\s*(.+)$", properties.read_text("utf-8"), re.M)
+        if sdk:
+            return Path(sdk[1].strip().replace(r"\:", ":").replace("\\\\", "\\"))
+    return Path(os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT") or ".")
+
+
+def check_imports():
+    base = Path("app/src/main/java")
+    for source in base.rglob("*.java"):
+        code = source.read_text("utf-8")
+        path = source.relative_to(base).as_posix()
+        relative = path.removeprefix(APP.replace(".", "/") + "/")
+        if not relative.startswith(("inject/", "platform/xposed/")):
+            require(not re.search(r"^\s*import\s+(?:static\s+)?de\.robv\.android\.xposed\.", code, re.M),
+                    f"Xposed imports must stay inside inject/ or platform/xposed/: {source}")
+        if relative.startswith("rule/"):
+            require(not re.search(r"^\s*import\s+(?:static\s+)?(?:android|androidx)\.", code, re.M),
+                    f"Rule model must stay platform independent: {source}")
+
+
+def versions():
+    require(run("git", "rev-parse", "--is-shallow-repository") == "false", "Need full Git history")
+    count = int(run("git", "rev-list", "--count", "HEAD"))
+    source = Path("app/build.gradle.kts").read_text("utf-8")
+    match = re.search(r'(?m)^val versionBaseline\s*=\s*"([^"]+)"', source)
+    require(match, "Missing version baseline")
+    baseline = match[1]
+    tags = run("git", "tag", "--points-at", "HEAD", "--list", "v*").splitlines()
+    if tags and not run("git", "status", "--porcelain"):
+        tag = run("git", "describe", "--exact-match", "--tags", "--match", "v*", "HEAD")
+        require(tag == "v" + baseline, f"Tag {tag} disagrees with baseline {baseline}")
+        return count, re.escape(baseline)
+    return count, re.escape(baseline) + r"-dev-\d{8}\.\d{4}"
+
+
+def dex_classes(data):
+    # Read DEX class_defs, not strings: a compileOnly type can still be referenced.
+    strings, _, types = struct.unpack_from("<III", data, 60)
+    count, offset = struct.unpack_from("<II", data, 96)
+    for pos in range(offset, offset + count * 32, 32):
+        index = struct.unpack_from("<I", data, pos)[0]
+        name = struct.unpack_from("<I", data, types + index * 4)[0]
+        start = struct.unpack_from("<I", data, strings + name * 4)[0]
+        while data[start] & 0x80:
+            start += 1
+        yield data[start + 1:data.index(b"\0", start + 1)]
+
+
+def check_module(apk):
+    with zipfile.ZipFile(apk) as archive:
+        classes = {item for filename in archive.namelist() if re.fullmatch(r"classes\d*\.dex", filename)
+                   for item in dex_classes(archive.read(filename))}
+        require(classes, f"No classes in {apk}")
+        for prefix in ("de.robv.android.xposed", HOST):
+            path = ("L" + prefix.replace(".", "/") + "/").encode()
+            require(not any(c.startswith(path) for c in classes), f"Packaged {prefix} in {apk}")
+        if Path("app/src/main/assets/xposed_init").exists():
+            require(archive.read("assets/xposed_init").decode().strip() == ENTRY, "Invalid Xposed entry")
+            require(("L" + ENTRY.replace(".", "/") + ";").encode() in classes,
+                    f"Missing Xposed entry class in {apk}")
+
+
+def artifact(sdk, module, variant, package, version=None):
+    folder = Path(module, "build/outputs/apk", variant)
+    meta = json.loads((folder / "output-metadata.json").read_text("utf-8"))
+    require(meta["applicationId"] == package, f"Wrong application in {folder}")
+    element, = meta["elements"]
+    apk = folder / element["outputFile"]
+    require(apk.is_file() and apk.resolve().parent == folder.resolve(), f"Invalid APK path: {apk}")
+    badging = run(sdk / "build-tools/36.0.0" / ("aapt.exe" if WIN else "aapt"), "dump", "badging", apk)
+    fields = dict(re.findall(r"(\w+)='([^']*)'", badging.splitlines()[0]))
+    require(fields["name"] == package, f"Wrong package in {apk}")
+    if version:
+        count, pattern = version
+        name = fields["versionName"]
+        require(count == int(fields["versionCode"]) == element["versionCode"], f"Wrong versionCode: {apk}")
+        require(name == element["versionName"] and re.fullmatch(pattern, name), f"Wrong versionName: {apk}")
+        filename = f"GodMode-Pro-v{name}-{variant}"
+        suffixes = (".apk", "-unsigned.apk") if variant == "release" else (".apk",)
+        require(apk.name in [filename + suffix for suffix in suffixes], f"Unexpected APK name: {apk}")
+        check_module(apk)
+    print(f"Verified {package} · {apk.name}")
+    return apk
+
+
+def smoke(sdk, apks):
+    adb = sdk / "platform-tools" / ("adb.exe" if WIN else "adb")
+    require(run(adb, "shell", "getprop", "ro.kernel.qemu") == "1",
+            "Smoke installs debug APKs on an emulator only. Select one via ANDROID_SERIAL.")
+    print("Stock emulator, API", run(adb, "shell", "getprop", "ro.build.version.sdk"))
+    for apk in apks:
+        print(run(adb, "install", "-r", "-t", apk))
+    for package, activity in ((APP, ".manager.MainActivity"), (HOST, ".MainActivity")):
+        component = f"{package}/{activity}"
+        print(run(adb, "shell", "am", "start", "-W", "-n", component))
+        for _ in range(30):
+            dump = run(adb, "shell", "dumpsys", "activity", "activities")
+            if any("resumedactivity" in line.lower() and component in line for line in dump.splitlines()):
+                print("RESUMED", component)
+                break
+            time.sleep(0.25)
+        else:
+            raise SystemExit(f"Foreground precondition failed: {component}")
+    report = Path("test-target/build/reports")
+    report.mkdir(parents=True, exist_ok=True)
+    result = run(adb, "shell", "am", "instrument", "-w", "-e", "class",
+                 HOST + ".HostSmokeTest#testIndependentWindows",
+                 HOST + ".test/android.test.InstrumentationTestRunner", timeout=120)
+    (report / "host-smoke.txt").write_text(result, encoding="utf-8")
+    print(result)
+    require(re.search(r"(?m)^OK \(1 tests?\)\s*$", result), "Host smoke did not pass")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sdk", type=Path, default=sdk_path())
+    parser.add_argument("--skip-build", action="store_true", help="Inspect existing APKs only")
+    parser.add_argument("--smoke", action="store_true", help="Install APKs on a stock emulator and run smoke")
+    args = parser.parse_args()
+    sdk = args.sdk.resolve()
+    os.chdir(ROOT)
+    check_imports()
+    version = versions()
+    if not args.skip_build:
+        env = dict(os.environ, ANDROID_HOME=str(sdk))
+        subprocess.run(["gradlew.bat" if WIN else "./gradlew",
+                        ":app:testDebugUnitTest", ":app:lintDebug", ":test-target:lintDebug",
+                        ":app:assembleDebug", ":app:assembleRelease",
+                        ":test-target:assembleDebug", ":test-target:assembleDebugAndroidTest"],
+                       env=env, check=True)
+    app = artifact(sdk, "app", "debug", APP, version)
+    artifact(sdk, "app", "release", APP, version)
+    host = artifact(sdk, "test-target", "debug", HOST)
+    tests = artifact(sdk, "test-target", "androidTest/debug", HOST + ".test")
+    if args.smoke:
+        smoke(sdk, [app, host, tests])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

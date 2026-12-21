@@ -1,58 +1,24 @@
-# Xposed-GodMode 文档导航
+# GodMode Pro 工程约定
 
-本文档目录是当前架构和验证合同的入口。代码、测试或旧审计结论与这里的
-合同不一致时，先更新对应的符合性记录，再决定是否修改实现。
+本页是重构分支的设计入口。[旧项目文档](history/README.md) 仅用于追踪历史合同。实际验证结果单独记在 [验证记录](verification.md)。
 
-## 当前合同
+## 边界
 
-- [6.10 IPC 与权威边界](6.10-ipc-authority.md)：当前 `6.10.0` 的唯一跨进程
-  合同。system_server 是规则、图片、配置和日志的写入权威；客户端只通过
-  `IRuleService` 访问它。
-- [ADR-0002：6.10 IPC 与写入权威](adr/0002-6-10-ipc-authority.md)：记录
-  descriptor 硬切、租约、快照校验、持久化顺序、恢复语义和权威撤销账本。
-- [ADR-0001：RuleRecord 内部组件](adr/0001-rule-record-wire-components.md)：
-  记录 RuleRecord 的内部拆分，但不改变 JSON、Parcelable、ZIP V1 或匹配结果。
-- [架构边界准则](architecture-boundary.md)：6.11.0 后重构沉淀的评审执行标准
-  （依赖方向、状态所有权、职责归属与可 grep 验证口径）。
-  只约束边界，不定义 wire/IPC/匹配语义；与上述合同冲突时以合同为准。
-- `scripts/verify-architecture-boundary.ps1`：检查 Editor/Runtime、control/backup
-  和 Xposed 平台适配边界；CI build job 会在稳定性合同门禁之后显式运行它。
-- [全项目设备测试规则](device-test-rules.md)：规定所有版本和测试目标的前台
-  Activity 唤起、持久化日志目录核对以及设备证据记录顺序。
+- `:app` 生成一个模块 APK。管理进程拥有管理界面、浮窗、通知、磁贴和应用私有数据库。
+- `system_server` 中的 Authority 负责目标登记、调用方校验、会话授权、规则提交顺序和快照分发。系统和宿主主线程不等待磁盘与远程 IPC。
+- 目标进程拥有 WindowSession、真实 View、匹配执行和临时选择。只传输规则和必要的选择摘要。业务层不引用 Xposed API，框架接口限于 inject 和 platform/xposed。
+- `:test-target` 是普通 Android 应用。独立创建窗口，不知道模块是否存在，不直接调用模块接口。
 
-## 历史合同
+## 生命周期
 
-- [6.9 稳定版本台账](6.9-stabilization.md) 只描述 `codex/6.9-stabilization`
-  的历史基线和证据，不约束当前 `6.10.0` 的 IPC。文中出现的“旧 AIDL 冻结”
-  仅表示 6.9 发布时的合同；6.10 已删除旧 AIDL，不提供双协议 fallback。
+每个根 View 的一次挂载只产生一个窗口会话。焦点和宿主 Activity 都不能单独标识窗口。不同来源补充同一窗口的信息，卸载时解除监听、效果和临时引用。规则含稳定特征，不能持久化会话编号或 View 对象。证据不足就放行。撤销关闭规则只影响下一次展示。
 
-## 验证
+每次只允许一个编辑目标。工具栏失联、目标切换和授权撤销时清除临时效果并恢复交互。正式保存或撤销必须经存储确认后再分发。读取失败不能当作空规则库。
 
-`scripts/verify-stabilization.ps1` 是静态合同门禁，检查生产代码没有旧 AIDL、
-裸 SharedMemory 快照、Binder Bitmap 传输、世界可写权限或 7.0 规则模型。
-它不能替代真实设备验证。发布候选还必须保留 JVM、AndroidTest、注入、Binder
-死亡重连、SELinux/owner、ROM Hook、Recycler 快速复用和图片迟到回调证据。
+## 验收
 
-libxservicemanager 子模块指针自 `abd9f62` 起恢复常规更新，门禁不再将其
-与 v6.8.0 基线比较（该断言在分叉后恒红已无守门价值）；子模块变更仍随
-主仓库提交统一评审。
-
-## 不变项
-
-6.10 不迁移规则，也不引入新的规则语义。以下内容必须由 golden 测试锁定：
-
-- RuleRecord 扁平 JSON 字段和 Parcelable 槽位；
-- ZIP V1 备份布局和现有图片路径；
-- 当前 matcher 的匹配结果以及 effect 的应用/撤销含义。
-
-## 编辑会话
-
-6.10 的编辑开关是全局许可，不采用单目标会话。开启后，各注入目标只能修改调用 UID
-所拥有的自身包；管理端可以直接管理任意合法包。备份和恢复要求编辑关闭，并在维护租约
-期间阻止所有 mutation。该决定只约束授权与并发，不改变规则匹配或动作含义。
-
-注入编辑器的撤销状态由 system_server 中的有界内存账本唯一持有。客户端只投影
-`depth`、`historyRevision` 和 `topSequence`，不保存可回放规则或图片；历史绑定目标
-进程 owner、调用 UID、包名和 edit revision，编辑关闭、owner 死亡或 system_server
-重启即失效。撤销通过 Repository 的权威逆事务发布新 generation，再由既有
-`Observer -> RuleDiff -> ViewController` 链路恢复界面。
+1. 本地运行 `python scripts/verify.py`。无注入的独立模拟器才使用 `--smoke`。记录 Git 提交、APK 实际版本与脚本结果。
+2. 真机记录设备构建、框架版本及作用域。首测只启用新模块及自有宿主与系统框架。设备亮屏解锁，按用例通过普通 adb 启动测试宿主并确认 RESUMED。串行执行。若无法进入前台，应记录环境失败。
+3. 使用相同布局、不同标题的更新提示与删除确认作为对照。重复验证无焦点 PopupWindow、延迟标题、旋转、同时多窗、同名元素、预览取消、保存与撤销。记录首帧、标题、规则版本、关闭次数及底层按钮是否可用。
+4. 分别验证编辑退出、目标重启、管理进程回收、设备重启首次解锁且不打开管理 UI。核对规则加载、切换进程后的旧命令隔离和失联后宿主可用性。默认保留所有用户数据，仅使用隔离测试数据验证清除行为。
+5. 构建、模拟器和真机结果分别记录。发现误关、越权、数据损坏或残留触摸拦截时应先停用模块、恢复宿主，再排查并重测。
