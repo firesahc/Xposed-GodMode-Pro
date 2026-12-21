@@ -1,0 +1,102 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/dashboard"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipToPadding="false"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="18dp">
+
+        <TextView
+            android:id="@+id/process"
+            style="@style/Label"
+            android:text="@string/process"
+            android:textColor="#0D766B"
+            android:textStyle="bold" />
+
+        <TextView
+            style="@style/Label.Heading"
+            android:text="@string/title"
+            android:textSize="30sp" />
+
+        <TextView
+            android:id="@+id/summary"
+            style="@style/Label"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/latest"
+            style="@style/Label"
+            android:accessibilityLiveRegion="polite"
+            android:text="@string/idle" />
+
+        <LinearLayout style="@style/Panel">
+            <TextView style="@style/Label.Heading" android:text="@string/dialog" />
+            <TextView style="@style/Label" android:text="@string/dialog_hint" />
+
+            <CheckBox
+                android:id="@+id/delay"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/delay" />
+
+            <LinearLayout style="@style/Row" android:layout_marginTop="0dp">
+                <Button android:id="@+id/update" style="@style/Action" android:text="@string/update" />
+                <Button android:id="@+id/delete" style="@style/Action.Second" android:text="@string/delete" />
+            </LinearLayout>
+            <LinearLayout style="@style/Row">
+                <Button android:id="@+id/custom_update" style="@style/Action" android:text="@string/custom_update" />
+                <Button android:id="@+id/custom_delete" style="@style/Action.Second" android:text="@string/custom_delete" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout style="@style/Panel">
+            <TextView style="@style/Label.Heading" android:text="@string/popup" />
+            <TextView style="@style/Label" android:text="@string/popup_hint" />
+
+            <CheckBox
+                android:id="@+id/focusable"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/popup_focus" />
+
+            <LinearLayout style="@style/Row" android:layout_marginTop="0dp">
+                <Button android:id="@+id/popup_update" style="@style/Action" android:text="@string/update" />
+                <Button android:id="@+id/popup_delete" style="@style/Action.Second" android:text="@string/delete" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout style="@style/Panel">
+            <TextView style="@style/Label.Heading" android:text="@string/elements" />
+            <TextView style="@style/Label" android:text="@string/elements_hint" />
+
+            <LinearLayout style="@style/Row">
+                <Button android:id="@+id/sample_left" style="@style/Action" android:text="@string/sample" />
+                <Button android:id="@+id/sample_right" style="@style/Action.Second" android:text="@string/sample" />
+            </LinearLayout>
+
+            <TextView android:id="@+id/clicks" style="@style/Label"
+                android:layout_marginTop="10dp" android:textColor="#0D766B" />
+            <LinearLayout style="@style/Row">
+                <Button android:id="@+id/hide_left" style="@style/Action" android:text="@string/cycle" />
+                <Button android:id="@+id/reset_left" style="@style/Action.Second" android:text="@string/reset" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout style="@style/Panel">
+            <TextView style="@style/Label.Heading" android:text="@string/lifecycle" />
+            <TextView style="@style/Label" android:text="@string/lifecycle_hint" />
+            <LinearLayout style="@style/Row">
+                <Button android:id="@+id/rebuild" style="@style/Action" android:text="@string/recreate" />
+                <Button android:id="@+id/switch_target" style="@style/Action.Second" android:text="@string/launch" />
+            </LinearLayout>
+        </LinearLayout>
+
+    </LinearLayout>
+</ScrollView>

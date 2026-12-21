@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">GodMode 测试宿主</string>
+    <string name="process">TEST TARGET　/　主进程</string>
+    <string name="title">窗口测试台</string>
+    <string name="dialog">对话框 · Dialog</string>
+    <string name="dialog_hint">两个窗口只有标题不同。屏蔽更新提示后，删除确认仍应显示。</string>
+    <string name="update">发现新版本</string>
+    <string name="delete">确认删除</string>
+    <string name="loading">正在载入…</string>
+    <string name="delay">所有弹窗延迟 1 秒显示标题</string>
+    <string name="dialog_detail">点击“关闭”可检查底层页面是否仍能操作。此示例不会执行真实操作。</string>
+    <string name="close">关闭</string>
+    <string name="elements">同名元素</string>
+    <string name="elements_hint">只屏蔽一个按钮。另一个按钮应保持可见，点击时下方计数增加。</string>
+    <string name="sample">点击测试</string>
+    <string name="clicks">左侧 %1$d 次　·　右侧 %2$d 次</string>
+    <string name="summary">窗口创建 %1$d　　关闭回调 %2$d</string>
+    <string name="idle">等待操作</string>
+    <string name="created">#%1$d 已创建 · %2$s</string>
+    <string name="dismissed">#%1$d 已关闭 · %2$s</string>
+    <string name="secondary">TEST TARGET　/　独立进程 :secondary</string>
+    <string name="custom_update">自定义 · 更新</string>
+    <string name="custom_delete">自定义 · 删除</string>
+    <string name="custom_detail">自定义对话框。两种提示共用同一份布局。</string>
+    <string name="popup">浮窗 · PopupWindow</string>
+    <string name="popup_hint">默认不获取焦点。打开浮窗后，可以在浮窗内再打开一个对话框。</string>
+    <string name="popup_focus">浮窗获取焦点</string>
+    <string name="popup_detail">原生浮窗。可叠加一个删除确认对话框。</string>
+    <string name="popup_dialog">叠加对话框</string>
+    <string name="lifecycle">生命周期</string>
+    <string name="lifecycle_hint">切换到同一应用的另一个进程，检查选择和授权是否随目标切换。</string>
+    <string name="recreate">重建页面</string>
+    <string name="launch">打开独立进程</string>
+    <string name="finish">返回主进程</string>
+    <string name="reset">重设左侧可见</string>
+    <string name="cycle">隐藏左侧</string>
+</resources>

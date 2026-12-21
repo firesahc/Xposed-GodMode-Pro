@@ -20,4 +20,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "GodModePro"
-include(":app")
+include(":app", ":test-target")
