@@ -1,6 +1,11 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:locale="zh">
     <string name="general">通用</string>
-    <string name="master">上帝模式</string>
+    <string name="master">启用编辑</string>
+    <string name="master_off">关闭编辑不影响已有规则</string>
+    <string name="master_overlay">请在设置中允许显示悬浮窗</string>
+    <string name="master_shortcut">通过磁贴或通知打开工具栏</string>
+    <string name="master_tile">通过控制中心的「界面编辑」磁贴打开工具栏</string>
+    <string name="shortcut_hint">仅在启用编辑且允许通知时显示</string>
     <string name="guide">使用指南</string>
     <string name="about">关于</string>
     <string name="settings">设置</string>
@@ -8,7 +13,7 @@
     <string name="search_apps">搜索应用名称或包名</string>
     <string name="app_rules">应用规则</string>
     <string name="no_rules">暂无规则</string>
-    <string name="no_rules_hint">开启上帝模式后即可创建规则</string>
+    <string name="no_rules_hint">使用编辑工具栏选择弹窗或控件，保存为规则</string>
     <string name="no_match">没有匹配的应用</string>
     <string name="rule_count">%1$d 条规则，已启用 %2$d 条</string>
     <string name="rule_details">规则详情</string>

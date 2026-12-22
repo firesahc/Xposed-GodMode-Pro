@@ -113,21 +113,22 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
             else if (model.apps == null || model.saving) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         when (page) {
-            Page.SETTINGS -> SettingsContent(activity, activity.online, activity.shortcut,
+            Page.SETTINGS -> SettingsContent(activity, activity.shortcut,
                 activity.overlay, activity.notificationsAllowed)
             Page.GUIDE -> GuideContent()
             Page.ABOUT -> AboutContent()
             Page.HOME -> LazyColumn(state = homeScroll) {
                 if (!search) {
-                    if (activity.online == -1) item {
-                        Preference(stringResource(R.string.disconnected), stringResource(R.string.disconnected_hint)) {
-                            page = Page.SETTINGS
-                        }
-                        Divider()
-                    }
                     item {
                         Section(stringResource(R.string.general))
-                        Toggle(stringResource(R.string.master), activity.active, onChange = activity::toggleEditor)
+                        val summary = when {
+                            !activity.editingEnabled -> R.string.master_off
+                            !activity.overlay -> R.string.master_overlay
+                            activity.notificationsAllowed && activity.shortcut -> R.string.master_shortcut
+                            else -> R.string.master_tile
+                        }
+                        Toggle(stringResource(R.string.master), activity.editingEnabled,
+                            summary = stringResource(summary), onChange = activity::updateEditorPermission)
                         Preference(stringResource(R.string.guide)) { page = Page.GUIDE }
                         Preference(stringResource(R.string.about)) { page = Page.ABOUT }
                         Divider()

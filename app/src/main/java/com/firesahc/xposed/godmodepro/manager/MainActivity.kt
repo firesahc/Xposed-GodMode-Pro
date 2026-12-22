@@ -15,28 +15,22 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.*
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import com.firesahc.xposed.godmodepro.R
-import com.firesahc.xposed.godmodepro.ipc.ControlClient
 import com.firesahc.xposed.godmodepro.manager.overlay.EditorService
-import kotlinx.coroutines.*
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<ManagerModel>()
-    var online by mutableStateOf<Int?>(null)
-        private set
     var overlay by mutableStateOf(false)
         private set
     var notificationsAllowed by mutableStateOf(false)
         private set
     var shortcut by mutableStateOf(false)
         private set
-    var active by mutableStateOf(false)
+    var editingEnabled by mutableStateOf(false)
         private set
 
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        EditorService.refreshEntries(this)
         refresh()
     }
 
@@ -45,34 +39,26 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         refresh()
         setContent { ManagerScreen(this, model) }
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                model.reload()
-                while (isActive) {
-                    refresh()
-                    online = withContext(Dispatchers.IO) {
-                        try {
-                            ControlClient(applicationContext).use { it.targets().size }
-                        } catch (_: Exception) { -1 }
-                    }
-                    delay(3000)
-                }
-            }
-        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+        EditorService.refreshEntries(this)
+        model.reload()
     }
 
     private fun refresh() {
         overlay = Settings.canDrawOverlays(this)
         notificationsAllowed = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-        shortcut = notificationsAllowed && EditorService.shortcutEnabled(this)
-        active = EditorService.active()
+        shortcut = EditorService.shortcutEnabled(this)
+        editingEnabled = EditorService.enabled(this)
     }
 
-    fun toggleEditor(enabled: Boolean) {
-        if (enabled == EditorService.active()) return refresh()
-        if (enabled && !Settings.canDrawOverlays(this)) return overlaySettings()
-        if (!EditorService.toggle(this)) Toast.makeText(this, R.string.access_error, Toast.LENGTH_LONG).show()
-        lifecycleScope.launch { delay(300); refresh() }
+    fun updateEditorPermission(enabled: Boolean) {
+        EditorService.setEnabled(this, enabled)
+        refresh()
+        if (enabled && !overlay) overlaySettings()
     }
 
     fun updateShortcut(enabled: Boolean) {

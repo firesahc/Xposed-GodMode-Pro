@@ -25,7 +25,7 @@ final class TargetEntry extends ITarget.Stub {
     private final Application app;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final WindowRuntime runtime;
-    private final TargetEditor editor;
+    private TargetEditor editor; // Main thread only, scoped to one editing grant.
     private final ScheduledExecutorService connection = Executors.newSingleThreadScheduledExecutor(
             r -> new Thread(r, "GodModePro-connect"));
     private IAuthority connected;
@@ -44,7 +44,6 @@ final class TargetEntry extends ITarget.Stub {
     private TargetEntry(Application app) {
         this.app = app;
         runtime = new WindowRuntime(app);
-        editor = new TargetEditor(runtime);
     }
 
     private void connect(int attempt) {
@@ -82,7 +81,10 @@ final class TargetEntry extends ITarget.Stub {
         main.removeCallbacks(expire);
         grant = null;
         controller = -1;
-        try { editor.reset(); }
+        TargetEditor previous = editor;
+        editor = null;
+        if (previous == null) return;
+        try { previous.reset(); }
         catch (RuntimeException failure) { Log.w("GodModePro", "Could not clear selection", failure); }
     }
 
@@ -108,6 +110,7 @@ final class TargetEntry extends ITarget.Stub {
                     throw new SecurityException();
                 main.removeCallbacks(expire);
                 main.postDelayed(expire, 8000);
+                if (editor == null) editor = new TargetEditor(runtime);
                 if ("capture".equals(action)) answer.putString("rule", editor.capture());
                 else if ("reset".equals(action)) {
                     editor.reset();

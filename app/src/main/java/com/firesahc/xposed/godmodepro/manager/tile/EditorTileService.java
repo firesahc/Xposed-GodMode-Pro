@@ -20,19 +20,29 @@ public final class EditorTileService extends TileService {
         Tile tile = getQsTile();
         if (tile == null) return;
         tile.setLabel(getString(R.string.tile_label));
-        tile.setState(EditorService.active() ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+        tile.setState(!EditorService.enabled(this) ? Tile.STATE_UNAVAILABLE
+                : EditorService.active() ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         tile.updateTile();
     }
 
     @Override public void onClick() {
         super.onClick();
-        if (isLocked()) unlockAndRun(this::toggle);
-        else toggle();
+        if (!EditorService.enabled(this)) {
+            update();
+            return;
+        }
+        long generation = EditorService.generation(this);
+        if (isLocked()) unlockAndRun(() -> toggle(generation));
+        else toggle(generation);
     }
 
     @SuppressWarnings("deprecation")
-    private void toggle() {
-        if (EditorService.toggle(this)) {
+    private void toggle(long generation) {
+        if (!EditorService.enabled(this) || generation != EditorService.generation(this)) {
+            update();
+            return;
+        }
+        if (EditorService.toggle(this, generation)) {
             update();
             return;
         }

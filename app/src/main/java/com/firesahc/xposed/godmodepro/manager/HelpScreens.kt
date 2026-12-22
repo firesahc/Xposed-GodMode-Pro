@@ -14,6 +14,7 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -21,15 +22,24 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.firesahc.xposed.godmodepro.R
+import com.firesahc.xposed.godmodepro.ipc.ControlClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsContent(
     activity: MainActivity,
-    online: Int?,
     shortcut: Boolean,
     overlay: Boolean,
     notifications: Boolean
 ) {
+    val online = produceState<Int?>(initialValue = null) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                ControlClient(activity.applicationContext).use { it.targets().size }
+            } catch (_: Exception) { -1 }
+        }
+    }.value
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         Section(stringResource(R.string.status_label))
         when {
@@ -57,8 +67,9 @@ fun SettingsContent(
         )
         Toggle(
             stringResource(R.string.shortcut),
-            checked = notifications && shortcut,
-            enabled = notifications,
+            checked = shortcut,
+            enabled = notifications || shortcut,
+            summary = stringResource(R.string.shortcut_hint),
             onChange = activity::updateShortcut
         )
     }

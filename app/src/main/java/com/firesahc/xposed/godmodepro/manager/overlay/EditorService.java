@@ -9,6 +9,7 @@ import android.app.Service;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
@@ -27,13 +28,16 @@ import com.firesahc.xposed.godmodepro.ipc.ControlClient;
 import com.firesahc.xposed.godmodepro.manager.MainActivity;
 import com.firesahc.xposed.godmodepro.manager.tile.EditorTileService;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /** Lives only while editing. The foreground notification is independent of the rule store. */
 public final class EditorService extends Service {
     private static final String CHANNEL = "editor";
+    private static final String GENERATION = "generation";
     private static final String STOP = "stop";
     private static final long POLL_MS = 1_000;
     private static final long STALL_MS = 6_000;
@@ -47,12 +51,47 @@ public final class EditorService extends Service {
     private int revision;
     private long pendingSince;
     private long lastTouch;
-    private boolean ending;
+    private volatile boolean ending;
+    private final List<Future<?>> jobs = new ArrayList<>();
+    private long generation;
 
     public static boolean active() { return running; }
 
-    public static boolean toggle(Context context) {
-        Intent service = new Intent(context, EditorService.class);
+    private static SharedPreferences preferences(Context context) {
+        return context.getSharedPreferences(CHANNEL, MODE_PRIVATE);
+    }
+
+    private static EditorAccess access(Context context) {
+        var prefs = preferences(context);
+        return new EditorAccess(prefs.getBoolean("enabled", false), prefs.getBoolean("shortcut", false),
+                prefs.getLong(GENERATION, 0));
+    }
+
+    public static boolean enabled(Context context) { return access(context).enabled(); }
+
+    public static void setEnabled(Context context, boolean allowed) {
+        EditorAccess next = access(context).withEnabled(allowed);
+        preferences(context).edit().putBoolean("enabled", allowed)
+                .putLong(GENERATION, next.generation()).apply();
+        // Publish the gate before stopping: onDestroy must not recreate the shortcut.
+        if (!allowed) context.stopService(new Intent(context, EditorService.class));
+        refreshEntries(context);
+    }
+
+    public static void refreshEntries(Context context) {
+        updateShortcut(context);
+        refreshTile(context);
+    }
+
+    public static long generation(Context context) { return access(context).generation(); }
+
+    private static Intent startIntent(Context context, String source, long generation) {
+        return new Intent(context, EditorService.class).setAction(source).putExtra(GENERATION, generation);
+    }
+
+    public static boolean toggle(Context context, long generation) {
+        if (!access(context).accepts(EditorAccess.TILE, generation)) return false;
+        Intent service = startIntent(context, EditorAccess.TILE, generation);
         try {
             if (active()) return context.stopService(service);
             if (!Settings.canDrawOverlays(context)) return false;
@@ -67,14 +106,18 @@ public final class EditorService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         if (intent == null || STOP.equals(intent.getAction())) {
             finish(0);
+        } else if (!access(this).accepts(intent.getAction(), intent.getLongExtra(GENERATION, -1))) {
+            // A delayed tap must neither start a service nor tear down a newer session.
+            if (window == null || !enabled(this)) finish(0);
         } else if (window == null && !ending) {
+            generation = intent.getLongExtra(GENERATION, -1);
             try {
                 foreground();
                 if (!Settings.canDrawOverlays(this)) throw new SecurityException();
                 window = new EditorWindow(this);
                 window.show();
                 running = true;
-                refreshTile();
+                refreshTile(this);
                 lastTouch = SystemClock.elapsedRealtime();
                 updateShortcut(this);
                 // The overlay becomes attached on the next window traversal.
@@ -88,26 +131,28 @@ public final class EditorService extends Service {
     }
 
     public static boolean shortcutEnabled(Context context) {
-        return context.getSharedPreferences(CHANNEL, MODE_PRIVATE).getBoolean("shortcut", false);
+        return access(context).shortcut();
     }
 
     public static void shortcut(Context context, boolean enabled) {
-        context.getSharedPreferences(CHANNEL, MODE_PRIVATE).edit().putBoolean("shortcut", enabled).apply();
+        preferences(context).edit().putBoolean("shortcut", enabled).apply();
         updateShortcut(context);
     }
 
     private static void updateShortcut(Context context) {
         var notifications = context.getSystemService(NotificationManager.class);
-        if (running || !shortcutEnabled(context)) {
+        EditorAccess state = access(context);
+        if (!state.showShortcut(running, notifications.areNotificationsEnabled()) ||
+                (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED)) {
             notifications.cancel(2);
             return;
         }
-        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) return;
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL, context.getString(R.string.channel),
                 NotificationManager.IMPORTANCE_LOW));
-        var start = PendingIntent.getForegroundService(context, 2, new Intent(context, EditorService.class),
-                PendingIntent.FLAG_IMMUTABLE);
+        var start = PendingIntent.getForegroundService(context, 2,
+                startIntent(context, EditorAccess.NOTIFICATION, state.generation()),
+                PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         var open = PendingIntent.getActivity(context, 0, new Intent(context, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
         var shortcut = new Notification.Builder(context, CHANNEL)
@@ -145,9 +190,9 @@ public final class EditorService extends Service {
         }
     }
 
-    private void refreshTile() {
+    private static void refreshTile(Context context) {
         try {
-            TileService.requestListeningState(this, new ComponentName(this, EditorTileService.class));
+            TileService.requestListeningState(context, new ComponentName(context, EditorTileService.class));
         } catch (RuntimeException ignored) {
             // Some systems do not expose a tile until the user adds it.
         }
@@ -157,6 +202,10 @@ public final class EditorService extends Service {
         @Override public void run() {
             if (ending) return;
             long now = SystemClock.elapsedRealtime();
+            if (!access(EditorService.this).current(generation)) {
+                finish(0);
+                return;
+            }
             if (!Settings.canDrawOverlays(EditorService.this)
                     || !getSystemService(PowerManager.class).isInteractive()
                     || !window.visible() || (pendingSince != 0 && now - pendingSince > STALL_MS)) {
@@ -189,7 +238,9 @@ public final class EditorService extends Service {
         int ticket = ++revision;
         String id = target;
         pendingSince = SystemClock.elapsedRealtime();
-        io.execute(() -> {
+        jobs.removeIf(Future::isDone);
+        jobs.add(io.submit(() -> {
+            if (ending || !access(this).current(generation)) return;
             try {
                 if (client == null) client = new ControlClient(getApplicationContext());
                 if ("release".equals(action)) client.release();
@@ -217,7 +268,7 @@ public final class EditorService extends Service {
                     else finish(R.string.safety_stop);
                 });
             }
-        });
+        }));
     }
 
     void finish(int reason) {
@@ -233,12 +284,15 @@ public final class EditorService extends Service {
         revision++;
         running = false;
         main.removeCallbacksAndMessages(null);
-        if (window != null) window.close();
+        // Interrupt outstanding IPC waits, then release the grant on the same serial worker.
+        for (Future<?> job : jobs) job.cancel(true);
+        jobs.clear();
         io.execute(() -> { if (client != null) client.close(); });
         io.shutdown();
+        if (window != null) window.close();
         stopForeground(STOP_FOREGROUND_REMOVE);
         updateShortcut(this);
-        refreshTile();
+        refreshTile(this);
         super.onDestroy();
     }
 }

@@ -34,12 +34,15 @@ fun Summary(text: String) {
 }
 
 @Composable
-fun Toggle(title: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+fun Toggle(title: String, checked: Boolean, enabled: Boolean = true, summary: String? = null, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp)
         .toggleable(checked, enabled, Role.Switch, onChange)
         .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), color = MaterialTheme.colors.onSurface.copy(
-            alpha = if (enabled) 1f else ContentAlpha.disabled))
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, color = MaterialTheme.colors.onSurface.copy(
+                alpha = if (enabled) 1f else ContentAlpha.disabled))
+            if (summary != null) Summary(summary)
+        }
         Switch(checked, onCheckedChange = null, enabled = enabled)
     }
 }
