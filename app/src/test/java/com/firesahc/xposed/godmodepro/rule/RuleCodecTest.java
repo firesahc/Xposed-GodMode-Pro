@@ -1,0 +1,128 @@
+package com.firesahc.xposed.godmodepro.rule;
+
+import com.firesahc.xposed.godmodepro.rule.Rule.*;
+
+import org.junit.Test;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
+
+import static com.firesahc.xposed.godmodepro.rule.RuleCodec.*;
+import static org.junit.Assert.*;
+
+public class RuleCodecTest {
+    private static final String PKG = "com.example";
+    private static final String HOST = PKG + "/.Main";
+    private static final WindowSelector DIALOG = new WindowSelector(Kind.DIALOG, HOST, "Dialog",
+            new TextCondition(Mode.EXACT, " 版本更新 🛰 "), new TextCondition(Mode.PREFIX, "版本"), null);
+    private static final ElementSelector LABEL = new ElementSelector("TextView", PKG + ":id/label",
+            new TextCondition(Mode.CONTAINS, "广告"), new TextCondition(Mode.SUFFIX, "推广"),
+            List.of(0, 65535), "FrameLayout");
+    private static final ItemScope ITEM = new ItemScope(
+            new ElementSelector(null, PKG + ":id/list", null, null, null, null), null, 0);
+
+    private static String id(int index) { return new UUID(0, index).toString(); }
+
+    private static void rejects(Reason reason, Runnable operation) {
+        assertEquals(reason, assertThrows(Failure.class, operation::run).reason());
+    }
+
+    @Test public void roundTripAllActionsScopesAndNullableViewType() {
+        List<Rule> rules = List.of(new WindowRule(id(1), PKG, DIALOG),
+                new ElementRule(id(2), PKG, new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, LABEL),
+                        null, LABEL, Cardinality.UNIQUE, Target.ELEMENT),
+                new ElementRule(id(3), PKG, DIALOG, ITEM, LABEL, Cardinality.ALL, Target.ITEM_ROOT),
+                new ElementRule(id(4), PKG, DIALOG, new ItemScope(ITEM.container(), null, null),
+                        LABEL, Cardinality.ALL, Target.ITEM_ROOT));
+        List<String> rows = new ArrayList<>();
+        for (Rule rule : rules) rows.add(encode(rule));
+        assertEquals(rules, decodeSnapshot(PKG, rows));
+        assertEquals("版本更新 🛰", DIALOG.title().value());
+    }
+
+    @Test public void separateIdentityAndBehaviorIncludingQuantityAndTarget() {
+        String unique = encode(new ElementRule(id(1), PKG, DIALOG, ITEM, LABEL, Cardinality.UNIQUE, Target.ELEMENT));
+        String all = encode(new ElementRule(id(2), PKG, DIALOG, ITEM, LABEL, Cardinality.ALL, Target.ELEMENT));
+        String root = encode(new ElementRule(id(3), PKG, DIALOG, ITEM, LABEL, Cardinality.ALL, Target.ITEM_ROOT));
+        assertEquals(3, decodeSnapshot(PKG, List.of(unique, all, root)).size());
+        String same = encode(new ElementRule(id(4), PKG, DIALOG, ITEM, LABEL, Cardinality.ALL, Target.ITEM_ROOT));
+        rejects(Reason.DUPLICATE_BEHAVIOR, () -> decodeSnapshot(PKG, List.of(root, same)));
+        String other = encode(new WindowRule(id(1), PKG, DIALOG));
+        rejects(Reason.DUPLICATE_ID, () -> decodeSnapshot(PKG, List.of(unique, other)));
+        rejects(Reason.WRONG_PACKAGE, () -> decodeSnapshot("other", List.of(unique)));
+    }
+
+    @Test public void onlySuccessfulEmptyReadProducesEmptySnapshot() {
+        assertEquals(List.of(), readSnapshot(PKG, List::of));
+        rejects(Reason.READ_FAILED, () -> readSnapshot(PKG, () -> null));
+        rejects(Reason.READ_FAILED, () -> readSnapshot(PKG, () -> { throw new IOException(); }));
+        rejects(Reason.READ_FAILED, () -> readSnapshot(PKG, () -> { throw new IllegalStateException(); }));
+        String valid = encode(new WindowRule(id(1), PKG, DIALOG));
+        String old = new RuleDefinition(id(2), PKG, new RuleDefinition.WindowSelector(
+                "DIALOG", HOST, "Dialog", "版本更新", ""), null).encode();
+        rejects(Reason.UNSUPPORTED_VERSION, () -> decodeSnapshot(PKG, List.of(valid, old)));
+        rejects(Reason.MALFORMED, () -> decodeSnapshot(PKG, List.of(valid, "!!")));
+    }
+
+    @Test public void rejectUnknownSchemaActionEnumTruncationAndNonCanonicalInput() {
+        String valid = encode(new WindowRule(id(1), PKG, DIALOG));
+        rejects(Reason.MALFORMED, () -> decode(valid.substring(0, 10)));
+        rejects(Reason.MALFORMED, () -> decode(valid + "AAAA"));
+        rejects(Reason.MALFORMED, () -> decode(valid + "="));
+        byte[] bytes = Base64.getUrlDecoder().decode(valid);
+        Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
+        assertEquals(2, bytes[0]);
+        bytes[0] = 3;
+        rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
+        bytes[0] = 2;
+        bytes[1] = 99;
+        rejects(Reason.MALFORMED, () -> decode(encoder.encodeToString(bytes)));
+        bytes[1] = 1;
+        // Schema, action, three modified UTF length fields, then the UUID and package payloads.
+        bytes[2 + 6 + id(1).length() + PKG.length()] = 'X';
+        rejects(Reason.MALFORMED, () -> decode(encoder.encodeToString(bytes)));
+    }
+
+    // All fields here are ASCII. Vary the host length by exactly one byte per character.
+    private static ElementRule large(int index, int extra) {
+        String name = "x".repeat(512);
+        TextCondition text = new TextCondition(Mode.EXACT, "z".repeat(256));
+        ElementSelector selector = new ElementSelector(name, null, text, text, null, name);
+        WindowSelector popup = new WindowSelector(Kind.POPUP, HOST + index + "a".repeat(extra),
+                name, null, null, selector);
+        return new ElementRule(id(index), PKG, popup, new ItemScope(selector, name, null),
+                selector, Cardinality.ALL, Target.ELEMENT);
+    }
+
+    private static ElementRule sized(int index, int rawBytes) {
+        int base = Base64.getUrlDecoder().decode(encode(large(index, 0))).length;
+        return large(index, rawBytes - base);
+    }
+
+    @Test public void singleRuleBoundaryBeforeAtAndBeyondLimit() {
+        assertEquals(8191, encode(sized(1, 6143)).length());
+        Rule rule = sized(1, 6144);
+        String encoded = encode(rule);
+        assertEquals(8192, encoded.length());
+        assertEquals(rule, decode(encoded));
+        rejects(Reason.RULE_TOO_LONG, () -> decode(encoded + "A"));
+        // Base64url cannot produce length 8193. The next canonical length is 8194.
+        rejects(Reason.RULE_TOO_LONG, () -> encode(sized(1, 6145)));
+    }
+
+    @Test public void snapshotBoundaryBeforeAtAndBeyondLimit() {
+        List<String> rows = new ArrayList<>();
+        for (int i = 1; i <= 8; i++) rows.add(encode(sized(i, 6000)));
+        assertEquals(64000, rows.stream().mapToInt(String::length).sum());
+        assertEquals(8, decodeSnapshot(PKG, rows).size());
+        rows.set(0, encode(sized(1, 5999)));
+        assertEquals(63999, rows.stream().mapToInt(String::length).sum());
+        assertEquals(8, decodeSnapshot(PKG, rows).size());
+        rows.set(1, encode(sized(2, 6001)));
+        assertEquals(64001, rows.stream().mapToInt(String::length).sum());
+        rejects(Reason.SNAPSHOT_TOO_LONG, () -> decodeSnapshot(PKG, rows));
+    }
+}

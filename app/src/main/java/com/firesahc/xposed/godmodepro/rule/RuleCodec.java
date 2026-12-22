@@ -1,0 +1,201 @@
+package com.firesahc.xposed.godmodepro.rule;
+
+import com.firesahc.xposed.godmodepro.rule.Rule.*;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/** Schema 2 uses unpadded Base64url. Enum names are wire identifiers, never ordinals. */
+public final class RuleCodec {
+    public static final int SCHEMA = 2;
+    public static final int MAX_LENGTH = 8192;
+    public static final int MAX_SNAPSHOT_LENGTH = 64_000;
+    private static final int WINDOW_DISMISS = 1;
+    private static final int ELEMENT_HIDE = 2;
+
+    private RuleCodec() {}
+
+    public enum Reason {
+        UNSUPPORTED_VERSION, MALFORMED, READ_FAILED, RULE_TOO_LONG, SNAPSHOT_TOO_LONG,
+        WRONG_PACKAGE, DUPLICATE_ID, DUPLICATE_BEHAVIOR
+    }
+
+    public static final class Failure extends IllegalArgumentException {
+        private final Reason reason;
+
+        private Failure(Reason reason) { this(reason, null); }
+
+        private Failure(Reason reason, Throwable cause) {
+            super(reason.name(), cause);
+            this.reason = reason;
+        }
+
+        public Reason reason() { return reason; }
+    }
+
+    @FunctionalInterface
+    public interface SnapshotReader {
+        List<String> read() throws IOException;
+    }
+
+    public static List<Rule> readSnapshot(String packageName, SnapshotReader source) {
+        List<String> rows;
+        try {
+            rows = source.read();
+        } catch (IOException | RuntimeException failure) {
+            throw new Failure(Reason.READ_FAILED, failure);
+        }
+        return decodeSnapshot(packageName, rows);
+    }
+
+    /** Publish only the complete result. A successful empty read must supply an empty list. */
+    public static List<Rule> decodeSnapshot(String packageName, List<String> rows) {
+        if (rows == null) throw new Failure(Reason.READ_FAILED);
+        if (packageName == null || packageName.trim().isEmpty()) throw new Failure(Reason.WRONG_PACKAGE);
+        Set<String> ids = new HashSet<>();
+        Set<Behavior> behaviors = new HashSet<>();
+        List<Rule> rules = new ArrayList<>();
+        int remaining = MAX_SNAPSHOT_LENGTH;
+        for (String row : rows) {
+            checkLength(row);
+            remaining -= row.length();
+            if (remaining < 0) throw new Failure(Reason.SNAPSHOT_TOO_LONG);
+            Rule rule = decode(row);
+            if (!packageName.equals(rule.packageName())) throw new Failure(Reason.WRONG_PACKAGE);
+            if (!ids.add(rule.id())) throw new Failure(Reason.DUPLICATE_ID);
+            if (!behaviors.add(rule.behaviorKey())) throw new Failure(Reason.DUPLICATE_BEHAVIOR);
+            rules.add(rule);
+        }
+        return Collections.unmodifiableList(rules);
+    }
+
+    private static void checkLength(String row) {
+        if (row == null) throw new Failure(Reason.MALFORMED);
+        if (row.length() > MAX_LENGTH) throw new Failure(Reason.RULE_TOO_LONG);
+    }
+
+    public static String encode(Rule rule) {
+        if (rule == null) throw new Failure(Reason.MALFORMED);
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            DataOutputStream out = new DataOutputStream(bytes);
+            out.writeByte(SCHEMA);
+            out.writeByte(rule instanceof WindowRule ? WINDOW_DISMISS : ELEMENT_HIDE);
+            out.writeUTF(rule.id());
+            out.writeUTF(rule.packageName());
+            WindowSelector window = rule.window();
+            out.writeUTF(window.kind().name());
+            out.writeUTF(window.host());
+            writeString(out, window.owner());
+            writeText(out, window.title());
+            writeText(out, window.detail());
+            out.writeBoolean(window.contains() != null);
+            if (window.contains() != null) writeElement(out, window.contains());
+            if (rule instanceof ElementRule element) {
+                ItemScope item = element.item();
+                out.writeBoolean(item != null);
+                if (item != null) {
+                    writeElement(out, item.container());
+                    writeString(out, item.rootClass());
+                    out.writeBoolean(item.viewType() != null);
+                    if (item.viewType() != null) out.writeInt(item.viewType());
+                }
+                writeElement(out, element.element());
+                out.writeUTF(element.cardinality().name());
+                out.writeUTF(element.target().name());
+            }
+            String row = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes.toByteArray());
+            checkLength(row);
+            return row;
+        } catch (IOException failure) {
+            throw new Failure(Reason.MALFORMED, failure);
+        }
+    }
+
+    public static Rule decode(String row) {
+        checkLength(row);
+        try {
+            DataInputStream in = new DataInputStream(
+                    new ByteArrayInputStream(Base64.getUrlDecoder().decode(row)));
+            if (in.readUnsignedByte() != SCHEMA) throw new Failure(Reason.UNSUPPORTED_VERSION);
+            int action = in.readUnsignedByte();
+            String id = in.readUTF();
+            String pkg = in.readUTF();
+            WindowSelector window = new WindowSelector(Kind.valueOf(in.readUTF()), in.readUTF(),
+                    readString(in), readText(in), readText(in), in.readBoolean() ? readElement(in) : null);
+            Rule rule;
+            if (action == WINDOW_DISMISS) {
+                rule = new WindowRule(id, pkg, window);
+            } else if (action == ELEMENT_HIDE) {
+                ItemScope item = in.readBoolean() ? new ItemScope(readElement(in), readString(in),
+                        in.readBoolean() ? in.readInt() : null) : null;
+                rule = new ElementRule(id, pkg, window, item, readElement(in),
+                        Cardinality.valueOf(in.readUTF()), Target.valueOf(in.readUTF()));
+            } else {
+                throw new Failure(Reason.MALFORMED);
+            }
+            // Reject padding, alternate boolean values, unnormalized fields and trailing bytes.
+            if (in.available() != 0 || !encode(rule).equals(row)) throw new Failure(Reason.MALFORMED);
+            return rule;
+        } catch (Failure failure) {
+            throw failure;
+        } catch (IOException | IllegalArgumentException failure) {
+            throw new Failure(Reason.MALFORMED, failure);
+        }
+    }
+
+    private static void writeString(DataOutputStream out, String value) throws IOException {
+        out.writeBoolean(value != null);
+        if (value != null) out.writeUTF(value);
+    }
+
+    private static String readString(DataInputStream in) throws IOException {
+        return in.readBoolean() ? in.readUTF() : null;
+    }
+
+    private static void writeText(DataOutputStream out, TextCondition text) throws IOException {
+        out.writeBoolean(text != null);
+        if (text != null) {
+            out.writeUTF(text.mode().name());
+            out.writeUTF(text.value());
+        }
+    }
+
+    private static TextCondition readText(DataInputStream in) throws IOException {
+        return in.readBoolean() ? new TextCondition(Mode.valueOf(in.readUTF()), in.readUTF()) : null;
+    }
+
+    private static void writeElement(DataOutputStream out, ElementSelector element) throws IOException {
+        writeString(out, element.viewClass());
+        writeString(out, element.resource());
+        writeText(out, element.text());
+        writeText(out, element.description());
+        List<Integer> path = element.path();
+        out.writeByte(path == null ? 0 : path.size());
+        if (path != null) for (int index : path) out.writeShort(index);
+        writeString(out, element.parentClass());
+    }
+
+    private static ElementSelector readElement(DataInputStream in) throws IOException {
+        String type = readString(in);
+        String resource = readString(in);
+        TextCondition text = readText(in);
+        TextCondition description = readText(in);
+        int count = in.readUnsignedByte();
+        List<Integer> path = null;
+        if (count != 0) {
+            path = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) path.add(in.readUnsignedShort());
+        }
+        return new ElementSelector(type, resource, text, description, path, readString(in));
+    }
+}

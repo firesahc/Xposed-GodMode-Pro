@@ -28,6 +28,18 @@
 | [VisibilityLedger](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/execution/VisibilityLedger.java) | 按 View 引用登记隐藏，登记早于写入 | 验证写入成功，区分列表绑定和宿主变更 |
 | [RuleDefinition](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/RuleDefinition.java) 与 [RuleStorageService](../app/src/main/java/com/firesahc/xposed/godmodepro/storage/RuleStorageService.java) | Schema 1 以空元素表示关闭，按窗口和元素判重 | 显式规则类型，按完整行为判重，新格式独立校验 |
 
+### 阶段 1 符合性与切换决策
+
+在文档基线 `5e0c9ce3` 上新增独立的 [Rule](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/Rule.java)、[RuleCodec](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/RuleCodec.java)、[WindowSnapshot](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/observation/WindowSnapshot.java)、[ReferenceMatcher](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/matching/ReferenceMatcher.java) 和 [ObservationRetry](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/matching/ObservationRetry.java)。当前运行时、存储和编辑器仍使用上表基线，未双写、未替换协议。验证范围见[验证记录](verification.md)。
+
+| 边界 | 阶段 1 决策 | 阶段 2 接入要求 |
+| --- | --- | --- |
+| 发现协议 | 当前 DISCOVER_V1 和协议号 1 保持运行 | 同时切至 DISCOVER_V2 和协议号 2。新旧进程不互认，拒绝失配的连接和旧授权，存储远程入口也要隔离旧调用 |
+| 规则编码 | Schema 2，首字节版本，其后动作 1 表示整窗关闭、2 表示元素隐藏。枚举名固定，使用无填充 Base64url，解码后重编码校验 | 只在整包通过后发布。保留 8192 和 64000 字符限制。旧格式、非法值、读取失败、重复 ID 和重复行为分别报告 |
+| SQLite | 当前私库 `rules.db` 版本 4 保持不动 | 新库使用独立文件 `rules-v2.db`，独立版本从 1 开始。规则、启用状态、请求记录与预览一并隔离。不得迁移、清空旧库或将旧库读取失败当成新库空结果 |
+
+观察层将空串视作已知为空，null 视作未知。标题只接收明确来源，未读标题不能批准关闭，确认无标题才可仅凭特定内容证据关闭。通用按钮和占位文字的拒绝样例属于最低限度校验，无法证明所有应用中的业务唯一性。路径长度为 1–64，每项为 0–65535。重试以单调时钟计时，首次不完整后最多保留 200 ms，期间重复帧不得续期。到期再评估一次，仍不完整则释放仍有所有权的效果。撤销或卸载立即结束等待，丢失所有权时只清记录。阶段 2 负责实际调度和会话清理。
+
 ## 3. 数据与职责
 
 | 对象 | 所有者及有效期 | 约束 |
