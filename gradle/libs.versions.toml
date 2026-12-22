@@ -6,4 +6,3 @@ android-application = { id = "com.android.application", version.ref = "agp" }
 
 [libraries]
 junit = "junit:junit:4.13.2"
-
