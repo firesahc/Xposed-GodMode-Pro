@@ -9,7 +9,7 @@
     <string name="help_element">屏蔽控件</string>
     <string name="help_element_summary">点「点选」后触摸要屏蔽的控件。可用「父级」或「子级」调整选区，点「预览」确认效果，再点「保存」。</string>
     <string name="help_album">浏览规则相册</string>
-    <string name="help_album_summary">在首页横向滑动查看规则。点按图片或文字卡片查看详情，长按可删除单条规则。点按应用名称查看完整列表。受保护的内容和未保存图片的规则显示文字摘要。</string>
+    <string name="help_album_summary">在首页横向滑动查看规则。点按图片或文字卡片查看详情，长按可删除单条规则。点按应用名称查看完整列表。在详情页点按截图可全屏查看，双指缩放，放大后可拖动。点按「隐藏标记」查看原图。没有截图的规则显示文字摘要。</string>
     <string name="help_finish">退出编辑</string>
     <string name="help_finish_summary">点按运行中的通知、再次点按磁贴或点工具栏的「退出」即可关闭工具栏。关闭首页的「启用编辑」还会停用磁贴并移除编辑通知，已保存的规则仍然生效。要恢复已关闭的弹窗，请停用规则后重新触发弹窗。</string>
     <string name="help_version">%1$s (%2$d)</string>

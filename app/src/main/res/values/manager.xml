@@ -43,5 +43,11 @@
     <string name="resource_name">资源名称</string>
     <string name="element_text">控件文字</string>
     <string name="save_previews">保存规则预览图</string>
-    <string name="save_previews_summary">新建规则时，在本机保存所选弹窗或控件的图片。关闭后保留已有图片。</string>
+    <string name="save_previews_summary">新建规则时保存所在窗口截图，详情页可查看屏蔽位置。关闭后保留已有图片。</string>
+    <string name="preview_fullscreen">全屏查看</string>
+    <string name="preview_show_mark">显示标记</string>
+    <string name="preview_hide_mark">隐藏标记</string>
+    <string name="preview_close">关闭全屏</string>
+    <string name="preview_zoom_in">放大</string>
+    <string name="preview_zoom_out">缩小</string>
 </resources>

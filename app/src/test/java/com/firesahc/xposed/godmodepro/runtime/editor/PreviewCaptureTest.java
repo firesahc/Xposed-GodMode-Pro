@@ -1,6 +1,6 @@
 package com.firesahc.xposed.godmodepro.runtime.editor;
 
-import android.text.InputType;
+import com.firesahc.xposed.godmodepro.preview.PreviewRegion;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -15,14 +15,17 @@ public class PreviewCaptureTest {
         assertNull(PreviewCapture.sizeFor(30, 0));
     }
 
-    @Test public void excludesPasswordsEvenWithAdditionalFlags() {
-        for (int variation : new int[] {InputType.TYPE_TEXT_VARIATION_PASSWORD,
-                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD}) {
-            assertTrue(PreviewCapture.password(InputType.TYPE_CLASS_TEXT | variation
-                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
-        }
-        assertTrue(PreviewCapture.password(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD));
-        assertFalse(PreviewCapture.password(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI));
-        assertFalse(PreviewCapture.password(InputType.TYPE_CLASS_NUMBER));
+    @Test public void regionIsIndependentOfEncodedSize() {
+        PreviewRegion expected = new PreviewRegion(PreviewRegion.Kind.CONTEXT, .1f, .25f, .9f, .35f);
+        assertEquals(expected, PreviewCapture.regionFor(1080, 2400, 108, 600, 972, 840));
+        assertEquals(expected, PreviewCapture.regionFor(360, 800, 36, 200, 324, 280));
+    }
+
+    @Test public void clipsPartiallyVisibleTargetsAndRejectsEmptyRegions() {
+        assertEquals(new PreviewRegion(PreviewRegion.Kind.CONTEXT, 0f, 0f, 1f, .25f),
+                PreviewCapture.regionFor(300, 800, -40, -50, 400, 200));
+        assertNull(PreviewCapture.regionFor(300, 800, 300, 0, 400, 200));
+        assertNull(PreviewCapture.regionFor(300, 800, 0, 0, 20, 0));
+        assertNull(PreviewCapture.regionFor(0, 800, 0, 0, 20, 40));
     }
 }

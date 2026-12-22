@@ -7,7 +7,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import com.firesahc.xposed.godmodepro.preview.PreviewRegion
 import com.firesahc.xposed.godmodepro.storage.RuleManager
+import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -16,37 +18,71 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 private val decoders = Semaphore(2)
-private val thumbnails = object : LruCache<String, Bitmap>(4 * 1024 * 1024) {
-    override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+private val thumbnails by lazy {
+    object : LruCache<String, Bitmap>(4 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
 }
 
-private fun decode(bytes: ByteArray, thumbnail: Boolean): Bitmap? {
+internal data class DetailPreview(val image: ImageBitmap, val region: PreviewRegion)
+
+internal data class Crop(val x: Int, val y: Int, val width: Int, val height: Int)
+
+// Round outwards so a thin or partially visible target never becomes an empty crop.
+internal fun PreviewRegion.crop(width: Int, height: Int): Crop {
+    val x = (left() * width).toInt().coerceAtMost(width - 1)
+    val y = (top() * height).toInt().coerceAtMost(height - 1)
+    return Crop(x, y, (ceil(right() * width).toInt() - x).coerceAtLeast(1),
+        (ceil(bottom() * height).toInt() - y).coerceAtLeast(1))
+}
+
+private fun decode(saved: RuleManager.Preview, thumbnail: Boolean): Bitmap? {
+    val bytes = saved.webp()
     if (bytes.size !in 1..RuleManager.MAX_PREVIEW_BYTES) return null
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     val edge = maxOf(options.outWidth, options.outHeight)
     if (options.outMimeType != "image/webp" || edge !in 1..1024) return null
     options.inJustDecodeBounds = false
-    if (thumbnail) while (edge / options.inSampleSize > 320) options.inSampleSize *= 2
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    if (thumbnail) {
+        // Sample for the element, not the surrounding window.
+        val crop = saved.region().crop(options.outWidth, options.outHeight)
+        while (maxOf(crop.width, crop.height) / options.inSampleSize > 320) options.inSampleSize *= 2
+    }
+    val image = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+    if (!thumbnail || saved.region().kind() != PreviewRegion.Kind.CONTEXT) return image
+    val crop = saved.region().crop(image.width, image.height)
+    val result = Bitmap.createBitmap(image, crop.x, crop.y, crop.width, crop.height)
+    if (result !== image) image.recycle()
+    return result
 }
 
 @Composable
-internal fun rememberRulePreview(entry: RuleManager.Entry, thumbnail: Boolean): ImageBitmap? {
+internal fun rememberDetailPreview(entry: RuleManager.Entry): DetailPreview? =
+    rememberPreview(entry, thumbnail = false)
+
+@Composable
+internal fun rememberRuleThumbnail(entry: RuleManager.Entry): ImageBitmap? =
+    rememberPreview(entry, thumbnail = true)?.image
+
+@Composable
+private fun rememberPreview(entry: RuleManager.Entry, thumbnail: Boolean): DetailPreview? {
     if (!entry.hasPreview()) return null
     val context = LocalContext.current.applicationContext
     val rule = entry.rule()
     val id = rule.packageName() + "/" + rule.id()
     return key(id, thumbnail) {
         val initial = if (thumbnail) thumbnails.get(id) else null
-        val preview by produceState<Bitmap?>(initial) {
+        val preview by produceState(initial?.let { DetailPreview(it.asImageBitmap(), PreviewRegion.TARGET) }) {
             if (initial != null) return@produceState
             value = withContext(Dispatchers.IO) {
                 decoders.withPermit {
                     try {
-                        val bytes = RuleManager(context).preview(rule) ?: return@withPermit null
+                        val saved = RuleManager(context).preview(rule) ?: return@withPermit null
                         currentCoroutineContext().ensureActive()
-                        decode(bytes, thumbnail)?.also { if (thumbnail) thumbnails.put(id, it) }
+                        val image = decode(saved, thumbnail) ?: return@withPermit null
+                        if (thumbnail) thumbnails.put(id, image)
+                        DetailPreview(image.asImageBitmap(), saved.region())
                     } catch (_: RuntimeException) {
                         currentCoroutineContext().ensureActive()
                         null
@@ -57,6 +93,6 @@ internal fun rememberRulePreview(entry: RuleManager.Entry, thumbnail: Boolean): 
                 }
             }
         }
-        remember(preview) { preview?.asImageBitmap() }
+        preview
     }
 }

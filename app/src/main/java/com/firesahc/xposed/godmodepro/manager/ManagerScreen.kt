@@ -171,7 +171,7 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                             detailOrigin = Page.RULES
                             page = Page.DETAILS
                         }.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            rememberRulePreview(row, thumbnail = true)?.let { image ->
+                            rememberRuleThumbnail(row)?.let { image ->
                                 Image(image, null, Modifier.padding(start = 16.dp).size(52.dp))
                             }
                             Box(Modifier.weight(1f)) { Preference(row.rule().label(), kind(row)) }
@@ -198,10 +198,7 @@ private fun Details(entry: Entry, model: ManagerModel) {
     val window = rule.window()
     var confirm by rememberSaveable(rule.id()) { mutableStateOf(false) }
     Column(Modifier.verticalScroll(rememberScrollState())) {
-        rememberRulePreview(entry, thumbnail = false)?.let { image ->
-            Image(image, rule.label(), Modifier.fillMaxWidth().heightIn(max = 340.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp))
-        }
+        RuleScreenshot(entry)
         Preference(rule.label(), rule.packageName())
         Toggle(stringResource(R.string.rule_enabled), entry.enabled(), !model.saving) { model.change(entry, it) }
         Preference(stringResource(R.string.effect),

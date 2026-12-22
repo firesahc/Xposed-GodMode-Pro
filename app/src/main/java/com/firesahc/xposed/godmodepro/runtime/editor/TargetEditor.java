@@ -1,6 +1,5 @@
 package com.firesahc.xposed.godmodepro.runtime.editor;
 
-import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -10,6 +9,7 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
+import com.firesahc.xposed.godmodepro.preview.CapturedPreview;
 import com.firesahc.xposed.godmodepro.rule.RuleDefinition;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowSession;
@@ -29,7 +29,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     private boolean whole;
     private boolean previewing;
     private String draft;
-    private Bitmap beforePreview;
+    private CapturedPreview beforePreview;
 
     public TargetEditor(WindowRuntime runtime) {
         this.runtime = runtime;
@@ -98,7 +98,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 return state("已取消预览");
             }
             if (capture() == null) return state("请重新选择可定位的元素");
-            if (captureImage) beforePreview = PreviewCapture.draw(session.root(), selected, outline);
+            if (captureImage) beforePreview = PreviewCapture.draw(session.root(), selected, false, outline);
             previewing = runtime.preview(session, selected);
             if (!previewing) discardImage();
             highlight();
@@ -167,17 +167,17 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     /** Call immediately after capture() succeeds for save. Caller owns the returned pixels. */
-    public Bitmap takePreview() {
+    public CapturedPreview takePreview() {
         if (draft == null || session == null || picker != null) return null;
         View root = session.root();
         View target = whole ? root : selected;
-        Bitmap image = previewing ? beforePreview : PreviewCapture.draw(root, target, outline);
+        CapturedPreview image = previewing ? beforePreview : PreviewCapture.draw(root, target, whole, outline);
         beforePreview = null;
         return PreviewCapture.validated(root, target, image);
     }
 
     private void discardImage() {
-        if (beforePreview != null) beforePreview.recycle();
+        if (beforePreview != null) beforePreview.image().recycle();
         beforePreview = null;
     }
 

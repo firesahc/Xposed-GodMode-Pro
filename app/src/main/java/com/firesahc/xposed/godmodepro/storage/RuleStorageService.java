@@ -12,6 +12,7 @@ import android.os.IBinder;
 import android.os.Process;
 
 import com.firesahc.xposed.godmodepro.ipc.IStorage;
+import com.firesahc.xposed.godmodepro.preview.PreviewRegion;
 import com.firesahc.xposed.godmodepro.rule.RuleDefinition;
 
 import java.nio.charset.StandardCharsets;
@@ -130,7 +131,7 @@ public final class RuleStorageService extends Service {
 
     static final class Store extends SQLiteOpenHelper {
         private Store(Context context) {
-            super(context, "rules.db", null, 3, db -> {
+            super(context, "rules.db", null, 4, db -> {
                 // Do not let the default corruption handler erase rules and return a blank database.
                 throw new IllegalStateException("Rule database is corrupt");
             });
@@ -141,6 +142,7 @@ public final class RuleStorageService extends Service {
             db.execSQL("CREATE TABLE receipts (request TEXT PRIMARY KEY NOT NULL, fingerprint BLOB NOT NULL)");
             createOverrides(db);
             createPreviews(db);
+            addPreviewRegion(db);
         }
 
         // Presence also protects a manually managed rule from a racing editor undo,
@@ -156,22 +158,33 @@ public final class RuleStorageService extends Service {
                     "), PRIMARY KEY(app,id))");
         }
 
-        @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-            if (oldVersion < 1 || oldVersion > 2 || newVersion != 3)
-                throw new IllegalStateException("Unsupported storage upgrade");
-            if (oldVersion == 1) createOverrides(db);
-            createPreviews(db);
+        // v3 saved only the selected target. Defaults preserve its pixels without a BLOB rewrite.
+        private static void addPreviewRegion(SQLiteDatabase db) {
+            db.execSQL("ALTER TABLE previews ADD COLUMN kind TEXT NOT NULL DEFAULT 'TARGET'");
+            db.execSQL("ALTER TABLE previews ADD COLUMN x0 REAL NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE previews ADD COLUMN y0 REAL NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE previews ADD COLUMN x1 REAL NOT NULL DEFAULT 1");
+            db.execSQL("ALTER TABLE previews ADD COLUMN y1 REAL NOT NULL DEFAULT 1");
         }
 
-        boolean attachPreview(RuleDefinition rule, byte[] webp) {
+        @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+            if (oldVersion < 1 || oldVersion > 3 || newVersion != 4)
+                throw new IllegalStateException("Unsupported storage upgrade");
+            if (oldVersion == 1) createOverrides(db);
+            if (oldVersion < 3) createPreviews(db);
+            addPreviewRegion(db);
+        }
+
+        boolean attachPreview(RuleDefinition rule, byte[] webp, PreviewRegion region) {
             SQLiteDatabase db = getWritableDatabase();
             String app = rule.packageName();
             db.beginTransaction();
             try {
                 // Match the full immutable definition under the same lock as delete and undo.
                 if (!read(db, app).contains(rule.encode())) return false;
-                db.execSQL("INSERT OR REPLACE INTO previews(app,id,webp) VALUES (?,?,?)",
-                        new Object[]{app, rule.id(), webp});
+                db.execSQL("INSERT OR REPLACE INTO previews(app,id,webp,kind,x0,y0,x1,y1) VALUES (?,?,?,?,?,?,?,?)",
+                        new Object[]{app, rule.id(), webp, region.kind().name(),
+                                region.left(), region.top(), region.right(), region.bottom()});
                 db.setTransactionSuccessful();
                 return true;
             } finally {
@@ -179,11 +192,18 @@ public final class RuleStorageService extends Service {
             }
         }
 
-        byte[] preview(RuleDefinition rule) {
+        RuleManager.Preview preview(RuleDefinition rule) {
             try (Cursor cursor = getReadableDatabase().rawQuery(
-                    "SELECT webp FROM previews WHERE app=? AND id=?",
+                    "SELECT webp,kind,x0,y0,x1,y1 FROM previews WHERE app=? AND id=?",
                     new String[]{rule.packageName(), rule.id()})) {
-                return cursor.moveToFirst() ? cursor.getBlob(0) : null;
+                if (!cursor.moveToFirst()) return null;
+                try {
+                    PreviewRegion region = new PreviewRegion(PreviewRegion.Kind.valueOf(cursor.getString(1)),
+                            cursor.getFloat(2), cursor.getFloat(3), cursor.getFloat(4), cursor.getFloat(5));
+                    return new RuleManager.Preview(cursor.getBlob(0), region);
+                } catch (IllegalArgumentException invalidRegion) {
+                    return null;
+                }
             }
         }
 

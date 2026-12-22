@@ -1,9 +1,28 @@
 package com.firesahc.xposed.godmodepro.ipc;
 
+import com.firesahc.xposed.godmodepro.preview.PreviewRegion;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PreviewPixelsTest {
+    @Test public void supportsLegacyAndWindowPlacement() {
+        assertEquals(PreviewRegion.TARGET, PreviewPixels.decodeRegion(null, null));
+        assertEquals(PreviewRegion.WINDOW, PreviewPixels.decodeRegion("WINDOW", new float[]{0,0,1,1}));
+        assertEquals(new PreviewRegion(PreviewRegion.Kind.CONTEXT, .1f, 0, .7f, 1),
+                PreviewPixels.decodeRegion("CONTEXT", new float[]{.1f, 0, .7f, 1}));
+    }
+
+    @Test public void rejectsInvalidPlacement() {
+        for (float[] box : new float[][] {null, {}, {0,0,1}, {0,0,0,1}, {0,1,1,0},
+                {-1,0,1,1}, {0,0,2,1}, {0,0,Float.NaN,1}, {0,0,1,Float.POSITIVE_INFINITY}}) {
+            assertThrows(IllegalArgumentException.class, () -> PreviewPixels.decodeRegion("CONTEXT", box));
+        }
+        for (String kind : new String[]{null, "OTHER", "TARGET", "WINDOW"}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> PreviewPixels.decodeRegion(kind, new float[]{0,0,.5f,1}));
+        }
+    }
+
     @Test public void acceptsOnlyTightlyPackedArgb() {
         assertTrue(PreviewPixels.valid(1, 1, 4));
         assertTrue(PreviewPixels.valid(1024, 1024, 4194304));

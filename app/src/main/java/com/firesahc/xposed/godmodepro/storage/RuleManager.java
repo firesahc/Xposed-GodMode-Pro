@@ -3,6 +3,7 @@ package com.firesahc.xposed.godmodepro.storage;
 import android.content.Context;
 
 import com.firesahc.xposed.godmodepro.ipc.Discovery;
+import com.firesahc.xposed.godmodepro.preview.PreviewRegion;
 import com.firesahc.xposed.godmodepro.rule.RuleDefinition;
 import java.util.List;
 import java.util.Map;
@@ -48,14 +49,16 @@ public final class RuleManager {
         return RuleStorageService.store(context).list();
     }
 
+    public record Preview(byte[] webp, PreviewRegion region) {}
+
     /** Optional, already validated WebP. A late capture cannot recreate a deleted rule. */
-    public boolean attachPreview(RuleDefinition rule, byte[] webp) {
-        if (webp == null || webp.length == 0 || webp.length > MAX_PREVIEW_BYTES) return false;
-        return RuleStorageService.store(context).attachPreview(rule, webp);
+    public boolean attachPreview(RuleDefinition rule, byte[] webp, PreviewRegion region) {
+        if (region == null || webp == null || webp.length == 0 || webp.length > MAX_PREVIEW_BYTES) return false;
+        return RuleStorageService.store(context).attachPreview(rule, webp, region);
     }
 
     /** Returns only the requested image, never populates the runtime snapshot. */
-    public byte[] preview(RuleDefinition rule) {
+    public Preview preview(RuleDefinition rule) {
         return RuleStorageService.store(context).preview(rule);
     }
 

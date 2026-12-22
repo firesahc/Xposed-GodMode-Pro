@@ -66,7 +66,7 @@ internal fun AppRuleAlbum(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumCard(entry: Entry, onClick: () -> Unit, onLongClick: () -> Unit) {
-    val preview = rememberRulePreview(entry, thumbnail = true)
+    val preview = rememberRuleThumbnail(entry)
     val rule = entry.rule()
     val shape = RoundedCornerShape(6.dp)
     val tint = MaterialTheme.colors.onSurface
@@ -74,7 +74,9 @@ private fun AlbumCard(entry: Entry, onClick: () -> Unit, onLongClick: () -> Unit
     val width = if (preview == null) 120.dp else
         (64f * preview.width / preview.height).coerceIn(64f, 160f).dp
     Box(Modifier.size(width, 64.dp).clip(shape)
-        .background(tint.copy(alpha = 0.045f)).border(1.dp, tint.copy(alpha = 0.12f), shape)
+        .background(tint.copy(alpha = 0.045f))
+        .border(1.dp, if (preview == null) tint.copy(alpha = 0.12f)
+            else Color.Red.copy(alpha = if (entry.enabled()) 0.72f else 0.32f), shape)
         .combinedClickable(onClick = onClick, onLongClickLabel = stringResource(R.string.delete_rule),
             onLongClick = onLongClick)
         .semantics { if (!entry.enabled()) stateDescription = disabled }) {

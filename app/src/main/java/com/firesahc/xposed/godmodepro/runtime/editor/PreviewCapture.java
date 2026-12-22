@@ -1,30 +1,17 @@
 package com.firesahc.xposed.godmodepro.runtime.editor;
 
-import android.app.Activity;
-import android.content.Context;
-import android.content.ContextWrapper;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
-import android.os.Build;
-import android.text.InputType;
-import android.text.method.PasswordTransformationMethod;
-import android.view.SurfaceView;
-import android.view.TextureView;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.WindowManager;
-import android.webkit.WebView;
-import android.widget.EditText;
-import android.widget.TextView;
 
-import java.util.ArrayDeque;
+import com.firesahc.xposed.godmodepro.preview.CapturedPreview;
+import com.firesahc.xposed.godmodepro.preview.PreviewRegion;
 
-/** Optional, main-thread capture of the selected view only. Never read the display. */
+/** Capture one window and its target in the same UI-thread pass, before applying the rule. */
 final class PreviewCapture {
     private static final int MAX_EDGE = 1024;
-    private static final int MAX_VIEWS = 2048;
 
     private PreviewCapture() {}
 
@@ -37,85 +24,58 @@ final class PreviewCapture {
                 Math.max(1, (int) Math.round(height * scale)));
     }
 
-    static boolean password(int type) {
-        int kind = type & InputType.TYPE_MASK_CLASS;
-        int variation = type & InputType.TYPE_MASK_VARIATION;
-        return (kind == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
-                || (kind == InputType.TYPE_CLASS_TEXT && (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
-                || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD));
+    static PreviewRegion regionFor(int width, int height, int left, int top, int right, int bottom) {
+        left = Math.max(0, left);
+        top = Math.max(0, top);
+        right = Math.min(width, right);
+        bottom = Math.min(height, bottom);
+        if (left >= right || top >= bottom) return null;
+        return new PreviewRegion(PreviewRegion.Kind.CONTEXT, (float) left / width, (float) top / height,
+                (float) right / width, (float) bottom / height);
     }
 
-    private static boolean sensitive(View view) {
-        if (Build.VERSION.SDK_INT >= 35 && view.getContentSensitivity() == View.CONTENT_SENSITIVITY_SENSITIVE)
-            return true;
-        if (Build.VERSION.SDK_INT >= 34 && view.isAccessibilityDataSensitive()) return true;
-        if (view instanceof EditText || view.onCheckIsTextEditor() || view instanceof WebView
-                || view instanceof TextureView || view instanceof SurfaceView) return true;
-        return view instanceof TextView text && (password(text.getInputType())
-                || text.getTransformationMethod() instanceof PasswordTransformationMethod);
-    }
-
-    private static boolean secure(WindowManager.LayoutParams params) {
-        return (params.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0;
-    }
-
-    /** Also check the underlying Activity: popup windows can have independent flags. */
-    private static boolean permitted(View root, View target) {
-        if (!target.isAttachedToWindow() || target.getRootView() != root
-                || !(root.getLayoutParams() instanceof WindowManager.LayoutParams params)
-                || secure(params)) return false;
-        Context context = root.getContext();
-        for (int depth = 0; context instanceof ContextWrapper wrapper; depth++) {
-            if (depth >= 32) return false;
-            if (context instanceof Activity activity) {
-                if (secure(activity.getWindow().getAttributes())) return false;
-                break;
-            }
-            context = wrapper.getBaseContext();
-        }
-        int remaining = MAX_VIEWS;
-        for (View ancestor = target; ancestor != root; ) {
-            if (!(ancestor.getParent() instanceof View parent) || --remaining < 0 || sensitive(parent))
-                return false;
-            ancestor = parent;
-        }
-        ArrayDeque<View> work = new ArrayDeque<>();
-        work.push(target);
-        while (!work.isEmpty()) {
-            View view = work.pop();
-            if (--remaining < 0 || sensitive(view)) return false;
-            if (view instanceof ViewGroup group) {
-                int count = group.getChildCount();
-                if (count > remaining - work.size()) return false;
-                for (int i = 0; i < count; i++) {
-                    View child = group.getChildAt(i);
-                    if (child.getVisibility() == View.VISIBLE) work.push(child);
-                }
-            }
-        }
-        return true;
-    }
-
-    /** Re-check protection at handoff, including when preview temporarily hid the target. */
-    static Bitmap validated(View root, View target, Bitmap image) {
-        if (image == null) return null;
+    /** The preview can have hidden the target by now. Only re-check window membership. */
+    static CapturedPreview validated(View root, View target, CapturedPreview preview) {
+        if (preview == null) return null;
         try {
-            if (permitted(root, target)) return image;
+            if (target.isAttachedToWindow() && target.getRootView() == root) return preview;
         } catch (RuntimeException | LinkageError | OutOfMemoryError | StackOverflowError | AssertionError ignored) {
             // The host may have detached or changed its hierarchy.
         }
-        image.recycle();
+        preview.image().recycle();
         return null;
     }
 
-    static Bitmap draw(View root, View target, Drawable outline) {
+    static CapturedPreview draw(View root, View target, boolean whole, Drawable outline) {
+        try {
+            if (!target.isAttachedToWindow() || target.getRootView() != root
+                    || !target.isShown() || target.getAlpha() <= 0) return null;
+            Rect area = new Rect();
+            Rect visible = new Rect();
+            // Both rectangles use root coordinates, including for independent popups.
+            if (root.getGlobalVisibleRect(area) && area.intersect(0, 0, root.getWidth(), root.getHeight())
+                    && target.getGlobalVisibleRect(visible)) {
+                PreviewRegion region = whole ? PreviewRegion.WINDOW : regionFor(area.width(), area.height(),
+                        visible.left - area.left, visible.top - area.top,
+                        visible.right - area.left, visible.bottom - area.top);
+                if (region != null) {
+                    CapturedPreview result = render(root, area, region, outline);
+                    if (result != null) return result;
+                }
+            }
+
+            // A sibling can reject software drawing even when the selected view renders correctly.
+            if (whole || target == root || !target.getLocalVisibleRect(area)
+                    || !area.intersect(0, 0, target.getWidth(), target.getHeight())) return null;
+            return render(target, area, PreviewRegion.TARGET, outline);
+        } catch (RuntimeException | LinkageError | OutOfMemoryError | StackOverflowError | AssertionError ignored) {
+            return null;
+        }
+    }
+
+    private static CapturedPreview render(View target, Rect area, PreviewRegion region, Drawable outline) {
         Bitmap image = null;
         try {
-            Rect area = new Rect();
-            if (!target.isShown() || target.getAlpha() <= 0 || !target.getLocalVisibleRect(area)
-                    || !area.intersect(0, 0, target.getWidth(), target.getHeight())
-                    || !permitted(root, target)) return null;
             Size size = sizeFor(area.width(), area.height());
             if (size == null) return null;
             image = Bitmap.createBitmap(size.width(), size.height(), Bitmap.Config.ARGB_8888);
@@ -130,7 +90,7 @@ final class PreviewCapture {
             } finally {
                 outline.setBounds(bounds);
             }
-            return image;
+            return new CapturedPreview(image, region);
         } catch (RuntimeException | LinkageError | OutOfMemoryError | StackOverflowError | AssertionError ignored) {
             // A host view can reject software drawing. The rule is still useful without an image.
             if (image != null) image.recycle();
