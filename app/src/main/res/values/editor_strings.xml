@@ -10,7 +10,7 @@
     <string name="notification_label">编辑通知</string>
     <string name="channel">编辑控制</string>
     <string name="ongoing">编辑工具栏已开启</string>
-    <string name="return_to_manager">点按返回管理页，或直接退出编辑。</string>
+    <string name="close_toolbar_hint">点按关闭编辑工具栏</string>
 
     <string name="access_error">无法开启工具栏，请从管理页重新检查悬浮窗权限。</string>
     <string name="safety_stop">已退出编辑，请检查目标应用和服务连接。</string>

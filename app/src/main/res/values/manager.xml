@@ -4,7 +4,7 @@
     <string name="master_off">关闭编辑不影响已有规则</string>
     <string name="master_overlay">请在设置中允许显示悬浮窗</string>
     <string name="master_shortcut">通过磁贴或通知打开工具栏</string>
-    <string name="master_tile">通过控制中心的「界面编辑」磁贴打开工具栏</string>
+    <string name="master_tile">通过控制中心的磁贴打开工具栏</string>
     <string name="shortcut_hint">仅在启用编辑且允许通知时显示</string>
     <string name="guide">使用指南</string>
     <string name="about">关于</string>
@@ -40,4 +40,5 @@
     <string name="element_type">控件类型</string>
     <string name="resource_name">资源名称</string>
     <string name="element_text">控件文字</string>
+    <string name="tile_manual">请在控制中心的编辑界面添加「上帝模式 Pro」磁贴</string>
 </resources>

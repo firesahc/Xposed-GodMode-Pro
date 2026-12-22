@@ -2,14 +2,14 @@
     <string name="help_setup">准备工作</string>
     <string name="help_scope">激活模块</string>
     <string name="help_start">打开编辑工具栏</string>
-    <string name="help_start_summary">在首页打开「启用编辑」并允许显示悬浮窗。在控制中心添加「界面编辑」磁贴，点按磁贴打开工具栏。也可以在设置中开启通知栏入口。进入要编辑的应用，在工具栏中选择对应的进程。</string>
+    <string name="help_start_summary">在首页打开「启用编辑」并允许显示悬浮窗。首次打开应用时，若系统提示添加磁贴，请确认。也可在控制中心的编辑界面手动添加「上帝模式 Pro」。点按磁贴即可打开工具栏。也可以在设置中开启通知栏入口。进入要编辑的应用，在工具栏中选择对应的进程。</string>
     <string name="help_edit">创建规则</string>
     <string name="help_window">拦截弹窗</string>
     <string name="help_window_summary">在弹窗显示时使用「换窗口」选中它，点「整窗」，核对窗口后点「拦截整窗」。</string>
     <string name="help_element">屏蔽控件</string>
     <string name="help_element_summary">点「点选」后触摸要屏蔽的控件。可用「父级」或「子级」调整选区，点「预览」确认效果，再点「保存」。</string>
     <string name="help_finish">退出编辑</string>
-    <string name="help_finish_summary">点工具栏的「退出」或再次点按磁贴即可关闭工具栏。关闭首页的「启用编辑」还会停用磁贴并移除编辑通知，已保存的规则仍然生效。要恢复已关闭的弹窗，请停用规则后重新触发弹窗。</string>
+    <string name="help_finish_summary">点按运行中的通知、再次点按磁贴或点工具栏的「退出」即可关闭工具栏。关闭首页的「启用编辑」还会停用磁贴并移除编辑通知，已保存的规则仍然生效。要恢复已关闭的弹窗，请停用规则后重新触发弹窗。</string>
     <string name="help_version">%1$s (%2$d)</string>
     <string name="help_module">模块简介</string>
     <string name="help_project">开源项目</string>

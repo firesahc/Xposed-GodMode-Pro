@@ -30,6 +30,7 @@ import com.firesahc.xposed.godmodepro.manager.tile.EditorTileService;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -38,7 +39,6 @@ import java.util.concurrent.Future;
 public final class EditorService extends Service {
     private static final String CHANNEL = "editor";
     private static final String GENERATION = "generation";
-    private static final String STOP = "stop";
     private static final long POLL_MS = 1_000;
     private static final long STALL_MS = 6_000;
     private static final long PICK_TIMEOUT_MS = 30_000;
@@ -54,6 +54,8 @@ public final class EditorService extends Service {
     private volatile boolean ending;
     private final List<Future<?>> jobs = new ArrayList<>();
     private long generation;
+    // Toolbar sessions can change without the master permission generation changing.
+    private final String stopAction = "stop." + UUID.randomUUID();
 
     public static boolean active() { return running; }
 
@@ -104,7 +106,7 @@ public final class EditorService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
-        if (intent == null || STOP.equals(intent.getAction())) {
+        if (intent == null || stopAction.equals(intent.getAction())) {
             finish(0);
         } else if (!access(this).accepts(intent.getAction(), intent.getLongExtra(GENERATION, -1))) {
             // A delayed tap must neither start a service nor tear down a newer session.
@@ -173,14 +175,12 @@ public final class EditorService extends Service {
         NotificationManager notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL, getString(R.string.channel),
                 NotificationManager.IMPORTANCE_LOW));
-        var open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
-                PendingIntent.FLAG_IMMUTABLE);
-        var exit = PendingIntent.getService(this, 1, new Intent(this, EditorService.class).setAction(STOP),
-                PendingIntent.FLAG_IMMUTABLE);
+        var exit = PendingIntent.getService(this, 1, new Intent(this, EditorService.class).setAction(stopAction),
+                PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE);
         Notification notice = new Notification.Builder(this, CHANNEL)
                 .setOngoing(true).setSmallIcon(R.drawable.ic_editor)
                 .setContentTitle(getString(R.string.ongoing))
-                .setContentText(getString(R.string.return_to_manager)).setContentIntent(open)
+                .setContentText(getString(R.string.close_toolbar_hint)).setContentIntent(exit)
                 .addAction(new Notification.Action.Builder(null, getString(R.string.stop_editor), exit).build())
                 .build();
         if (Build.VERSION.SDK_INT >= 34) {

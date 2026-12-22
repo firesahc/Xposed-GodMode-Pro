@@ -121,6 +121,14 @@ def artifact(sdk, module, variant, package, version=None):
         suffixes = (".apk", "-unsigned.apk") if variant == "release" else (".apk",)
         require(apk.name in [filename + suffix for suffix in suffixes], f"Unexpected APK name: {apk}")
         check_module(apk)
+        manifest = run(sdk / "build-tools/36.0.0" / ("aapt.exe" if WIN else "aapt"),
+                       "dump", "xmltree", apk, "AndroidManifest.xml")
+        tile = APP + ".manager.tile.EditorTileService"
+        service = next((block for block in re.split(r"\n\s*E: service ", manifest) if tile in block), "")
+        require("android.permission.BIND_QUICK_SETTINGS_TILE" in service
+                and "android.service.quicksettings.action.QS_TILE" in service
+                and re.search(r"android:exported\([^)]*\)=\(type 0x12\)0xffffffff", service),
+                f"Missing or inaccessible quick settings tile in {apk}")
     print(f"Verified {package}: {apk.name}")
     return apk
 

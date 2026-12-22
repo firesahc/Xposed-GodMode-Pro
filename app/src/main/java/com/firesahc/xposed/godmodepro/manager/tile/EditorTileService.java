@@ -1,6 +1,7 @@
 package com.firesahc.xposed.godmodepro.manager.tile;
 
 import android.app.PendingIntent;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.os.Build;
 import android.service.quicksettings.Tile;
@@ -11,6 +12,11 @@ import com.firesahc.xposed.godmodepro.manager.MainActivity;
 import com.firesahc.xposed.godmodepro.manager.overlay.EditorService;
 
 public final class EditorTileService extends TileService {
+    @Override public void onTileAdded() {
+        super.onTileAdded();
+        requestListeningState(this, new ComponentName(this, EditorTileService.class));
+    }
+
     @Override public void onStartListening() {
         super.onStartListening();
         update();
@@ -19,7 +25,7 @@ public final class EditorTileService extends TileService {
     private void update() {
         Tile tile = getQsTile();
         if (tile == null) return;
-        tile.setLabel(getString(R.string.tile_label));
+        tile.setLabel(getString(R.string.app_name));
         tile.setState(!EditorService.enabled(this) ? Tile.STATE_UNAVAILABLE
                 : EditorService.active() ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         tile.updateTile();

@@ -1,7 +1,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:locale="zh">
     <string name="app_name">GodMode Pro</string>
     <string name="xposed_description">选择目标应用中的弹窗和界面元素，保存自动拦截或屏蔽规则。</string>
-    <string name="tile_label">界面编辑</string>
     <string name="status_label">模块状态</string>
     <string name="disconnected">服务未连接</string>
     <string name="disconnected_hint">在 Xposed 框架中启用模块，勾选系统框架和目标应用，并按框架提示重启。</string>
