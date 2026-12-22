@@ -2,7 +2,7 @@
     <string name="help_setup">准备工作</string>
     <string name="help_scope">激活模块</string>
     <string name="help_start">打开编辑工具栏</string>
-    <string name="help_start_summary">在首页打开「启用编辑」并允许显示悬浮窗。首次打开应用时，若系统提示添加磁贴，请确认。也可在控制中心的编辑界面手动添加「上帝模式 Pro」。点按磁贴即可打开工具栏。也可以在设置中开启通知栏入口。进入要编辑的应用，在工具栏中选择对应的进程。</string>
+    <string name="help_start_summary">在首页打开「启用编辑」并允许显示悬浮窗。展开控制中心，进入编辑界面，添加「上帝模式 Pro」磁贴并保存。点按磁贴即可打开工具栏。也可以在设置中开启通知栏入口。进入要编辑的应用，在工具栏中选择对应的进程。</string>
     <string name="help_edit">创建规则</string>
     <string name="help_window">拦截弹窗</string>
     <string name="help_window_summary">在弹窗显示时使用「换窗口」选中它，点「整窗」，核对窗口后点「拦截整窗」。</string>
