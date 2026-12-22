@@ -8,9 +8,11 @@ import org.junit.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -104,6 +106,32 @@ public class RuleStorageServiceTest {
                 RuleManager.Entry.read(APP, rule.encode(), Map.of(rule.id(), false)));
         assertThrows(IllegalStateException.class, () ->
                 RuleManager.Entry.read("other.app", rule.encode(), Map.of()));
+    }
+
+    @Test public void albumPreviewPresenceIsIndependentOfEnabledState() {
+        var withImage = dialog("A");
+        var textOnly = dialog("B");
+        var previews = Set.of(withImage.id());
+        var states = Map.of(withImage.id(), false);
+        var first = RuleManager.Entry.read(APP, withImage.encode(), states, previews);
+        var second = RuleManager.Entry.read(APP, textOnly.encode(), states, previews);
+        assertTrue(first.hasPreview());
+        assertFalse(first.enabled());
+        assertFalse(second.hasPreview());
+        assertTrue(second.enabled());
+    }
+
+    @Test public void previewArrivalDoesNotMakeAnExistingEntryStale() {
+        var rule = dialog("A");
+        add(rule).apply(rules, null);
+        var before = RuleManager.Entry.read(APP, rule.encode(), Map.of());
+        var after = RuleManager.Entry.read(APP, rule.encode(), Map.of(), Set.of(rule.id()));
+        assertFalse(before.hasPreview());
+        assertTrue(after.hasPreview());
+        before.verify(rules, Map.of());
+        after.verify(rules, Map.of());
+        new Request(APP, uuid(), null, rule.id()).apply(rules, null);
+        assertThrows(IllegalStateException.class, () -> after.verify(rules, Map.of()));
     }
 
     @Test public void staleManagerActionsCannotRestoreOrOverwriteRules() {

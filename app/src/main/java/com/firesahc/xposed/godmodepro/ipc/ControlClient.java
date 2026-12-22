@@ -1,9 +1,16 @@
 package com.firesahc.xposed.godmodepro.ipc;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.system.ErrnoException;
+
+import com.firesahc.xposed.godmodepro.rule.RuleDefinition;
+import com.firesahc.xposed.godmodepro.storage.RuleManager;
+
+import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -16,6 +23,7 @@ public final class ControlClient implements AutoCloseable {
     private ITarget peer;
     private IBinder token;
     private boolean canUndo;
+    private boolean supportsPreviews;
 
     public ControlClient(Context context) { this.context = context.getApplicationContext(); }
 
@@ -31,13 +39,26 @@ public final class ControlClient implements AutoCloseable {
         release();
         token = new Binder();
         peer = connect().select(id, token);
-        return command("status");
+        Bundle status = command("status");
+        supportsPreviews = status.getBoolean(PreviewPixels.SUPPORTED);
+        return status;
     }
 
     private static final class Answer extends IResult.Stub {
         private final CompletableFuture<Bundle> answer = new CompletableFuture<>();
-        @Override public void complete(Bundle data) { if (data != null) answer.complete(data); }
-        Bundle await() throws Exception { return answer.get(5, TimeUnit.SECONDS); }
+        @Override public void complete(Bundle data) {
+            if (data != null && !answer.complete(data)) PreviewPixels.close(data);
+        }
+
+        Bundle await() throws Exception {
+            try {
+                return answer.get(5, TimeUnit.SECONDS);
+            } catch (Exception failure) {
+                // Either discard the late reply or close one that raced the timeout.
+                if (!answer.cancel(false)) answer.thenAccept(PreviewPixels::close);
+                throw failure;
+            }
+        }
     }
 
     private Bundle send(String action) throws Exception {
@@ -45,37 +66,79 @@ public final class ControlClient implements AutoCloseable {
         Answer reply = new Answer();
         peer.command(token, action, reply);
         Bundle data = reply.await();
-        if (data.containsKey("error")) throw new IllegalStateException("编辑授权已失效");
+        if (data.containsKey("error")) {
+            PreviewPixels.close(data);
+            throw new IllegalStateException("编辑授权已失效");
+        }
         return data;
     }
 
     public Bundle command(String action) throws Exception {
         Bundle state;
+        boolean withImage = supportsPreviews && ("save".equals(action) || "preview".equals(action))
+                && RuleManager.previewsEnabled(context);
         if ("save".equals(action) || "undo".equals(action)) {
-            String rule = null;
-            if ("save".equals(action)) {
-                rule = send("capture").getString("rule");
-                if (rule == null) {
-                    state = send("status");
-                    state.putString("message", "目标已改变，请重新选择");
-                    state.putBoolean("canUndo", canUndo);
-                    return state;
-                }
+            Bundle capture = "save".equals(action) ? send(withImage ? PreviewPixels.CAPTURE : "capture") : null;
+            try {
+                state = commit(capture);
+            } finally {
+                PreviewPixels.close(capture);
             }
-            Answer reply = new Answer();
-            connect().change(token, UUID.randomUUID().toString(), rule, reply);
-            Bundle result = reply.await();
-            if (result.containsKey("error")) {
-                state = send("status");
-                state.putString("message", result.getString("error"));
-            } else {
-                canUndo = result.getBoolean("canUndo");
-                state = send("reset");
-                state.putString("message", result.getString("message"));
-            }
-        } else state = send(action);
+        } else state = send(withImage ? PreviewPixels.PREVIEW : action);
         state.putBoolean("canUndo", canUndo);
         return state;
+    }
+
+    private Bundle commit(Bundle capture) throws Exception {
+        String rule = null;
+        Bundle state;
+        if (capture != null) {
+            rule = capture.getString("rule");
+            if (rule == null) {
+                state = send("status");
+                state.putString("message", "目标已改变，请重新选择");
+                return state;
+            }
+        }
+        Answer reply = new Answer();
+        connect().change(token, UUID.randomUUID().toString(), rule, reply);
+        Bundle result = reply.await();
+        if (result.containsKey("error")) {
+            state = send("status");
+            state.putString("message", result.getString("error"));
+        } else {
+            canUndo = result.getBoolean("canUndo");
+            if (rule != null && supportsPreviews && RuleManager.previewsEnabled(context)) storePreview(capture, rule);
+            state = send("reset");
+            state.putString("message", result.getString("message"));
+        }
+        return state;
+    }
+
+    // Runs on the controller worker, only after the authority confirms the save.
+    private void storePreview(Bundle capture, String encoded) {
+        Bitmap image = null;
+        try {
+            image = PreviewPixels.copy(capture);
+            if (image == null) return;
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            if (!image.compress(Bitmap.CompressFormat.WEBP_LOSSY, 85, bytes)) return;
+            if (bytes.size() > RuleManager.MAX_PREVIEW_BYTES) {
+                // Noisy screenshots can exceed the per-rule budget. Retry once at half size.
+                Bitmap smaller = Bitmap.createScaledBitmap(image, Math.max(1, image.getWidth() / 2),
+                        Math.max(1, image.getHeight() / 2), true);
+                if (smaller != image) image.recycle();
+                image = smaller;
+                bytes.reset();
+                if (!image.compress(Bitmap.CompressFormat.WEBP_LOSSY, 80, bytes)) return;
+            }
+            if (bytes.size() <= RuleManager.MAX_PREVIEW_BYTES)
+                new RuleManager(context).attachPreview(RuleDefinition.decode(encoded), bytes.toByteArray());
+        } catch (ErrnoException | RuntimeException | OutOfMemoryError ignored) {
+            // The committed rule must not be retried on an optional image failure.
+        } finally {
+            if (image != null) image.recycle();
+        }
     }
 
     public void release() throws Exception {
@@ -83,6 +146,7 @@ public final class ControlClient implements AutoCloseable {
         peer = null;
         token = null;
         canUndo = false;
+        supportsPreviews = false;
         if (previous != null && authority != null) authority.release(previous);
     }
 

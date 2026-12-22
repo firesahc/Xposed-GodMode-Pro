@@ -1,5 +1,6 @@
 package com.firesahc.xposed.godmodepro.runtime.editor;
 
+import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -28,6 +29,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     private boolean whole;
     private boolean previewing;
     private String draft;
+    private Bitmap beforePreview;
 
     public TargetEditor(WindowRuntime runtime) {
         this.runtime = runtime;
@@ -35,15 +37,19 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     public Bundle command(String action) {
+        return command(action, false);
+    }
+
+    public Bundle command(String action, boolean captureImage) {
         try {
-            return perform(action);
+            return perform(action, captureImage);
         } catch (RuntimeException error) {
             reset();
             return state("窗口已改变，请重新选择");
         }
     }
 
-    private Bundle perform(String action) {
+    private Bundle perform(String action, boolean captureImage) {
         List<WindowSession> windows = runtime.windows();
         windows.removeIf(w -> !w.root().isShown()
                 || w.root().getWindowVisibility() != View.VISIBLE
@@ -92,7 +98,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 return state("已取消预览");
             }
             if (capture() == null) return state("请重新选择可定位的元素");
+            if (captureImage) beforePreview = PreviewCapture.draw(session.root(), selected, outline);
             previewing = runtime.preview(session, selected);
+            if (!previewing) discardImage();
             highlight();
             return state(previewing ? "正在预览屏蔽" : "预览失败");
         }
@@ -156,6 +164,21 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         } catch (RuntimeException ignored) {
             return null;
         }
+    }
+
+    /** Call immediately after capture() succeeds for save. Caller owns the returned pixels. */
+    public Bitmap takePreview() {
+        if (draft == null || session == null || picker != null) return null;
+        View root = session.root();
+        View target = whole ? root : selected;
+        Bitmap image = previewing ? beforePreview : PreviewCapture.draw(root, target, outline);
+        beforePreview = null;
+        return PreviewCapture.validated(root, target, image);
+    }
+
+    private void discardImage() {
+        if (beforePreview != null) beforePreview.recycle();
+        beforePreview = null;
     }
 
     private Bundle state(String message) {
@@ -254,6 +277,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     private void cancelPreview() {
+        discardImage();
         if (previewing) runtime.cancelPreview();
         previewing = false;
     }

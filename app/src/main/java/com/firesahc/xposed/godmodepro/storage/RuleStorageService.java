@@ -20,9 +20,11 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /** Runs under this app's UID. Only the system authority can use the remote interface. */
@@ -128,7 +130,7 @@ public final class RuleStorageService extends Service {
 
     static final class Store extends SQLiteOpenHelper {
         private Store(Context context) {
-            super(context, "rules.db", null, 2, db -> {
+            super(context, "rules.db", null, 3, db -> {
                 // Do not let the default corruption handler erase rules and return a blank database.
                 throw new IllegalStateException("Rule database is corrupt");
             });
@@ -138,6 +140,7 @@ public final class RuleStorageService extends Service {
             db.execSQL("CREATE TABLE snapshots (app TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)");
             db.execSQL("CREATE TABLE receipts (request TEXT PRIMARY KEY NOT NULL, fingerprint BLOB NOT NULL)");
             createOverrides(db);
+            createPreviews(db);
         }
 
         // Presence also protects a manually managed rule from a racing editor undo,
@@ -147,9 +150,54 @@ public final class RuleStorageService extends Service {
                     "enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(app,id))");
         }
 
+        private static void createPreviews(SQLiteDatabase db) {
+            db.execSQL("CREATE TABLE previews (app TEXT NOT NULL, id TEXT NOT NULL, " +
+                    "webp BLOB NOT NULL CHECK(length(webp) BETWEEN 1 AND " + RuleManager.MAX_PREVIEW_BYTES +
+                    "), PRIMARY KEY(app,id))");
+        }
+
         @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-            if (oldVersion != 1 || newVersion != 2) throw new IllegalStateException("Unsupported storage upgrade");
-            createOverrides(db);
+            if (oldVersion < 1 || oldVersion > 2 || newVersion != 3)
+                throw new IllegalStateException("Unsupported storage upgrade");
+            if (oldVersion == 1) createOverrides(db);
+            createPreviews(db);
+        }
+
+        boolean attachPreview(RuleDefinition rule, byte[] webp) {
+            SQLiteDatabase db = getWritableDatabase();
+            String app = rule.packageName();
+            db.beginTransaction();
+            try {
+                // Match the full immutable definition under the same lock as delete and undo.
+                if (!read(db, app).contains(rule.encode())) return false;
+                db.execSQL("INSERT OR REPLACE INTO previews(app,id,webp) VALUES (?,?,?)",
+                        new Object[]{app, rule.id(), webp});
+                db.setTransactionSuccessful();
+                return true;
+            } finally {
+                db.endTransaction();
+            }
+        }
+
+        byte[] preview(RuleDefinition rule) {
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT webp FROM previews WHERE app=? AND id=?",
+                    new String[]{rule.packageName(), rule.id()})) {
+                return cursor.moveToFirst() ? cursor.getBlob(0) : null;
+            }
+        }
+
+        // Use the covering primary key index only. The album loads pixels for visible cards.
+        private static Set<String> previewIds(SQLiteDatabase db, String app) {
+            Set<String> ids = new HashSet<>();
+            try (Cursor cursor = db.rawQuery("SELECT id FROM previews WHERE app=?", new String[]{app})) {
+                while (cursor.moveToNext()) ids.add(cursor.getString(0));
+            }
+            return ids;
+        }
+
+        private static void deletePreview(SQLiteDatabase db, String app, String id) {
+            db.delete("previews", "app=? AND id=?", new String[]{app, id});
         }
 
         private static Map<String, Boolean> overrides(SQLiteDatabase db, String app) {
@@ -188,8 +236,9 @@ public final class RuleStorageService extends Service {
                 while (cursor.moveToNext()) {
                     String app = cursor.getString(0);
                     Map<String, Boolean> states = overrides(db, app);
+                    Set<String> previews = previewIds(db, app);
                     for (String encoded : split(cursor.getString(1)))
-                        entries.add(RuleManager.Entry.read(app, encoded, states));
+                        entries.add(RuleManager.Entry.read(app, encoded, states, previews));
                 }
                 db.setTransactionSuccessful();
                 return entries;
@@ -209,6 +258,7 @@ public final class RuleStorageService extends Service {
                 if (enabled == null) {
                     rules.remove(entry.rule().encode());
                     write(db, app, rules);
+                    deletePreview(db, app, id);
                     db.delete("overrides", "app=? AND id=?", new String[]{app, id});
                 } else {
                     db.execSQL("INSERT OR REPLACE INTO overrides VALUES (?, ?, ?)",
@@ -238,6 +288,7 @@ public final class RuleStorageService extends Service {
                 String affected = request.apply(rules, previous);
                 if (request.id() != null && previous == null) {
                     write(db, request.app(), rules);
+                    if (request.remove() != null) deletePreview(db, request.app(), request.remove());
                     db.execSQL("INSERT INTO receipts VALUES (?, ?)",
                             new Object[]{request.id(), request.fingerprint()});
                     db.execSQL("DELETE FROM receipts WHERE rowid IN " +

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -45,13 +46,15 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
     var pkg by rememberSaveable { mutableStateOf("") }
     var id by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailOrigin by rememberSaveable { mutableStateOf(Page.HOME) }
+    val albumScrolls = rememberSaveableStateHolder()
     val homeScroll = rememberLazyListState()
     val ruleScroll = rememberLazyListState()
     val app = model.apps?.find { it.pkg == pkg }
     val entry = app?.entries?.find { it.rule().id() == id }
     fun back() {
         when {
-            page == Page.DETAILS -> page = Page.RULES
+            page == Page.DETAILS -> page = detailOrigin
             page != Page.HOME -> page = Page.HOME
             else -> query = null
         }
@@ -59,7 +62,7 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
     BackHandler(page != Page.HOME || query != null) { back() }
     LaunchedEffect(page, app, entry, model.apps) {
         if (model.apps != null && !model.failed) {
-            if (page == Page.DETAILS && entry == null) page = Page.RULES
+            if (page == Page.DETAILS && entry == null) page = detailOrigin
             if (page == Page.RULES && app == null) page = Page.HOME
         }
     }
@@ -143,14 +146,17 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                         else Preference(stringResource(R.string.no_rules), stringResource(R.string.no_rules_hint))
                     }
                     items(results, key = { it.pkg }) { group ->
-                        Row(Modifier.fillMaxWidth().clickable {
-                            id = ""
-                            pkg = group.pkg
-                            page = Page.RULES
-                        }.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            group.icon?.let { Image(it, null, Modifier.size(40.dp)) }
-                            Preference(group.label, stringResource(R.string.rule_count, group.entries.size,
-                                group.entries.count { it.enabled() }))
+                        albumScrolls.SaveableStateProvider(group.pkg) {
+                            AppRuleAlbum(group, model, onOpenApp = {
+                                id = ""
+                                pkg = group.pkg
+                                page = Page.RULES
+                            }, onOpenRule = { ruleId ->
+                                pkg = group.pkg
+                                id = ruleId
+                                detailOrigin = Page.HOME
+                                page = Page.DETAILS
+                            })
                         }
                     }
                 }
@@ -162,8 +168,12 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                     items(app.entries, key = { it.rule().id() }) { row ->
                         Row(Modifier.fillMaxWidth().clickable {
                             id = row.rule().id()
+                            detailOrigin = Page.RULES
                             page = Page.DETAILS
                         }.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            rememberRulePreview(row, thumbnail = true)?.let { image ->
+                                Image(image, null, Modifier.padding(start = 16.dp).size(52.dp))
+                            }
                             Box(Modifier.weight(1f)) { Preference(row.rule().label(), kind(row)) }
                             Switch(row.enabled(), { model.change(row, it) }, enabled = !model.saving)
                         }
@@ -176,7 +186,7 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
 }
 
 @Composable
-private fun kind(entry: Entry) = stringResource(when (entry.rule().window().kind()) {
+internal fun kind(entry: Entry) = stringResource(when (entry.rule().window().kind()) {
     "DIALOG" -> R.string.dialog_kind
     "POPUP" -> R.string.popup_kind
     else -> R.string.page_kind
@@ -188,6 +198,10 @@ private fun Details(entry: Entry, model: ManagerModel) {
     val window = rule.window()
     var confirm by rememberSaveable(rule.id()) { mutableStateOf(false) }
     Column(Modifier.verticalScroll(rememberScrollState())) {
+        rememberRulePreview(entry, thumbnail = false)?.let { image ->
+            Image(image, rule.label(), Modifier.fillMaxWidth().heightIn(max = 340.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp))
+        }
         Preference(rule.label(), rule.packageName())
         Toggle(stringResource(R.string.rule_enabled), entry.enabled(), !model.saving) { model.change(entry, it) }
         Preference(stringResource(R.string.effect),
@@ -209,13 +223,19 @@ private fun Details(entry: Entry, model: ManagerModel) {
             Text(stringResource(R.string.delete_rule), color = MaterialTheme.colors.error)
         }
     }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
-        text = { Text(stringResource(R.string.delete_prompt, rule.label())) },
+    if (confirm) DeleteRuleDialog(entry, model) { confirm = false }
+}
+
+@Composable
+internal fun DeleteRuleDialog(entry: Entry, model: ManagerModel, dismiss: () -> Unit) {
+    AlertDialog(onDismissRequest = dismiss,
+        text = { Text(stringResource(R.string.delete_prompt, entry.rule().label())) },
         confirmButton = {
-            TextButton(onClick = { confirm = false; model.change(entry, null) }) {
+            TextButton(enabled = !model.saving && !model.failed,
+                onClick = { dismiss(); model.change(entry, null) }) {
                 Text(stringResource(R.string.delete_rule), color = MaterialTheme.colors.error)
             }
         }, dismissButton = {
-            TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.cancel)) }
+            TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) }
         })
 }

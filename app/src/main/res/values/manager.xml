@@ -15,7 +15,9 @@
     <string name="no_rules">暂无规则</string>
     <string name="no_rules_hint">使用编辑工具栏选择弹窗或控件，保存为规则</string>
     <string name="no_match">没有匹配的应用</string>
-    <string name="rule_count">%1$d 条规则，已启用 %2$d 条</string>
+    <string name="rule_count">%1$d 条</string>
+    <string name="rule_enabled_count">已启用 %1$d/%2$d</string>
+    <string name="rule_disabled">已停用</string>
     <string name="rule_details">规则详情</string>
     <string name="rule_enabled">启用规则</string>
     <string name="rule_saved">已保存</string>
@@ -40,4 +42,6 @@
     <string name="element_type">控件类型</string>
     <string name="resource_name">资源名称</string>
     <string name="element_text">控件文字</string>
+    <string name="save_previews">保存规则预览图</string>
+    <string name="save_previews_summary">新建规则时，在本机保存所选弹窗或控件的图片。关闭后保留已有图片。</string>
 </resources>

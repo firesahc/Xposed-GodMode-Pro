@@ -6,17 +6,36 @@ import com.firesahc.xposed.godmodepro.ipc.Discovery;
 import com.firesahc.xposed.godmodepro.rule.RuleDefinition;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Local management API. Use off the UI thread, including discovery after a durable change. */
 public final class RuleManager {
+    public static final int MAX_PREVIEW_BYTES = 512 * 1024;
+
+    public static boolean previewsEnabled(Context context) {
+        return context.getSharedPreferences("editor", Context.MODE_PRIVATE).getBoolean("savePreviews", true);
+    }
+
+    public static void setPreviewsEnabled(Context context, boolean enabled) {
+        context.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().putBoolean("savePreviews", enabled).apply();
+    }
+
     private final Context context;
     public RuleManager(Context context) { this.context = context.getApplicationContext(); }
 
-    public record Entry(RuleDefinition rule, boolean enabled) {
+    public record Entry(RuleDefinition rule, boolean enabled, boolean hasPreview) {
+        public Entry(RuleDefinition rule, boolean enabled) {
+            this(rule, enabled, false);
+        }
+
         static Entry read(String app, String encoded, Map<String, Boolean> overrides) {
+            return read(app, encoded, overrides, Set.of());
+        }
+
+        static Entry read(String app, String encoded, Map<String, Boolean> overrides, Set<String> previews) {
             RuleDefinition rule = RuleDefinition.decode(encoded);
             if (!app.equals(rule.packageName())) throw new IllegalStateException("Rule package mismatch");
-            return new Entry(rule, overrides.getOrDefault(rule.id(), true));
+            return new Entry(rule, overrides.getOrDefault(rule.id(), true), previews.contains(rule.id()));
         }
 
         void verify(List<String> snapshot, Map<String, Boolean> overrides) {
@@ -27,6 +46,17 @@ public final class RuleManager {
 
     public List<Entry> list() {
         return RuleStorageService.store(context).list();
+    }
+
+    /** Optional, already validated WebP. A late capture cannot recreate a deleted rule. */
+    public boolean attachPreview(RuleDefinition rule, byte[] webp) {
+        if (webp == null || webp.length == 0 || webp.length > MAX_PREVIEW_BYTES) return false;
+        return RuleStorageService.store(context).attachPreview(rule, webp);
+    }
+
+    /** Returns only the requested image, never populates the runtime snapshot. */
+    public byte[] preview(RuleDefinition rule) {
+        return RuleStorageService.store(context).preview(rule);
     }
 
     public boolean setEnabled(Entry entry, boolean enabled) { return change(entry, enabled); }

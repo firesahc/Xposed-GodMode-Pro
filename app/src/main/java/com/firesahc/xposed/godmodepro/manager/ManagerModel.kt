@@ -59,7 +59,7 @@ class ManagerModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { access.withLock { read() } }
     }
 
-    // null removes a rule only after explicit confirmation on its details page.
+    // null removes a rule only after confirmation from the album or details.
     fun change(entry: Entry, enabled: Boolean?) {
         if (saving || failed) return
         saving = true

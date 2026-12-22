@@ -13,6 +13,7 @@ import com.firesahc.xposed.godmodepro.ipc.Discovery;
 import com.firesahc.xposed.godmodepro.ipc.IAuthority;
 import com.firesahc.xposed.godmodepro.ipc.IResult;
 import com.firesahc.xposed.godmodepro.ipc.ITarget;
+import com.firesahc.xposed.godmodepro.ipc.PreviewPixels;
 import com.firesahc.xposed.godmodepro.platform.xposed.WindowHooks;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime;
 import com.firesahc.xposed.godmodepro.runtime.editor.TargetEditor;
@@ -111,15 +112,33 @@ final class TargetEntry extends ITarget.Stub {
                 main.removeCallbacks(expire);
                 main.postDelayed(expire, 8000);
                 if (editor == null) editor = new TargetEditor(runtime);
-                if ("capture".equals(action)) answer.putString("rule", editor.capture());
-                else if ("reset".equals(action)) {
+                if ("capture".equals(action) || PreviewPixels.CAPTURE.equals(action)) {
+                    String rule = editor.capture();
+                    answer.putString("rule", rule);
+                    if (rule != null && PreviewPixels.CAPTURE.equals(action))
+                        PreviewPixels.put(answer, editor.takePreview());
+                } else if ("reset".equals(action)) {
                     editor.reset();
                     answer = editor.command("status");
+                } else if (PreviewPixels.PREVIEW.equals(action)) {
+                    answer = editor.command("preview", true);
                 } else answer = editor.command(action);
+                if ("status".equals(action)) answer.putBoolean(PreviewPixels.SUPPORTED, true);
             } catch (RuntimeException invalid) {
                 answer.putBoolean("error", true);
             }
-            try { callback.complete(answer); } catch (RemoteException | RuntimeException ignored) { }
+            try {
+                callback.complete(answer);
+            } catch (RemoteException | RuntimeException ignored) {
+                // A transport that rejects descriptors can still carry the rule.
+                if (answer.containsKey("rule")) {
+                    Bundle fallback = new Bundle();
+                    fallback.putString("rule", answer.getString("rule"));
+                    try { callback.complete(fallback); } catch (RemoteException | RuntimeException lost) { }
+                }
+            } finally {
+                PreviewPixels.close(answer);
+            }
         });
     }
 }

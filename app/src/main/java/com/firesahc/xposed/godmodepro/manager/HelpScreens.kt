@@ -15,6 +15,7 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -23,6 +24,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.firesahc.xposed.godmodepro.R
 import com.firesahc.xposed.godmodepro.ipc.ControlClient
+import com.firesahc.xposed.godmodepro.storage.RuleManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -72,6 +74,13 @@ fun SettingsContent(
             summary = stringResource(R.string.shortcut_hint),
             onChange = activity::updateShortcut
         )
+        Section(stringResource(R.string.app_rules))
+        val savePreviews = remember { mutableStateOf(RuleManager.previewsEnabled(activity)) }
+        Toggle(stringResource(R.string.save_previews), savePreviews.value,
+            summary = stringResource(R.string.save_previews_summary)) {
+            RuleManager.setPreviewsEnabled(activity, it)
+            savePreviews.value = it
+        }
     }
 }
 
@@ -85,6 +94,7 @@ fun GuideContent() {
         Preference(stringResource(R.string.help_window), stringResource(R.string.help_window_summary))
         Preference(stringResource(R.string.help_element), stringResource(R.string.help_element_summary))
         Preference(stringResource(R.string.help_finish), stringResource(R.string.help_finish_summary))
+        Preference(stringResource(R.string.help_album), stringResource(R.string.help_album_summary))
     }
 }
 

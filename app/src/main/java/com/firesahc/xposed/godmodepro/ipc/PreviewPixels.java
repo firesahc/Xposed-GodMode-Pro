@@ -1,0 +1,81 @@
+package com.firesahc.xposed.godmodepro.ipc;
+
+import android.graphics.Bitmap;
+import android.os.Bundle;
+import android.os.SharedMemory;
+import android.system.ErrnoException;
+import android.system.OsConstants;
+import java.nio.ByteBuffer;
+
+/** Optional ARGB pixels in a capture reply. No file paths or compressed input from hosts. */
+public final class PreviewPixels {
+    public static final String SUPPORTED = "supportsRulePreviews";
+    public static final String CAPTURE = "captureWithImage";
+    public static final String PREVIEW = "previewWithImage";
+    private static final String PIXELS = "previewPixels";
+    private static final String WIDTH = "previewWidth";
+    private static final String HEIGHT = "previewHeight";
+
+    private PreviewPixels() {}
+
+    static boolean valid(int w, int h, int bytes) {
+        return w > 0 && w <= 1024 && h > 0 && h <= 1024 && bytes == w * h * 4;
+    }
+
+    /** Consumes image. Both processes close their handle independently. */
+    public static void put(Bundle reply, Bitmap image) {
+        if (image == null) return;
+        SharedMemory memory = null;
+        try {
+            int w = image.getWidth(), h = image.getHeight();
+            if (image.getConfig() != Bitmap.Config.ARGB_8888 || !valid(w, h, image.getByteCount())) return;
+            memory = SharedMemory.create("rule-preview", image.getByteCount());
+            ByteBuffer buffer = memory.mapReadWrite();
+            try {
+                image.copyPixelsToBuffer(buffer);
+            } finally {
+                SharedMemory.unmap(buffer);
+            }
+            if (!memory.setProtect(OsConstants.PROT_READ)) return;
+            reply.putInt(WIDTH, w);
+            reply.putInt(HEIGHT, h);
+            reply.putParcelable(PIXELS, memory);
+            memory = null;
+        } catch (ErrnoException | RuntimeException | OutOfMemoryError ignored) {
+            // Rule data remains usable without a preview.
+        } finally {
+            if (memory != null) memory.close();
+            image.recycle();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static SharedMemory handle(Bundle reply) {
+        return reply.getParcelable(PIXELS);
+    }
+
+    static Bitmap copy(Bundle reply) throws ErrnoException {
+        SharedMemory memory = handle(reply);
+        if (memory == null) return null;
+        int w = reply.getInt(WIDTH), h = reply.getInt(HEIGHT);
+        if (!valid(w, h, memory.getSize())) return null;
+        ByteBuffer buffer = memory.mapReadOnly();
+        try {
+            Bitmap image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            image.copyPixelsFromBuffer(buffer);
+            return image;
+        } finally {
+            SharedMemory.unmap(buffer);
+        }
+    }
+
+    public static void close(Bundle reply) {
+        if (reply == null) return;
+        try {
+            SharedMemory memory = handle(reply);
+            if (memory != null) memory.close();
+        } catch (RuntimeException ignored) {
+            // A malformed reply is not a usable preview.
+        }
+    }
+}
