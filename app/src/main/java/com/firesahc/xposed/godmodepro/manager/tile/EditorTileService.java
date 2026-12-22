@@ -3,6 +3,7 @@ package com.firesahc.xposed.godmodepro.manager.tile;
 import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
@@ -26,8 +27,11 @@ public final class EditorTileService extends TileService {
         Tile tile = getQsTile();
         if (tile == null) return;
         tile.setLabel(getString(R.string.app_name));
-        tile.setState(!EditorService.enabled(this) ? Tile.STATE_UNAVAILABLE
-                : EditorService.active() ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+        int state = !EditorService.enabled(this) ? Tile.STATE_UNAVAILABLE
+                : EditorService.active() ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE;
+        tile.setIcon(Icon.createWithResource(this, state == Tile.STATE_ACTIVE
+                ? R.drawable.ic_angel_normal : R.drawable.ic_angel_disable));
+        tile.setState(state);
         tile.updateTile();
     }
 
