@@ -7,6 +7,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 
 class RulePreviewTest {
+    @Test fun thumbnailSamplingStartsAtOneAndUsesTheCroppedEdge() {
+        val target = PreviewRegion(PreviewRegion.Kind.CONTEXT, 0f, 0f, .25f, .125f)
+        assertEquals(1, target.crop(1024, 1024).thumbnailSampleSize())
+        assertEquals(1, PreviewRegion.TARGET.crop(320, 1).thumbnailSampleSize())
+        assertEquals(2, PreviewRegion.TARGET.crop(1, 321).thumbnailSampleSize())
+        assertEquals(2, PreviewRegion.WINDOW.crop(640, 320).thumbnailSampleSize())
+        assertEquals(4, PreviewRegion.WINDOW.crop(641, 320).thumbnailSampleSize())
+        assertEquals(4, PreviewRegion.WINDOW.crop(461, 1024).thumbnailSampleSize())
+    }
+
     @Test fun zoomAnchorsFocusAndClampsPanToImage() {
         val size = Size(400f, 400f)
         val focus = Offset(225f, 250f)

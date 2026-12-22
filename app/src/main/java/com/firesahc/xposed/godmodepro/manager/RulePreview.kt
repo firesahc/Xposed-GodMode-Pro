@@ -26,7 +26,15 @@ private val thumbnails by lazy {
 
 internal data class DetailPreview(val image: ImageBitmap, val region: PreviewRegion)
 
-internal data class Crop(val x: Int, val y: Int, val width: Int, val height: Int)
+internal data class Crop(val x: Int, val y: Int, val width: Int, val height: Int) {
+    fun thumbnailSampleSize(): Int {
+        // BitmapFactory treats its default zero as 1, but division needs a positive divisor.
+        var sample = 1
+        val edge = maxOf(width, height)
+        while (edge > 320 * sample) sample *= 2
+        return sample
+    }
+}
 
 // Round outwards so a thin or partially visible target never becomes an empty crop.
 internal fun PreviewRegion.crop(width: Int, height: Int): Crop {
@@ -47,7 +55,7 @@ private fun decode(saved: RuleManager.Preview, thumbnail: Boolean): Bitmap? {
     if (thumbnail) {
         // Sample for the element, not the surrounding window.
         val crop = saved.region().crop(options.outWidth, options.outHeight)
-        while (maxOf(crop.width, crop.height) / options.inSampleSize > 320) options.inSampleSize *= 2
+        options.inSampleSize = crop.thumbnailSampleSize()
     }
     val image = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
     if (!thumbnail || saved.region().kind() != PreviewRegion.Kind.CONTEXT) return image
