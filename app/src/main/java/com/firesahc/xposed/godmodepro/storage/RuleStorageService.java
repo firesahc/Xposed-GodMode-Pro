@@ -19,12 +19,22 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-/** Runs under this app's UID. Only the system authority can access the database. */
+/** Runs under this app's UID. Only the system authority can use the remote interface. */
 public final class RuleStorageService extends Service {
-    private Store store;
+    // UI and service share one helper for the lifetime of the manager process.
+    // Concurrent first opens must not race through the same schema upgrade twice.
+    private static Store shared;
+    static synchronized Store store(Context context) {
+        if (shared == null) shared = new Store(context.getApplicationContext());
+        return shared;
+    }
+
     private final IStorage.Stub binder = new IStorage.Stub() {
         @Override public Bundle transactRules(String appId, String requestId, String addRule,
                                                String removeId) {
@@ -32,7 +42,7 @@ public final class RuleStorageService extends Service {
                 throw new SecurityException("Only system_server can access rule storage");
             }
             try {
-                return store.transact(new Request(appId, requestId, addRule, removeId));
+                return store(RuleStorageService.this).transact(new Request(appId, requestId, addRule, removeId));
             } catch (IllegalStateException failure) {
                 throw failure;
             } catch (RuntimeException failure) {
@@ -41,18 +51,8 @@ public final class RuleStorageService extends Service {
         }
     };
 
-    @Override public void onCreate() {
-        super.onCreate();
-        store = new Store(this);
-    }
-
     @Override public IBinder onBind(Intent intent) {
         return binder;
-    }
-
-    @Override public void onDestroy() {
-        store.close();
-        super.onDestroy();
     }
 
     record Request(String app, String id, String add, String remove) {
@@ -126,9 +126,9 @@ public final class RuleStorageService extends Service {
         }
     }
 
-    private static final class Store extends SQLiteOpenHelper {
-        Store(Context context) {
-            super(context, "rules.db", null, 1, db -> {
+    static final class Store extends SQLiteOpenHelper {
+        private Store(Context context) {
+            super(context, "rules.db", null, 2, db -> {
                 // Do not let the default corruption handler erase rules and return a blank database.
                 throw new IllegalStateException("Rule database is corrupt");
             });
@@ -137,24 +137,97 @@ public final class RuleStorageService extends Service {
         @Override public void onCreate(SQLiteDatabase db) {
             db.execSQL("CREATE TABLE snapshots (app TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)");
             db.execSQL("CREATE TABLE receipts (request TEXT PRIMARY KEY NOT NULL, fingerprint BLOB NOT NULL)");
+            createOverrides(db);
+        }
+
+        // Presence also protects a manually managed rule from a racing editor undo,
+        // even after a disable/enable cycle. No metadata is sent to injected processes.
+        private static void createOverrides(SQLiteDatabase db) {
+            db.execSQL("CREATE TABLE overrides (app TEXT NOT NULL, id TEXT NOT NULL, " +
+                    "enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(app,id))");
         }
 
         @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-            throw new IllegalStateException("Unsupported storage upgrade");
+            if (oldVersion != 1 || newVersion != 2) throw new IllegalStateException("Unsupported storage upgrade");
+            createOverrides(db);
+        }
+
+        private static Map<String, Boolean> overrides(SQLiteDatabase db, String app) {
+            Map<String, Boolean> states = new HashMap<>();
+            try (Cursor cursor = db.rawQuery("SELECT id, enabled FROM overrides WHERE app=?", new String[]{app})) {
+                while (cursor.moveToNext()) states.put(cursor.getString(0), cursor.getInt(1) == 1);
+            }
+            return states;
+        }
+
+        private static ArrayList<String> read(SQLiteDatabase db, String app) {
+            try (Cursor cursor = db.rawQuery("SELECT payload FROM snapshots WHERE app=?", new String[]{app})) {
+                return cursor.moveToFirst() ? split(cursor.getString(0)) : new ArrayList<>();
+            }
+        }
+
+        private static ArrayList<String> split(String payload) {
+            // Canonical encoded rules never contain a newline.
+            return new ArrayList<>(Arrays.asList(payload.split("\n", -1)));
+        }
+
+        private static void write(SQLiteDatabase db, String app, List<String> rules) {
+            if (rules.isEmpty()) {
+                db.delete("snapshots", "app=?", new String[]{app});
+            } else {
+                db.execSQL("INSERT OR REPLACE INTO snapshots VALUES (?, ?)",
+                        new Object[]{app, String.join("\n", rules)});
+            }
+        }
+
+        List<RuleManager.Entry> list() {
+            List<RuleManager.Entry> entries = new ArrayList<>();
+            SQLiteDatabase db = getWritableDatabase();
+            db.beginTransactionNonExclusive();
+            try (Cursor cursor = db.rawQuery("SELECT app, payload FROM snapshots ORDER BY app", null)) {
+                while (cursor.moveToNext()) {
+                    String app = cursor.getString(0);
+                    Map<String, Boolean> states = overrides(db, app);
+                    for (String encoded : split(cursor.getString(1)))
+                        entries.add(RuleManager.Entry.read(app, encoded, states));
+                }
+                db.setTransactionSuccessful();
+                return entries;
+            } finally {
+                db.endTransaction();
+            }
+        }
+
+        void change(RuleManager.Entry entry, Boolean enabled) {
+            SQLiteDatabase db = getWritableDatabase();
+            String app = entry.rule().packageName();
+            String id = entry.rule().id();
+            db.beginTransaction();
+            try {
+                ArrayList<String> rules = read(db, app);
+                entry.verify(rules, overrides(db, app));
+                if (enabled == null) {
+                    rules.remove(entry.rule().encode());
+                    write(db, app, rules);
+                    db.delete("overrides", "app=? AND id=?", new String[]{app, id});
+                } else {
+                    db.execSQL("INSERT OR REPLACE INTO overrides VALUES (?, ?, ?)",
+                            new Object[]{app, id, enabled ? 1 : 0});
+                }
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
         }
 
         Bundle transact(Request request) {
             SQLiteDatabase db = getWritableDatabase();
             db.beginTransaction();
             try {
-                ArrayList<String> rules = new ArrayList<>();
-                // RuleDefinition encodes canonical URL-safe Base64. A newline cannot occur in a rule.
-                try (Cursor cursor = db.rawQuery("SELECT payload FROM snapshots WHERE app=?",
-                        new String[]{request.app()})) {
-                    if (cursor.moveToFirst()) {
-                        rules.addAll(Arrays.asList(cursor.getString(0).split("\n", -1)));
-                    }
-                }
+                ArrayList<String> rules = read(db, request.app());
+                Map<String, Boolean> states = overrides(db, request.app());
+                if (request.remove() != null && states.containsKey(request.remove()))
+                    throw new IllegalStateException("Managed rule cannot be undone");
                 byte[] previous = null;
                 if (request.id() != null) {
                     try (Cursor cursor = db.rawQuery("SELECT fingerprint FROM receipts WHERE request=?",
@@ -164,12 +237,7 @@ public final class RuleStorageService extends Service {
                 }
                 String affected = request.apply(rules, previous);
                 if (request.id() != null && previous == null) {
-                    if (rules.isEmpty()) {
-                        db.delete("snapshots", "app=?", new String[]{request.app()});
-                    } else {
-                        db.execSQL("INSERT OR REPLACE INTO snapshots VALUES (?, ?)",
-                                new Object[]{request.app(), String.join("\n", rules)});
-                    }
+                    write(db, request.app(), rules);
                     db.execSQL("INSERT INTO receipts VALUES (?, ?)",
                             new Object[]{request.id(), request.fingerprint()});
                     db.execSQL("DELETE FROM receipts WHERE rowid IN " +
@@ -177,6 +245,8 @@ public final class RuleStorageService extends Service {
                 }
                 // On replay, report the original affected ID but always return the latest snapshot.
                 Bundle response = new Bundle();
+                if (!states.isEmpty())
+                    rules.removeIf(encoded -> !RuleManager.Entry.read(request.app(), encoded, states).enabled());
                 response.putStringArrayList("rules", rules);
                 response.putString("affected", affected);
                 db.setTransactionSuccessful();

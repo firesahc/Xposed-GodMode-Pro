@@ -3,6 +3,7 @@ import java.time.format.DateTimeFormatter
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.compose)
 }
 
 fun git(vararg arguments: String, optional: Boolean = false): String? {
@@ -40,6 +41,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
+        compose = true
         aidl = true
         viewBinding = true
     }
@@ -52,6 +54,11 @@ android {
 }
 base { archivesName.set("GodMode-Pro-v$buildVersion") }
 dependencies {
+    implementation(libs.activity.compose)
+    implementation(libs.compose.material)
+    implementation(libs.lifecycle.runtime)
+    implementation(libs.lifecycle.viewmodel)
+    implementation(libs.compose.icons)
     compileOnly(files(rootProject.file("libs/xposed-api-89.jar")))
     testImplementation(libs.junit)
 }

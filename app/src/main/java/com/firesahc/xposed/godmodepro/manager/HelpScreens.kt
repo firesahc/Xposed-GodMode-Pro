@@ -1,0 +1,119 @@
+package com.firesahc.xposed.godmodepro.manager
+
+import android.content.Intent
+import androidx.core.net.toUri
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.firesahc.xposed.godmodepro.R
+
+@Composable
+fun SettingsContent(
+    activity: MainActivity,
+    online: Int?,
+    shortcut: Boolean,
+    overlay: Boolean,
+    notifications: Boolean
+) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+        Section(stringResource(R.string.status_label))
+        when {
+            online == null -> Preference(stringResource(R.string.checking_status), stringResource(R.string.checking_hint))
+            online < 0 -> Preference(
+                stringResource(R.string.disconnected),
+                stringResource(R.string.disconnected_hint)
+            )
+            else -> Preference(
+                stringResource(R.string.available),
+                if (online == 0) stringResource(R.string.available_hint)
+                else stringResource(R.string.targets_online, online)
+            )
+        }
+        Section(stringResource(R.string.permission_title))
+        Preference(
+            stringResource(R.string.overlay_label),
+            stringResource(if (overlay) R.string.permission_granted else R.string.permission_grant),
+            activity::overlaySettings
+        )
+        Preference(
+            stringResource(R.string.notification_label),
+            stringResource(if (notifications) R.string.permission_granted else R.string.permission_grant),
+            activity::notifications
+        )
+        Toggle(
+            stringResource(R.string.shortcut),
+            checked = notifications && shortcut,
+            enabled = notifications,
+            onChange = activity::updateShortcut
+        )
+    }
+}
+
+@Composable
+fun GuideContent() {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+        Section(stringResource(R.string.help_setup))
+        Preference(stringResource(R.string.help_scope), stringResource(R.string.disconnected_hint))
+        Preference(stringResource(R.string.help_start), stringResource(R.string.help_start_summary))
+        Section(stringResource(R.string.help_edit))
+        Preference(stringResource(R.string.help_window), stringResource(R.string.help_window_summary))
+        Preference(stringResource(R.string.help_element), stringResource(R.string.help_element_summary))
+        Preference(stringResource(R.string.help_finish), stringResource(R.string.help_finish_summary))
+    }
+}
+
+@Composable
+fun AboutContent() {
+    val context = LocalContext.current
+    val info = remember(context) {
+        @Suppress("DEPRECATION")
+        context.packageManager.getPackageInfo(context.packageName, 0)
+    }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Image(painterResource(R.mipmap.ic_god), null, Modifier.size(80.dp))
+            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.h6)
+            Text(
+                stringResource(R.string.help_version, info.versionName.orEmpty(), info.longVersionCode),
+                style = MaterialTheme.typography.body2
+            )
+        }
+        Preference(stringResource(R.string.help_module), stringResource(R.string.xposed_description))
+        Section(stringResource(R.string.help_project))
+        val project = "https://github.com/firesahc/Xposed-GodMode-Pro"
+        ProjectLink(stringResource(R.string.help_source), project)
+        ProjectLink(stringResource(R.string.help_original), "https://github.com/kaisar945/Xposed-GodMode")
+        ProjectLink(stringResource(R.string.help_feedback), "$project/issues")
+        Preference(stringResource(R.string.help_license), "GNU GPL v3")
+    }
+}
+
+@Composable
+private fun ProjectLink(title: String, url: String) {
+    val context = LocalContext.current
+    Preference(title, url) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+        } catch (_: android.content.ActivityNotFoundException) {
+            Toast.makeText(context, R.string.help_no_browser, Toast.LENGTH_SHORT).show()
+        }
+    }
+}

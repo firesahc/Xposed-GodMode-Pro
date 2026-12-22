@@ -7,6 +7,7 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.Assert.assertEquals;
@@ -92,5 +93,27 @@ public class RuleStorageServiceTest {
             rules.add(rule.encode());
         }
         throw new AssertionError("Test did not reach snapshot size limit");
+    }
+
+    @Test public void managerDefaultsToEnabledAndRespectsExplicitOverrides() {
+        var rule = dialog("A");
+        var enabled = new RuleManager.Entry(rule, true);
+        assertEquals(enabled, RuleManager.Entry.read(APP, rule.encode(), Map.of()));
+        assertEquals(enabled, RuleManager.Entry.read(APP, rule.encode(), Map.of(rule.id(), true)));
+        assertEquals(new RuleManager.Entry(rule, false),
+                RuleManager.Entry.read(APP, rule.encode(), Map.of(rule.id(), false)));
+        assertThrows(IllegalStateException.class, () ->
+                RuleManager.Entry.read("other.app", rule.encode(), Map.of()));
+    }
+
+    @Test public void staleManagerActionsCannotRestoreOrOverwriteRules() {
+        var rule = dialog("A");
+        var entry = new RuleManager.Entry(rule, true);
+        add(rule).apply(rules, null);
+        add(dialog("B")).apply(rules, null);
+        entry.verify(rules, Map.of());
+        assertThrows(IllegalStateException.class, () -> entry.verify(rules, Map.of(rule.id(), false)));
+        rules.remove(rule.encode());
+        assertThrows(IllegalStateException.class, () -> entry.verify(rules, Map.of()));
     }
 }

@@ -1,0 +1,9 @@
+<resources>
+    <color name="manager_background">#2E3034</color>
+
+    <style name="Theme.GodModePro.Manager" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/manager_background</item>
+        <item name="android:colorAccent">@color/manager_accent</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

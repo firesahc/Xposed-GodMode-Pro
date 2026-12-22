@@ -11,6 +11,11 @@ final class EditHistory {
     private final ArrayDeque<String> undo = new ArrayDeque<>();
     private final Map<String, Mutation> requests = new HashMap<>();
 
+    // A stale "undo last" command must never fall through to a different rule.
+    void forget(String ruleId) {
+        if (undo.contains(ruleId)) undo.clear();
+    }
+
     boolean canUndo() { return !undo.isEmpty(); }
     Mutation prepare(String request, String add) {
         Mutation previous = requests.get(request);

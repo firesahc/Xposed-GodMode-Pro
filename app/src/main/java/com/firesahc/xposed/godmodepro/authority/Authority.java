@@ -167,6 +167,19 @@ public final class Authority extends IAuthority.Stub {
         for (Target target : targets.values()) send(target, empty);
     }
 
+    @Override public void refreshRules(String app, String ruleId) {
+        requireOwner(Discovery.APP);
+        if (app == null || ruleId == null) throw new IllegalArgumentException();
+        // Queue behind editor commits so an older response cannot replace this reload.
+        worker.execute(() -> {
+            synchronized (this) {
+                if (active != null && active.target.app.equals(app)) active.history.forget(ruleId);
+                snapshots.remove(app);
+            }
+            load(app, 0);
+        });
+    }
+
     @Override public void change(IBinder token, String request, String rule, IResult result) {
         requireOwner(Discovery.APP);
         if (request == null || result == null || !UUID.fromString(request).toString().equals(request))

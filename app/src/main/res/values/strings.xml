@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="zh">
     <string name="app_name">GodMode Pro</string>
     <string name="xposed_description">选择目标应用中的弹窗和界面元素，保存自动拦截或屏蔽规则。</string>
     <string name="tile_label">界面编辑</string>
@@ -10,5 +10,4 @@
     <string name="permission_grant">去授权</string>
     <string name="permission_granted">已允许</string>
     <string name="settings_unavailable">请在系统设置中手动调整权限。</string>
-    <string name="instructions">打开目标应用后，从工具栏中选择窗口或元素。退出编辑后，已保存的规则仍会自动生效。</string>
 </resources>

@@ -1,12 +1,8 @@
 <resources>
     <color name="page">#F1F5F7</color>
-    <color name="surface">#FFFFFF</color>
-    <color name="ink">#122437</color>
-    <color name="muted">#53677B</color>
     <color name="action">#007160</color>
     <color name="navy">#11283E</color>
     <color name="mint">#65E9C9</color>
-    <color name="line">#DEE6EC</color>
     <color name="panel_hint">#C8D9E6</color>
     <color name="gold">#FFD593</color>
 </resources>

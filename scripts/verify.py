@@ -40,13 +40,16 @@ def sdk_path():
 
 def check_imports():
     base = Path("app/src/main/java")
-    for source in base.rglob("*.java"):
+    for source in (*base.rglob("*.java"), *base.rglob("*.kt")):
         code = source.read_text("utf-8")
         path = source.relative_to(base).as_posix()
         relative = path.removeprefix(APP.replace(".", "/") + "/")
         if not relative.startswith(("inject/", "platform/xposed/")):
             require(not re.search(r"^\s*import\s+(?:static\s+)?de\.robv\.android\.xposed\.", code, re.M),
                     f"Xposed imports must stay inside inject/ or platform/xposed/: {source}")
+        if not relative.startswith("manager/") or relative.startswith("manager/overlay/"):
+            require(not re.search(r"^\s*import\s+androidx\.(?:activity\.)?compose\.", code, re.M),
+                    f"Compose belongs only in the manager UI: {source}")
         if relative.startswith("rule/"):
             require(not re.search(r"^\s*import\s+(?:static\s+)?(?:android|androidx)\.", code, re.M),
                     f"Rule model must stay platform independent: {source}")

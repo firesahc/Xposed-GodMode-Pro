@@ -8,4 +8,5 @@ interface IAuthority {
     ITarget select(String id, IBinder token);
     void release(IBinder token);
     void change(IBinder token, String requestId, String encodedRule, IResult result);
+    void refreshRules(String appId, String ruleId);
 }

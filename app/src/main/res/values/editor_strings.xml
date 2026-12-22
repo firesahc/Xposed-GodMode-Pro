@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="zh">
     <string name="checking_status">正在检查连接</string>
     <string name="available">已连接系统服务</string>
     <string name="available_hint">先开启工具栏，再打开目标应用。若列表为空，请确认已勾选目标应用并重启该应用。</string>

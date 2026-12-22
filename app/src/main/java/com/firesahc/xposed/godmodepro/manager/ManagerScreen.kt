@@ -1,0 +1,220 @@
+package com.firesahc.xposed.godmodepro.manager
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.material.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.firesahc.xposed.godmodepro.R
+import com.firesahc.xposed.godmodepro.storage.RuleManager.Entry
+
+private enum class Page(val title: Int) {
+    HOME(R.string.app_name), SETTINGS(R.string.settings), GUIDE(R.string.guide),
+    ABOUT(R.string.about), RULES(R.string.app_rules), DETAILS(R.string.rule_details)
+}
+
+@Composable
+fun ManagerScreen(activity: MainActivity, model: ManagerModel) {
+    val background = colorResource(R.color.manager_background)
+    val accent = colorResource(R.color.manager_accent)
+    val colors = if (isSystemInDarkTheme()) darkColors() else lightColors(onSurface = Color(0xff212121))
+    MaterialTheme(colors.copy(background = background, surface = background, primary = accent, secondary = accent, secondaryVariant = accent)) {
+        Surface(Modifier.fillMaxSize()) {
+            Content(activity, model)
+        }
+    }
+}
+
+@Composable
+private fun Content(activity: MainActivity, model: ManagerModel) {
+    var page by rememberSaveable { mutableStateOf(Page.HOME) }
+    var pkg by rememberSaveable { mutableStateOf("") }
+    var id by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf<String?>(null) }
+    val homeScroll = rememberLazyListState()
+    val ruleScroll = rememberLazyListState()
+    val app = model.apps?.find { it.pkg == pkg }
+    val entry = app?.entries?.find { it.rule().id() == id }
+    fun back() {
+        when {
+            page == Page.DETAILS -> page = Page.RULES
+            page != Page.HOME -> page = Page.HOME
+            else -> query = null
+        }
+    }
+    BackHandler(page != Page.HOME || query != null) { back() }
+    LaunchedEffect(page, app, entry, model.apps) {
+        if (model.apps != null && !model.failed) {
+            if (page == Page.DETAILS && entry == null) page = Page.RULES
+            if (page == Page.RULES && app == null) page = Page.HOME
+        }
+    }
+    LaunchedEffect(model.notice) {
+        if (model.notice != 0) {
+            Toast.makeText(activity, model.notice, Toast.LENGTH_LONG).show()
+            model.notice = 0
+        }
+    }
+    Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
+        val home = page == Page.HOME
+        val search = home && query != null
+        TopAppBar(
+            title = {
+                if (search) {
+                    val focus = remember { FocusRequester() }
+                    androidx.compose.foundation.text.BasicTextField(
+                        query.orEmpty(), { query = it }, Modifier.fillMaxWidth().focusRequester(focus),
+                        singleLine = true, textStyle = MaterialTheme.typography.body1.copy(color = MaterialTheme.colors.onSurface),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colors.primary),
+                        decorationBox = { field ->
+                            if (query.isNullOrEmpty()) Summary(stringResource(R.string.search_apps))
+                            field()
+                        })
+                    LaunchedEffect(Unit) { focus.requestFocus() }
+                } else Text(if (page == Page.RULES && app != null) app.label else stringResource(page.title),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            },
+            navigationIcon = {
+                if (home && !search) Icon(painterResource(R.drawable.ic_angel_small), null,
+                    Modifier.padding(start = 12.dp).size(24.dp))
+                else IconButton(onClick = ::back) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                }
+            },
+            actions = {
+                if (home && !search) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Default.Search, stringResource(R.string.search_apps))
+                    }
+                    IconButton(onClick = { page = Page.SETTINGS }) {
+                        Icon(Icons.Default.Settings, stringResource(R.string.settings))
+                    }
+                }
+            },
+            backgroundColor = MaterialTheme.colors.surface, contentColor = MaterialTheme.colors.onSurface,
+            elevation = 2.dp
+        )
+        if (home || page == Page.RULES || page == Page.DETAILS) {
+            if (model.failed) Preference(stringResource(R.string.rule_read_error), onClick = model::reload)
+            else if (model.apps == null || model.saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        when (page) {
+            Page.SETTINGS -> SettingsContent(activity, activity.online, activity.shortcut,
+                activity.overlay, activity.notificationsAllowed)
+            Page.GUIDE -> GuideContent()
+            Page.ABOUT -> AboutContent()
+            Page.HOME -> LazyColumn(state = homeScroll) {
+                if (!search) {
+                    if (activity.online == -1) item {
+                        Preference(stringResource(R.string.disconnected), stringResource(R.string.disconnected_hint)) {
+                            page = Page.SETTINGS
+                        }
+                        Divider()
+                    }
+                    item {
+                        Section(stringResource(R.string.general))
+                        Toggle(stringResource(R.string.master), activity.active, onChange = activity::toggleEditor)
+                        Preference(stringResource(R.string.guide)) { page = Page.GUIDE }
+                        Preference(stringResource(R.string.about)) { page = Page.ABOUT }
+                        Divider()
+                    }
+                }
+                item { Section(stringResource(R.string.app_rules)) }
+                if (!model.failed) model.apps?.let { apps ->
+                    val filter = query.orEmpty().trim()
+                    val results = apps.filter { it.label.contains(filter, true) || it.pkg.contains(filter, true) }
+                    if (results.isEmpty()) item {
+                        if (search) Preference(stringResource(R.string.no_match))
+                        else Preference(stringResource(R.string.no_rules), stringResource(R.string.no_rules_hint))
+                    }
+                    items(results, key = { it.pkg }) { group ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            id = ""
+                            pkg = group.pkg
+                            page = Page.RULES
+                        }.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            group.icon?.let { Image(it, null, Modifier.size(40.dp)) }
+                            Preference(group.label, stringResource(R.string.rule_count, group.entries.size,
+                                group.entries.count { it.enabled() }))
+                        }
+                    }
+                }
+            }
+            Page.RULES -> if (!model.failed && app != null) {
+                LaunchedEffect(pkg) { if (id.isEmpty()) ruleScroll.scrollToItem(0) }
+                LazyColumn(state = ruleScroll) {
+                    item { Section(pkg) }
+                    items(app.entries, key = { it.rule().id() }) { row ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            id = row.rule().id()
+                            page = Page.DETAILS
+                        }.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { Preference(row.rule().label(), kind(row)) }
+                            Switch(row.enabled(), { model.change(row, it) }, enabled = !model.saving)
+                        }
+                    }
+                }
+            }
+            Page.DETAILS -> if (!model.failed && entry != null) Details(entry, model)
+        }
+    }
+}
+
+@Composable
+private fun kind(entry: Entry) = stringResource(when (entry.rule().window().kind()) {
+    "DIALOG" -> R.string.dialog_kind
+    "POPUP" -> R.string.popup_kind
+    else -> R.string.page_kind
+})
+
+@Composable
+private fun Details(entry: Entry, model: ManagerModel) {
+    val rule = entry.rule()
+    val window = rule.window()
+    var confirm by rememberSaveable(rule.id()) { mutableStateOf(false) }
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        Preference(rule.label(), rule.packageName())
+        Toggle(stringResource(R.string.rule_enabled), entry.enabled(), !model.saving) { model.change(entry, it) }
+        Preference(stringResource(R.string.effect),
+            stringResource(if (rule.closesWindow()) R.string.dismiss_window else R.string.hide_element))
+        Divider()
+        Section(stringResource(R.string.conditions))
+        Preference(stringResource(R.string.window_type), kind(entry))
+        Preference(stringResource(R.string.host_page), window.host().substringAfter('/'))
+        Preference(stringResource(R.string.owner_class), window.owner())
+        if (window.title().isNotEmpty()) Preference(stringResource(R.string.title_match), window.title())
+        if (window.detail().isNotEmpty()) Preference(stringResource(R.string.detail_match), window.detail())
+        rule.element()?.let {
+            Preference(stringResource(R.string.element_type), it.type())
+            if (it.resource().isNotEmpty()) Preference(stringResource(R.string.resource_name), it.resource())
+            if (it.text().isNotEmpty()) Preference(stringResource(R.string.element_text), it.text())
+        }
+        Divider()
+        TextButton(onClick = { confirm = true }, enabled = !model.saving, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.delete_rule), color = MaterialTheme.colors.error)
+        }
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        text = { Text(stringResource(R.string.delete_prompt, rule.label())) },
+        confirmButton = {
+            TextButton(onClick = { confirm = false; model.change(entry, null) }) {
+                Text(stringResource(R.string.delete_rule), color = MaterialTheme.colors.error)
+            }
+        }, dismissButton = {
+            TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.cancel)) }
+        })
+}

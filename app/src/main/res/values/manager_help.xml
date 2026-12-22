@@ -1,0 +1,21 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="zh">
+    <string name="help_setup">准备工作</string>
+    <string name="help_scope">激活模块</string>
+    <string name="help_start">开启上帝模式</string>
+    <string name="help_start_summary">允许显示悬浮窗后，打开首页开关。进入要编辑的应用，在工具栏中选择对应的进程。</string>
+    <string name="help_edit">创建规则</string>
+    <string name="help_window">拦截弹窗</string>
+    <string name="help_window_summary">在弹窗显示时使用「换窗口」选中它，点「整窗」，核对窗口后点「拦截整窗」。</string>
+    <string name="help_element">屏蔽控件</string>
+    <string name="help_element_summary">点「点选」后触摸要屏蔽的控件。可用「父级」或「子级」调整选区，点「预览」确认效果，再点「保存」。</string>
+    <string name="help_finish">退出编辑</string>
+    <string name="help_finish_summary">确认效果后点「退出」。退出编辑不会停用已保存的规则。要恢复已关闭的弹窗，请停用规则后重新触发弹窗。</string>
+    <string name="help_version">%1$s (%2$d)</string>
+    <string name="help_module">模块简介</string>
+    <string name="help_project">开源项目</string>
+    <string name="help_source">项目主页</string>
+    <string name="help_original">原作 · kaisar945</string>
+    <string name="help_feedback">反馈问题</string>
+    <string name="help_license">开源许可</string>
+    <string name="help_no_browser">未找到可打开链接的应用</string>
+</resources>

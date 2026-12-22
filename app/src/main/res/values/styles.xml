@@ -5,17 +5,4 @@
         <item name="android:fontFamily">sans</item>
         <item name="android:forceDarkAllowed">false</item>
     </style>
-    <style name="RowTitle">
-        <item name="android:layout_width">0dp</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_weight">1</item>
-        <item name="android:textSize">16sp</item>
-        <item name="android:textColor">@color/ink</item>
-    </style>
-    <style name="RowAction" parent="@android:style/Widget.Material.Button.Borderless">
-        <item name="android:layout_width">wrap_content</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:minHeight">48dp</item>
-        <item name="android:textColor">@color/action</item>
-    </style>
 </resources>

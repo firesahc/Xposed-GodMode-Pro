@@ -25,4 +25,16 @@ public class EditHistoryTest {
         assertTrue(session.canUndo());
         assertThrows(IllegalStateException.class, () -> new EditHistory().prepare("undo", null));
     }
+
+    @Test public void managerChangeCannotRedirectPendingUndo() {
+        EditHistory session = new EditHistory();
+        session.accept(session.prepare("1", "first"), "a");
+        session.accept(session.prepare("2", "second"), "b");
+        session.forget("unrelated");
+        assertTrue(session.canUndo());
+        session.forget("b");
+        assertFalse(session.canUndo());
+        assertTrue(session.committed("2"));
+        assertThrows(IllegalStateException.class, () -> session.prepare("3", null));
+    }
 }

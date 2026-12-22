@@ -1,8 +1,4 @@
 <resources>
     <color name="page">#081624</color>
-    <color name="surface">#172D42</color>
-    <color name="ink">#F2F8FF</color>
-    <color name="muted">#B6C9DC</color>
     <color name="action">#65E9C9</color>
-    <color name="line">#2B4359</color>
 </resources>
