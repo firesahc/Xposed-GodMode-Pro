@@ -90,7 +90,10 @@ public final class Authority extends IAuthority.Stub {
         try {
             Bundle data = storage.request(app, null, null, null);
             synchronized (this) {
-                if (epoch == expected) publish(app, data);
+                if (epoch == expected) {
+                    publish(app, data);
+                    Log.i("GodModePro", "Loaded storage snapshot " + revision);
+                }
             }
         } catch (Exception unavailable) {
             if (attempt == 0) Log.w("GodModePro", "Storage not ready", unavailable);
@@ -193,6 +196,9 @@ public final class Authority extends IAuthority.Stub {
                 try {
                     output = storage.request(app, request, rule, mutation.remove());
                 } catch (RemoteException lostReply) {
+                    synchronized (this) {
+                        if (epoch != expected || grant != active) throw new SecurityException();
+                    }
                     output = storage.request(app, request, rule, mutation.remove());
                 }
                 synchronized (this) {

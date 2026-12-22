@@ -1,0 +1,294 @@
+package com.firesahc.xposed.godmodepro.runtime.editor;
+
+import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
+
+import com.firesahc.xposed.godmodepro.rule.RuleDefinition;
+import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime;
+import com.firesahc.xposed.godmodepro.runtime.window.WindowSession;
+
+import java.util.List;
+import java.util.Objects;
+
+/** Active authorization only. No live target object crosses the process boundary. */
+public final class TargetEditor implements View.OnAttachStateChangeListener,
+        ViewTreeObserver.OnPreDrawListener {
+    private final WindowRuntime runtime;
+    private final Rect rect = new Rect();
+    private final GradientDrawable outline = new GradientDrawable();
+    private WindowSession session;
+    private View selected;
+    private View picker;
+    private boolean whole;
+    private boolean previewing;
+    private String draft;
+
+    public TargetEditor(WindowRuntime runtime) {
+        this.runtime = runtime;
+        outline.setColor(0x1F008EFA);
+    }
+
+    public Bundle command(String action) {
+        try {
+            return perform(action);
+        } catch (RuntimeException error) {
+            reset();
+            return state("窗口已改变，请重新选择");
+        }
+    }
+
+    private Bundle perform(String action) {
+        List<WindowSession> windows = runtime.windows();
+        windows.removeIf(w -> !w.root().isShown()
+                || w.root().getWindowVisibility() != View.VISIBLE
+                || w.kind() == WindowSession.Kind.UNKNOWN);
+        if (windows.isEmpty()) {
+            reset();
+            return state("暂无可编辑窗口");
+        }
+        int index = windows.indexOf(session);
+        if (index < 0) attach(windows.get(0));
+        if ("windowNext".equals(action)) {
+            attach(windows.get((index + 1) % windows.size()));
+            return state("已切换窗口");
+        }
+        if ("status".equals(action)) {
+            if (selected != null && (!selected.isAttachedToWindow()
+                    || selected.getRootView() != session.root())) clearSelection();
+            if (draft != null && capture() == null) {
+                clearSelection();
+                return state("内容已变化，请重新选择");
+            }
+            return state("");
+        }
+        if ("pick".equals(action)) {
+            if (picker != null) {
+                removePicker();
+                return state("已取消点选");
+            }
+            clearSelection();
+            return state(startPicking() ? "请点选当前窗口内的元素" : "请使用导航选择元素");
+        }
+        removePicker();
+        if ("whole".equals(action)) {
+            clearSelection();
+            if (!session.canClose()) return state("仅支持关闭独立弹窗");
+            draft = runtime.captureWindow(session);
+            if (draft == null) return state("无法确认弹窗内容，请稍后重试");
+            whole = true;
+            highlight();
+            return state("确认后将关闭匹配的弹窗");
+        }
+        if ("preview".equals(action)) {
+            if (whole) return state("整窗仅高亮预览");
+            if (previewing) {
+                cancelPreview();
+                return state("已取消预览");
+            }
+            if (capture() == null) return state("请重新选择可定位的元素");
+            previewing = runtime.preview(session, selected);
+            highlight();
+            return state(previewing ? "正在预览屏蔽" : "预览失败");
+        }
+        cancelPreview();
+        List<View> all = runtime.elements(session);
+        int n = all.size();
+        if (n == 0) return state("没有可选元素");
+        int current = -1;
+        for (int i = 0; i < n; i++) if (all.get(i) == selected) current = i;
+        switch (action) {
+            case "prev", "next" -> {
+                int step = "next".equals(action) ? 1 : -1;
+                int pos = current < 0 && step < 0 ? 0 : current;
+                for (int i = 0; i < n; i++) {
+                    pos = Math.floorMod(pos + step, n);
+                    View v = all.get(pos);
+                    if (v.getGlobalVisibleRect(rect)) return select(v);
+                }
+            }
+            case "parent", "child" -> {
+                if (current < 0) return state("请先选择元素");
+                for (View v : all) {
+                    boolean match = "parent".equals(action) ? selected.getParent() == v : v.getParent() == selected;
+                    if (match && v.getGlobalVisibleRect(rect)) return select(v);
+                }
+            }
+            default -> { return state("未知指令"); }
+        }
+        return state("没有可选元素");
+    }
+
+    private void attach(WindowSession next) {
+        reset();
+        session = next;
+        View root = next.root();
+        outline.setStroke(Math.max(2, Math.round(root.getResources().getDisplayMetrics().density * 2)), 0xff0382ff);
+        root.addOnAttachStateChangeListener(this);
+        root.getViewTreeObserver().addOnPreDrawListener(this);
+        root.getOverlay().add(outline);
+    }
+
+    private Bundle select(View v) {
+        clearSelection();
+        selected = v;
+        draft = runtime.capture(session, v);
+        highlight();
+        return state(draft == null ? "此元素没有唯一定位条件" : "");
+    }
+
+    /** Re-capture to reject a detached, re-bound or retitled target. Keep the original request ID. */
+    public String capture() {
+        if (draft == null || session == null || picker != null) return null;
+        try {
+            if (!session.root().isShown() || session.root().getWindowVisibility() != View.VISIBLE) return null;
+            String current = whole ? runtime.captureWindow(session) : runtime.capture(session, selected);
+            if (current == null) return null;
+            RuleDefinition old = RuleDefinition.decode(draft);
+            RuleDefinition now = RuleDefinition.decode(current);
+            if (!old.window().equals(now.window()) || !Objects.equals(old.element(), now.element())) return null;
+            return draft;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private Bundle state(String message) {
+        Bundle out = new Bundle();
+        out.putString("window", session == null ? "" : session.label());
+        String label = whole ? "整个弹窗" : selected == null ? "" : selected.getClass().getSimpleName();
+        if (selected != null && draft != null) {
+            String res = RuleDefinition.decode(draft).element().resource();
+            if (!res.isEmpty()) label += " · " + res.substring(res.lastIndexOf('/') + 1);
+        }
+        out.putString("element", label);
+        out.putString("message", message);
+        out.putBoolean("whole", whole);
+        out.putBoolean("picking", picker != null);
+        out.putBoolean("previewing", previewing);
+        out.putBoolean("canSave", draft != null && picker == null);
+        return out;
+    }
+
+    /** Only collect one gesture, on the selected root. Never replace any host touch listener. */
+    // A temporary coordinate picker only. Accessible navigation uses the toolbar buttons.
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private boolean startPicking() {
+        if (!(session.root() instanceof FrameLayout root)) return false;
+        View layer = new View(root.getContext()) {
+            @Override public boolean onTouchEvent(MotionEvent event) {
+                if (picker != this) return false;
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_CANCEL -> post(() -> {
+                        if (picker == this) removePicker();
+                    });
+                    case MotionEvent.ACTION_UP -> {
+                        int x = (int) event.getRawX();
+                        int y = (int) event.getRawY();
+                        post(() -> {
+                            if (picker == this) hitTest(x, y);
+                        });
+                    }
+                    default -> { }
+                }
+                return true;
+            }
+        };
+        picker = layer;
+        runtime.exclude(layer);
+        layer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        layer.setElevation(10000);
+        root.addView(layer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // Even when a controller dies during a gesture the interception layer expires.
+        layer.postDelayed(expire, 15000);
+        return true;
+    }
+
+    private final Runnable expire = this::removePicker;
+
+    private void hitTest(int x, int y) {
+        removePicker();
+        if (session == null) return;
+        try {
+            int[] origin = new int[2];
+            session.root().getLocationOnScreen(origin);
+            List<View> all = runtime.elements(session);
+            for (int i = all.size() - 1; i >= 0; i--) {
+                View v = all.get(i);
+                if (v.isShown() && v.getAlpha() > 0 && v.getGlobalVisibleRect(rect)
+                        && rect.contains(x - origin[0], y - origin[1])) {
+                    select(v);
+                    return;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            reset();
+        }
+    }
+
+    private void removePicker() {
+        View layer = picker;
+        picker = null;
+        if (layer == null) return;
+        layer.removeCallbacks(expire);
+        layer.setVisibility(View.GONE);
+        if (layer.getParent() instanceof ViewGroup group) {
+            if (group.isInLayout()) group.post(() -> group.removeView(layer));
+            else group.removeView(layer);
+        }
+    }
+
+    private void highlight() {
+        if (session == null) return;
+        View v = whole ? session.root() : selected;
+        if (previewing || v == null || !v.isAttachedToWindow() || !v.getGlobalVisibleRect(rect)) {
+            rect.setEmpty();
+        }
+        if (!outline.getBounds().equals(rect)) outline.setBounds(rect);
+    }
+
+    private void cancelPreview() {
+        if (previewing) runtime.cancelPreview();
+        previewing = false;
+    }
+
+    private void clearSelection() {
+        cancelPreview();
+        selected = null;
+        draft = null;
+        whole = false;
+        highlight();
+    }
+
+    public void reset() {
+        WindowSession old = session;
+        session = null;
+        removePicker();
+        clearSelection();
+        if (old != null) {
+            View root = old.root();
+            root.removeOnAttachStateChangeListener(this);
+            ViewTreeObserver observer = root.getViewTreeObserver();
+            if (observer.isAlive()) observer.removeOnPreDrawListener(this);
+            root.getOverlay().remove(outline);
+        }
+        outline.setBounds(0, 0, 0, 0);
+    }
+
+    @Override public boolean onPreDraw() {
+        try { highlight(); }
+        catch (RuntimeException ignored) { reset(); }
+        return true;
+    }
+
+    @Override public void onViewAttachedToWindow(View v) {}
+    @Override public void onViewDetachedFromWindow(View v) {
+        if (session != null && v == session.root()) reset();
+    }
+}

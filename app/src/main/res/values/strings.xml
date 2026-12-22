@@ -9,6 +9,6 @@
     <string name="overlay_label">悬浮工具栏</string>
     <string name="permission_grant">去授权</string>
     <string name="permission_granted">已允许</string>
-    <string name="settings_unavailable">请在系统设置中手动开启悬浮窗权限。</string>
+    <string name="settings_unavailable">请在系统设置中手动调整权限。</string>
     <string name="instructions">打开目标应用后，从工具栏中选择窗口或元素。退出编辑后，已保存的规则仍会自动生效。</string>
 </resources>

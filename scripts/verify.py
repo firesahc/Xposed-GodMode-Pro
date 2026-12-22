@@ -59,12 +59,17 @@ def versions():
     match = re.search(r'(?m)^val versionBaseline\s*=\s*"([^"]+)"', source)
     require(match, "Missing version baseline")
     baseline = match[1]
-    tags = run("git", "tag", "--points-at", "HEAD", "--list", "v*").splitlines()
-    if tags and not run("git", "status", "--porcelain"):
+    tag = ""
+    if run("git", "tag", "--points-at", "HEAD", "--list", "v*"):
         tag = run("git", "describe", "--exact-match", "--tags", "--match", "v*", "HEAD")
+    return count, version_pattern(baseline, tag, not run("git", "status", "--porcelain"))
+
+
+def version_pattern(baseline, tag, clean):
+    if tag and clean:
         require(tag == "v" + baseline, f"Tag {tag} disagrees with baseline {baseline}")
-        return count, re.escape(baseline)
-    return count, re.escape(baseline) + r"-dev-\d{8}\.\d{4}"
+        return re.escape(baseline)
+    return re.escape(baseline) + r"-dev-\d{8}\.\d{4}"
 
 
 def dex_classes(data):
@@ -88,10 +93,10 @@ def check_module(apk):
         for prefix in ("de.robv.android.xposed", HOST):
             path = ("L" + prefix.replace(".", "/") + "/").encode()
             require(not any(c.startswith(path) for c in classes), f"Packaged {prefix} in {apk}")
-        if Path("app/src/main/assets/xposed_init").exists():
-            require(archive.read("assets/xposed_init").decode().strip() == ENTRY, "Invalid Xposed entry")
-            require(("L" + ENTRY.replace(".", "/") + ";").encode() in classes,
-                    f"Missing Xposed entry class in {apk}")
+        require("assets/xposed_init" in archive.namelist(), f"Missing Xposed entry asset in {apk}")
+        require(archive.read("assets/xposed_init").decode().strip() == ENTRY, "Invalid Xposed entry")
+        require(("L" + ENTRY.replace(".", "/") + ";").encode() in classes,
+                f"Missing Xposed entry class in {apk}")
 
 
 def artifact(sdk, module, variant, package, version=None):
@@ -113,7 +118,7 @@ def artifact(sdk, module, variant, package, version=None):
         suffixes = (".apk", "-unsigned.apk") if variant == "release" else (".apk",)
         require(apk.name in [filename + suffix for suffix in suffixes], f"Unexpected APK name: {apk}")
         check_module(apk)
-    print(f"Verified {package} · {apk.name}")
+    print(f"Verified {package}: {apk.name}")
     return apk
 
 
@@ -156,6 +161,7 @@ def main():
     check_imports()
     version = versions()
     if not args.skip_build:
+        subprocess.run([sys.executable, "-B", "scripts/test_versions.py"], check=True)
         env = dict(os.environ, ANDROID_HOME=str(sdk))
         subprocess.run(["gradlew.bat" if WIN else "./gradlew",
                         ":app:testDebugUnitTest", ":app:lintDebug", ":test-target:lintDebug",

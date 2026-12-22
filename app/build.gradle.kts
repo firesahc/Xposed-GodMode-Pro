@@ -34,7 +34,6 @@ android {
         targetSdk = 36
         versionCode = commitCount
         versionName = buildVersion
-
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -55,5 +54,4 @@ base { archivesName.set("GodMode-Pro-v$buildVersion") }
 dependencies {
     compileOnly(files(rootProject.file("libs/xposed-api-89.jar")))
     testImplementation(libs.junit)
-
 }

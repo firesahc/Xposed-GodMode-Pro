@@ -1,0 +1,45 @@
+<resources>
+    <string name="checking_status">正在检查连接</string>
+    <string name="available">已连接系统服务</string>
+    <string name="available_hint">先开启工具栏，再打开目标应用。若列表为空，请确认已勾选目标应用并重启该应用。</string>
+    <string name="targets_online">已连接 %1$d 个进程。在工具栏中按包名与进程号选择要编辑的目标。</string>
+    <string name="checking_hint">正在读取系统服务与目标进程的状态。</string>
+    <string name="start_editor">开启编辑工具栏</string>
+    <string name="stop_editor">退出编辑</string>
+    <string name="shortcut">在通知栏保留开启入口</string>
+    <string name="notification_label">编辑通知</string>
+    <string name="channel">编辑控制</string>
+    <string name="ongoing">编辑工具栏已开启</string>
+    <string name="return_to_manager">点按返回管理页，或直接退出编辑。</string>
+
+    <string name="access_error">无法开启工具栏，请从管理页重新检查悬浮窗权限。</string>
+    <string name="safety_stop">已退出编辑，请检查目标应用和服务连接。</string>
+    <string name="editor_handle">拖动工具栏</string>
+    <string name="collapse">收起</string>
+    <string name="expand">展开</string>
+    <string name="exit">退出</string>
+    <string name="choose_target">选择目标</string>
+    <string name="switch_target">换目标</string>
+    <string name="window_next">换窗口</string>
+    <string name="whole">整窗</string>
+    <string name="pick">点选</string>
+    <string name="cancel_pick">取消</string>
+    <string name="previous">上一个</string>
+    <string name="next">下一个</string>
+    <string name="parent">父级</string>
+    <string name="child">子级</string>
+    <string name="preview">预览</string>
+    <string name="revert">还原</string>
+    <string name="save">保存</string>
+    <string name="save_window">拦截整窗</string>
+    <string name="undo">撤销</string>
+    <string name="pick_hint">请点选目标元素，或取消点选。</string>
+    <string name="empty_targets">请打开已启用模块的目标应用。</string>
+    <string name="selection_hint">选择进程后可切换窗口、点选元素。</string>
+    <string name="window_summary">%1$s · %2$s</string>
+    <string name="window_scope">整窗</string>
+    <string name="target_process">%1$s · PID %2$s</string>
+    <string name="no_selection">尚未选中</string>
+    <string name="notice_too_long">长时间未操作，编辑已退出。</string>
+    <string name="drag">☰　%1$s</string>
+</resources>

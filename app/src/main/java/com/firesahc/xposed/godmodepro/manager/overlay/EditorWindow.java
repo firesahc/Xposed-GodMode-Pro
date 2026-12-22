@@ -1,0 +1,229 @@
+package com.firesahc.xposed.godmodepro.manager.overlay;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.graphics.PixelFormat;
+import android.graphics.Point;
+import android.hardware.display.DisplayManager;
+import android.os.Bundle;
+import android.text.TextUtils;
+import android.view.ContextThemeWrapper;
+import android.view.Display;
+import android.view.Gravity;
+import android.view.LayoutInflater;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.widget.Button;
+
+import com.firesahc.xposed.godmodepro.R;
+import com.firesahc.xposed.godmodepro.databinding.EditorToolbarBinding;
+
+import java.util.List;
+
+import static android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+
+/** A real, bounded overlay. Hit testing and highlighting stay inside the selected application. */
+final class EditorWindow implements DisplayManager.DisplayListener {
+    private final EditorService service;
+    private final Context context;
+    private final WindowManager wm;
+    private final DisplayManager displays;
+    private final WindowManager.LayoutParams params;
+    private final EditorToolbarBinding ui;
+    private final Point origin = new Point();
+    private List<String> options;
+    private boolean intercepting;
+    private boolean closed;
+    private int maxWidth, maxHeight;
+    private float touchX, touchY;
+
+    // Drag deltas use screen X measured from the physical left edge in both directions.
+    @SuppressLint("RtlHardcoded")
+    EditorWindow(EditorService service) {
+        this.service = service;
+        displays = service.getSystemService(DisplayManager.class);
+        Context window = service.createDisplayContext(displays.getDisplay(Display.DEFAULT_DISPLAY))
+                .createWindowContext(TYPE_APPLICATION_OVERLAY, null);
+        context = new ContextThemeWrapper(window, R.style.Theme_GodModePro);
+        wm = window.getSystemService(WindowManager.class);
+        params = new WindowManager.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.TOP | Gravity.LEFT;
+        params.setFitInsetsTypes(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        params.setTitle("GodMode Pro");
+        ui = EditorToolbarBinding.inflate(LayoutInflater.from(context));
+        bind();
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void bind() {
+        ui.handle.setText(context.getString(R.string.drag, context.getString(R.string.choose_target)));
+        ui.handle.setOnTouchListener((view, event) -> drag(event));
+        ui.exit.setOnClickListener(v -> service.finish(0));
+        ui.collapse.setOnClickListener(v -> {
+            boolean collapse = ui.body.getVisibility() == View.VISIBLE;
+            ui.body.setVisibility(collapse ? View.GONE : View.VISIBLE);
+            ui.collapse.setText(collapse ? R.string.expand : R.string.collapse);
+            if (collapse && intercepting) service.runCommand("pick");
+        });
+        ui.switchTarget.setOnClickListener(v -> service.choose(null));
+        ui.windowNext.setOnClickListener(v -> service.runCommand("windowNext"));
+        ui.pick.setOnClickListener(v -> service.runCommand("pick"));
+        ui.whole.setOnClickListener(v -> service.runCommand("whole"));
+        ui.prev.setOnClickListener(v -> service.runCommand("prev"));
+        ui.next.setOnClickListener(v -> service.runCommand("next"));
+        ui.parentElement.setOnClickListener(v -> service.runCommand("parent"));
+        ui.childElement.setOnClickListener(v -> service.runCommand("child"));
+        ui.preview.setOnClickListener(v -> service.runCommand("preview"));
+        ui.undo.setOnClickListener(v -> service.runCommand("undo"));
+        ui.save.setSelected(true);
+        ui.save.setOnClickListener(v -> service.runCommand("save"));
+    }
+
+    void show() {
+        measureDisplay();
+        params.x = (maxWidth - params.width) / 2;
+        params.y = maxHeight / 8;
+        ui.getRoot().addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (r - l != oldR - oldL || b - t != oldB - oldT) v.post(this::reposition);
+        });
+        wm.addView(ui.getRoot(), params);
+        displays.registerDisplayListener(this, null);
+    }
+
+    boolean visible() {
+        return ui.getRoot().isAttachedToWindow() && ui.getRoot().getWindowVisibility() == View.VISIBLE;
+    }
+
+    boolean intercepting() { return intercepting; }
+
+    private void measureDisplay() {
+        var metrics = wm.getCurrentWindowMetrics();
+        var bars = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        maxWidth = Math.max(1, metrics.getBounds().width() - bars.left - bars.right);
+        maxHeight = Math.max(1, metrics.getBounds().height() - bars.top - bars.bottom);
+        params.width = Math.min(maxWidth, Math.round(context.getResources().getDisplayMetrics().density * 300));
+    }
+
+    private boolean drag(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN -> {
+                touchX = event.getRawX();
+                touchY = event.getRawY();
+                origin.set(params.x, params.y);
+            }
+            case MotionEvent.ACTION_MOVE -> {
+                params.x = origin.x + Math.round(event.getRawX() - touchX);
+                params.y = origin.y + Math.round(event.getRawY() - touchY);
+                reposition();
+            }
+        }
+        return true;
+    }
+
+    private void reposition() {
+        if (closed || !ui.getRoot().isAttachedToWindow()) return;
+        params.x = Math.max(0, Math.min(params.x, maxWidth - params.width));
+        params.y = Math.max(0, Math.min(params.y, maxHeight - ui.getRoot().getHeight()));
+        try {
+            wm.updateViewLayout(ui.getRoot(), params);
+        } catch (RuntimeException lost) {
+            service.finish(R.string.safety_stop);
+        }
+    }
+
+    @Override public void onDisplayAdded(int id) {}
+    @Override public void onDisplayRemoved(int id) {
+        if (id == Display.DEFAULT_DISPLAY) service.finish(R.string.safety_stop);
+    }
+    @Override public void onDisplayChanged(int id) {
+        if (id != Display.DEFAULT_DISPLAY || closed) return;
+        measureDisplay();
+        reposition();
+    }
+
+    void busy() {
+        enable(ui.actions, false);
+        enable(ui.targets, false);
+    }
+
+    private static void enable(ViewGroup group, boolean enabled) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View v = group.getChildAt(i);
+            if (v instanceof ViewGroup inner) enable(inner, enabled);
+            else v.setEnabled(enabled);
+        }
+    }
+
+    void noConnection() {
+        showTargets(java.util.Collections.emptyList());
+        ui.status.setText(R.string.disconnected_hint);
+    }
+
+    void showTargets(List<String> ids) {
+        intercepting = false;
+        ui.handle.setText(context.getString(R.string.drag, context.getString(R.string.choose_target)));
+        ui.status.setText(ids.isEmpty() ? R.string.empty_targets : R.string.selection_hint);
+        ui.targets.setVisibility(View.VISIBLE);
+        ui.actions.setVisibility(View.GONE);
+        if (ids.equals(options)) {
+            enable(ui.targets, true);
+            return;
+        }
+        options = new java.util.ArrayList<>(ids);
+        ui.targets.removeAllViews();
+        for (String id : options) {
+            var item = new Button(context, null, android.R.attr.borderlessButtonStyle);
+            item.setTextColor(context.getColor(R.color.mint));
+            item.setTextSize(14);
+            item.setAllCaps(false);
+            int separator = id.lastIndexOf(':');
+            item.setText(separator > 0 ? context.getString(R.string.target_process,
+                    id.substring(0, separator), id.substring(separator + 1)) : id);
+            item.setOnClickListener(v -> service.choose(id));
+            ui.targets.addView(item);
+        }
+    }
+
+    void render(String target, Bundle state) {
+        ui.handle.setText(context.getString(R.string.drag, target));
+        ui.targets.setVisibility(View.GONE);
+        ui.actions.setVisibility(View.VISIBLE);
+        enable(ui.actions, true);
+        intercepting = state.getBoolean("picking");
+        boolean preview = state.getBoolean("previewing");
+        boolean whole = state.getBoolean("whole");
+        ui.pick.setSelected(intercepting);
+        ui.pick.setText(intercepting ? R.string.cancel_pick : R.string.pick);
+        ui.preview.setSelected(preview);
+        ui.preview.setText(preview ? R.string.revert : R.string.preview);
+        ui.whole.setSelected(whole);
+        ui.whole.setEnabled(!whole && !intercepting);
+        ui.preview.setEnabled(!whole && !intercepting && (preview || state.getBoolean("canSave")));
+        ui.save.setText(whole ? R.string.save_window : R.string.save);
+        ui.save.setEnabled(!intercepting && state.getBoolean("canSave"));
+        ui.undo.setEnabled(!intercepting && state.getBoolean("canUndo"));
+        String message = state.getString("message");
+        String label = whole ? context.getString(R.string.window_scope)
+                : state.getString("element", context.getString(R.string.no_selection));
+        String summary = context.getString(R.string.window_summary,
+                state.getString("window", context.getString(R.string.no_selection)), label);
+        if (intercepting) summary = context.getString(R.string.pick_hint);
+        ui.status.setText(TextUtils.isEmpty(message) ? summary : message + "\n" + summary);
+    }
+
+    void close() {
+        closed = true;
+        displays.unregisterDisplayListener(this);
+        try {
+            wm.removeViewImmediate(ui.getRoot());
+        } catch (IllegalArgumentException notAttached) {
+            // A permission revocation can already have removed the window.
+        }
+    }
+}

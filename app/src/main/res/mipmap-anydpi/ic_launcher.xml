@@ -3,4 +3,5 @@
     <foreground>
         <inset android:inset="9%" android:drawable="@drawable/ic_mark" />
     </foreground>
+    <monochrome android:drawable="@drawable/ic_mark" />
 </adaptive-icon>

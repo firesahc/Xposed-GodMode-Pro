@@ -1,0 +1,47 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:paddingHorizontal="10dp" android:paddingBottom="6dp"
+    android:background="@drawable/bg_panel">
+    <LinearLayout style="@style/ToolRow">
+        <TextView android:id="@+id/handle" android:layout_width="0dp" android:layout_height="48dp"
+            android:layout_weight="1" android:paddingHorizontal="6dp" android:gravity="center_vertical"
+            android:maxLines="1" android:ellipsize="start" android:contentDescription="@string/editor_handle"
+            android:textColor="@color/mint" android:fontFamily="sans-serif-medium" android:textSize="15sp" />
+        <Button style="@style/ToolButton" android:id="@+id/collapse" android:text="@string/collapse"
+            android:layout_weight="0" android:layout_width="52dp" />
+        <Button style="@style/ToolButton" android:id="@+id/exit" android:text="@string/exit"
+            android:layout_weight="0" android:layout_width="52dp" android:textColor="@color/gold" />
+    </LinearLayout>
+    <ScrollView android:id="@+id/body" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:overScrollMode="ifContentScrolls">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical">
+            <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:paddingHorizontal="8dp" android:paddingVertical="5dp" android:textColor="@color/panel_hint"
+                android:text="@string/checking_status" android:textSize="13sp" android:maxLines="3" android:ellipsize="end" />
+            <LinearLayout android:id="@+id/targets" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" />
+            <LinearLayout android:id="@+id/actions" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                <LinearLayout style="@style/ToolRow">
+                    <Button style="@style/ToolButton" android:id="@+id/switchTarget" android:text="@string/switch_target"/>
+                    <Button style="@style/ToolButton" android:id="@+id/windowNext" android:text="@string/window_next"/>
+                    <Button style="@style/ToolButton" android:id="@+id/pick" android:text="@string/pick"/>
+                    <Button style="@style/ToolButton" android:id="@+id/whole" android:text="@string/whole"/>
+                </LinearLayout>
+                <LinearLayout style="@style/ToolRow">
+                    <Button style="@style/ToolButton" android:id="@+id/parentElement" android:text="@string/parent"/>
+                    <Button style="@style/ToolButton" android:id="@+id/childElement" android:text="@string/child"/>
+                    <Button style="@style/ToolButton" android:id="@+id/prev" android:text="@string/previous"/>
+                    <Button style="@style/ToolButton" android:id="@+id/next" android:text="@string/next"/>
+                </LinearLayout>
+                <LinearLayout style="@style/ToolRow">
+                    <Button style="@style/ToolButton" android:id="@+id/preview" android:text="@string/preview"/>
+                    <Button style="@style/ToolButton" android:id="@+id/undo" android:text="@string/undo"/>
+                    <Button style="@style/ToolButton" android:id="@+id/save" android:text="@string/save"
+                        android:layout_weight="1.4" android:fontFamily="sans-serif-medium" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>
