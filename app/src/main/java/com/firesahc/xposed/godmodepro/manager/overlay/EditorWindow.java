@@ -2,6 +2,7 @@ package com.firesahc.xposed.godmodepro.manager.overlay;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
@@ -32,7 +33,8 @@ import java.util.concurrent.Executors;
 import static android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
 
 /** A real, bounded overlay. Hit testing and highlighting stay inside the selected application. */
-final class EditorWindow implements DisplayManager.DisplayListener {
+final class EditorWindow implements DisplayManager.DisplayListener,
+        SharedPreferences.OnSharedPreferenceChangeListener {
     private final EditorService service;
     private final Context context;
     private final WindowManager wm;
@@ -224,8 +226,16 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.getRoot().addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
             if (r - l != oldR - oldL || b - t != oldB - oldT) v.post(this::reposition);
         });
+        params.alpha = EditorService.toolbarAlpha(EditorService.toolbarTransparency(service));
         wm.addView(ui.getRoot(), params);
+        EditorService.preferences(service).registerOnSharedPreferenceChangeListener(this);
         displays.registerDisplayListener(this, null);
+    }
+
+    @Override public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
+        if (closed || (key != null && !EditorService.TRANSPARENCY.equals(key))) return;
+        params.alpha = EditorService.toolbarAlpha(EditorService.toolbarTransparency(service));
+        reposition();
     }
 
     boolean visible() {
@@ -553,6 +563,7 @@ final class EditorWindow implements DisplayManager.DisplayListener {
     void close() {
         navigator.cancel();
         closed = true;
+        EditorService.preferences(service).unregisterOnSharedPreferenceChangeListener(this);
         labels.shutdownNow();
         displays.unregisterDisplayListener(this);
         try {

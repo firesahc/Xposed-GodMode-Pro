@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.MaterialTheme
+import androidx.compose.material.Slider
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,11 +24,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import com.firesahc.xposed.godmodepro.manager.overlay.EditorService
 import com.firesahc.xposed.godmodepro.R
 import com.firesahc.xposed.godmodepro.ipc.ControlClient
 import com.firesahc.xposed.godmodepro.storage.RuleManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsContent(
@@ -74,6 +81,8 @@ fun SettingsContent(
             summary = stringResource(R.string.shortcut_hint),
             onChange = activity::updateShortcut
         )
+        Section(stringResource(R.string.editor_appearance))
+        ToolbarTransparency(activity)
         Section(stringResource(R.string.app_rules))
         val savePreviews = remember { mutableStateOf(RuleManager.previewsEnabled(activity)) }
         Toggle(stringResource(R.string.save_previews), savePreviews.value,
@@ -82,6 +91,30 @@ fun SettingsContent(
             savePreviews.value = it
         }
     }
+}
+
+@Composable
+private fun ToolbarTransparency(activity: MainActivity) {
+    val percent = remember(activity) { mutableIntStateOf(EditorService.toolbarTransparency(activity)) }
+    val title = stringResource(R.string.toolbar_transparency)
+    val value = stringResource(R.string.toolbar_percent, percent.intValue)
+    Preference("$title · $value", stringResource(R.string.toolbar_transparency_hint))
+    Slider(
+        value = percent.intValue.toFloat(),
+        onValueChange = { raw ->
+            val next = raw.roundToInt()
+            if (next != percent.intValue) {
+                percent.intValue = next
+                EditorService.setToolbarTransparency(activity, next)
+            }
+        },
+        valueRange = 0f..EditorService.MAX_TRANSPARENCY.toFloat(),
+        steps = EditorService.MAX_TRANSPARENCY / 5 - 1,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).semantics {
+            contentDescription = title
+            stateDescription = value
+        }
+    )
 }
 
 @Composable

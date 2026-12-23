@@ -59,8 +59,27 @@ public final class EditorService extends Service {
 
     public static boolean active() { return running; }
 
-    private static SharedPreferences preferences(Context context) {
+    static final String TRANSPARENCY = "toolbar_transparency";
+    public static final int MAX_TRANSPARENCY = 70;
+
+    static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences(CHANNEL, MODE_PRIVATE);
+    }
+
+    public static int toolbarTransparency(Context context) {
+        return clampTransparency(preferences(context).getInt(TRANSPARENCY, 0));
+    }
+
+    public static void setToolbarTransparency(Context context, int percent) {
+        preferences(context).edit().putInt(TRANSPARENCY, clampTransparency(percent)).apply();
+    }
+
+    private static int clampTransparency(int percent) {
+        return Math.max(0, Math.min(MAX_TRANSPARENCY, percent));
+    }
+
+    static float toolbarAlpha(int percent) {
+        return (100 - clampTransparency(percent)) / 100f;
     }
 
     private static EditorAccess access(Context context) {

@@ -77,4 +77,8 @@
     <string name="selection_hint">手动选择进程，或恢复自动跟随。</string>
     <string name="target_process">%1$s · PID %2$s</string>
     <string name="drag">☰　%1$s</string>
+    <string name="editor_appearance">悬浮工具栏</string>
+    <string name="toolbar_transparency">工具栏透明度</string>
+    <string name="toolbar_percent">%1$d%%</string>
+    <string name="toolbar_transparency_hint">数值越高，背景、文字和按钮越透明。选区遮罩不受影响。</string>
 </resources>
