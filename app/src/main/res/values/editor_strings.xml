@@ -31,6 +31,13 @@
     <string name="previous_window">上一窗口</string>
     <string name="next_window">下一窗口</string>
     <string name="window_index">%1$s　%2$d / %3$d</string>
+    <string name="current_element">当前元素 · %1$s</string>
+    <string name="element_id">资源 ID · %1$s</string>
+    <string name="no_element_id">无资源 ID</string>
+    <string name="no_element_content">无文字或描述</string>
+    <string name="auto_element_class">自动匹配类型 · %1$s</string>
+    <string name="auto_element_id">自动匹配资源 ID · %1$s</string>
+    <string name="no_element_rule">尚未生成有效规则，请调整条件或作用范围。</string>
     <string name="element_index">%1$d / %2$d</string>
     <string name="slider_description">编辑元素</string>
     <string name="whole">屏蔽窗口</string>

@@ -48,6 +48,7 @@ final class EditorWindow implements DisplayManager.DisplayListener {
     private View expanded;
     private boolean closed;
     private String editing;
+    private boolean returningFocus;
     private Bundle latest;
     private int maxWidth, maxHeight;
     private float touchX, touchY;
@@ -78,16 +79,19 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.handle.setOnTouchListener((view, event) -> drag(event));
         ui.exit.setOnClickListener(v -> service.finish(0));
         ui.collapse.setOnClickListener(v -> {
-            closeInput();
-            boolean collapse = ui.body.getVisibility() == View.VISIBLE;
+            boolean collapse = !collapsed();
+            if (collapse) {
+                navigator.finish();
+                if (editing != null) {
+                    returningFocus = true;
+                    releaseInputFocus();
+                }
+            }
             ui.body.setVisibility(collapse ? View.GONE : View.VISIBLE);
             ui.collapse.setText(collapse ? R.string.expand : R.string.collapse);
             show(ui.back, !collapse && page != null && !"windows".equals(page));
             show(ui.chooseProcess, !collapse && "windows".equals(page));
-            if (latest != null) {
-                navigator.cancel();
-                service.runCommand(collapse ? "collapse" : "expand");
-            }
+            if (!collapse && editing != null) focusInput();
         });
         ui.chooseProcess.setOnClickListener(v -> service.choose(null));
         ui.switchTarget.setOnClickListener(v -> service.choose(null));
@@ -154,26 +158,35 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.conditionEditor.setVisibility(View.VISIBLE);
         ui.conditionInput.setText(latest.getString(key + "Value", latest.getString(key)));
         ui.conditionInput.setHint("text".equals(key) ? R.string.element_text : R.string.element_description);
+        focusInput();
+        ui.conditionInput.selectAll();
+    }
+
+    private void focusInput() {
         params.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
         reposition();
         ui.conditionInput.requestFocus();
-        ui.conditionInput.selectAll();
         ui.conditionInput.post(() -> {
-            if (!closed && editing != null)
+            if (!closed && editing())
                 context.getSystemService(InputMethodManager.class).showSoftInput(ui.conditionInput, 0);
         });
+    }
+
+    private void releaseInputFocus() {
+        context.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(ui.conditionInput.getWindowToken(), 0);
+        ui.conditionInput.clearFocus();
+        params.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        reposition();
     }
 
     private void closeInput() {
         if (editing == null) return;
         editing = null;
-        context.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(ui.conditionInput.getWindowToken(), 0);
-        ui.conditionInput.clearFocus();
+        returningFocus = false;
+        releaseInputFocus();
         ui.conditionInput.setText(null);
         ui.conditionEditor.setVisibility(View.GONE);
         ui.actions.setVisibility(View.VISIBLE);
-        params.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-        reposition();
     }
 
     private void apply(String mode) {
@@ -220,7 +233,15 @@ final class EditorWindow implements DisplayManager.DisplayListener {
     }
 
     boolean collapsed() { return ui.body.getVisibility() != View.VISIBLE; }
-    boolean editing() { return editing != null; }
+    // Only a visible input can take focus from the foreground application.
+    boolean editing() { return editing != null && !collapsed(); }
+    // A foreground lookup started while the keyboard owned focus can complete after collapse.
+    boolean keepInputOnMissingTarget() {
+        boolean keep = editing() || returningFocus;
+        returningFocus = false;
+        return keep;
+    }
+
     boolean draggingSlider() { return navigator.tracking(); }
 
     private void measureDisplay() {
@@ -378,7 +399,7 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         if (navigator.tracking() && next.equals(page) && id.equals(target)
                 && latest != null && latest.getLong("version") == state.getLong("version")) {
             // Keep the controls stationary and preserve the touch stream during live browsing.
-            ui.elementLabel.setText(state.getString("element"));
+            renderElement(state);
             ui.save.setEnabled(false);
             ui.preview.setEnabled(false);
             ui.confirmEvidence.setEnabled(false);
@@ -387,6 +408,7 @@ final class EditorWindow implements DisplayManager.DisplayListener {
             enable(ui.recognition, false);
             return;
         }
+        returningFocus = false;
         boolean reconnected = !id.equals(target);
         if (reconnected) showApp(ui.handle, id);
         if (!next.equals(page) || reconnected) {
@@ -407,14 +429,14 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         show(ui.connection, false);
         show(ui.chooseProcess, windows && !collapsed());
         ui.chooseProcess.setEnabled(true);
-        show(ui.actions, !editing());
+        show(ui.actions, editing == null);
         enable(ui.actions, true);
         String message = state.getString("message");
         ui.status.setText(message);
-        show(ui.status, !TextUtils.isEmpty(message));
+        show(ui.status, !(windows && hasWindow) && !TextUtils.isEmpty(message));
         show(ui.windowBar, windows && state.getInt("windowCount") > 1);
         show(ui.windowPanel, windows && hasWindow);
-        show(ui.windowLabel, hasWindow);
+        show(ui.windowLabel, hasWindow && !elements);
         show(ui.navigator, elements || evidence);
         show(ui.evidencePanel, evidence);
         show(ui.elementPanel, elements);
@@ -431,7 +453,7 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         show(ui.save, elements || whole);
         renderWindow(state, windows, evidence);
         ui.confirmEvidence.setEnabled(!browsing && state.getBoolean("canConfirmEvidence"));
-        ui.elementLabel.setText(state.getString("element"));
+        renderElement(state);
         navigator.render(state, (elements || evidence) && !preview && !browsing);
         renderConditions(state, editable && !preview && !browsing);
         ui.preview.setSelected(preview);
@@ -439,7 +461,6 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.preview.setEnabled(!browsing && (preview || state.getBoolean("canPreview")));
         ui.save.setEnabled(!browsing && state.getBoolean("canSave"));
         ui.undo.setEnabled(!browsing && state.getBoolean("canUndo"));
-        if (reconnected && collapsed()) service.runCommand("collapse");
     }
 
     private void renderWindow(Bundle state, boolean windows, boolean evidence) {
@@ -456,7 +477,10 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         String label = TextUtils.isEmpty(title) ? context.getString(R.string.window_unnamed) : title;
         if (evidence) label = context.getString(R.string.choose_evidence);
         else if (!windows || state.getInt("windowCount") == 1) label = context.getString(R.string.condition_label, kind, label);
-        ui.windowLabel.setText(label);
+        // Use the reserved title space for transient feedback without moving the window controls.
+        boolean feedback = windows && !TextUtils.isEmpty(state.getString("message"));
+        ui.windowLabel.setText(feedback ? state.getString("message") : label);
+        ui.windowLabel.setTextColor(context.getColor(feedback ? R.color.gold : R.color.panel_hint));
         String host = state.getString("host", "");
         String match = state.getString("matchedTitle");
         String conditions = context.getString(R.string.window_host, host.substring(host.lastIndexOf('/') + 1));
@@ -470,7 +494,38 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.whole.setEnabled(state.getBoolean("canClose"));
     }
 
+    private void renderElement(Bundle state) {
+        String type = state.getString("elementClass");
+        if (TextUtils.isEmpty(type)) {
+            ui.elementLabel.setText(state.getString("element", ""));
+            ui.elementId.setText(null);
+            ui.elementContent.setText(null);
+            return;
+        }
+        ui.elementLabel.setText(context.getString(R.string.current_element, type.substring(type.lastIndexOf('.') + 1)));
+        String resource = state.getString("elementResource");
+        ui.elementId.setText(TextUtils.isEmpty(resource) ? context.getString(R.string.no_element_id)
+                : context.getString(R.string.element_id, resource.substring(resource.lastIndexOf('/') + 1)));
+        String text = state.getString("elementText");
+        String description = state.getString("elementDescription");
+        String content = TextUtils.isEmpty(text) ? "" : context.getString(R.string.condition_label,
+                context.getString(R.string.element_text), text);
+        if (!TextUtils.isEmpty(description) && !description.equals(text)) {
+            if (!content.isEmpty()) content += "  ";
+            content += context.getString(R.string.condition_label, context.getString(R.string.element_description), description);
+        }
+        ui.elementContent.setText(content.isEmpty() ? context.getString(R.string.no_element_content) : content);
+    }
+
     private void renderConditions(Bundle state, boolean enabled) {
+        String type = state.getString("ruleClass");
+        String resource = state.getString("ruleResource");
+        String base = TextUtils.isEmpty(type) ? context.getString(R.string.no_element_rule)
+                : context.getString(R.string.auto_element_class, type);
+        if (!TextUtils.isEmpty(resource)) base += "\n" + context.getString(R.string.auto_element_id, resource);
+        String structure = state.getString("ruleStructure");
+        if (!TextUtils.isEmpty(structure)) base += "\n" + structure.trim();
+        ui.baseConditions.setText(base);
         ui.conditions.setEnabled(enabled);
         ui.range.setEnabled(enabled);
         enable(ui.filters, enabled);

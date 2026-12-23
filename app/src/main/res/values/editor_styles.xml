@@ -32,6 +32,11 @@
         <item name="android:textColor">@color/panel_hint</item>
         <item name="android:textSize">13sp</item>
     </style>
+    <style name="ToolAttribute" parent="ToolNote">
+        <item name="android:singleLine">true</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:paddingVertical">2dp</item>
+    </style>
     <style name="ToolCounter" parent="ToolNote">
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_weight">1</item>

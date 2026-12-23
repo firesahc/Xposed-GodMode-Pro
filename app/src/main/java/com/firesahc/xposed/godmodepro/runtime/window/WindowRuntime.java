@@ -80,7 +80,7 @@ public final class WindowRuntime implements WindowRegistry.Events {
             this(text, description, parent, path, all, false, false, false);
         }
     }
-    public record Selection(String draft, int count, String text, String description, boolean itemAvailable,
+    public record Selection(String draft, int count, boolean itemAvailable,
                             Integer viewType, int targetCount, int ambiguousGroups) {}
 
     private record Scope(WindowSession session, String draft, View selected, View evidence, Set<View> views,
@@ -189,7 +189,6 @@ public final class WindowRuntime implements WindowRegistry.Events {
         int index = tree.index(selected);
         int marker = tree.index(evidence);
         if (index < 1 || evidence != null && !currentEvidence(session, evidence, tree, marker)) return null;
-        var node = tree.snapshot().nodes().get(index);
         try {
             var result = RuleCapture.select(tree.snapshot(), index, marker, options);
             String draft = result.rule() == null ? null : RuleCodec.encode(result.rule());
@@ -204,8 +203,7 @@ public final class WindowRuntime implements WindowRegistry.Events {
                 scope = new Scope(session, draft, selected, evidence, views, witnesses, result.count(), result.ambiguousGroups());
             }
             int root = RuleCapture.itemRoot(tree.snapshot(), index);
-            return new Selection(draft, result.count(), RuleCapture.available(node.text()),
-                    RuleCapture.available(node.description()), root > 0 && itemType != null,
+            return new Selection(draft, result.count(), root > 0 && itemType != null,
                     root > 0 ? tree.snapshot().nodes().get(root).viewType() : null,
                     result.targets().size(), result.ambiguousGroups());
         } catch (IllegalArgumentException invalid) {

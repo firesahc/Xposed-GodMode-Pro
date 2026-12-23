@@ -1,7 +1,6 @@
 package com.firesahc.xposed.godmodepro.runtime.editor;
 
 import android.graphics.Rect;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Display;
 import android.view.View;
@@ -23,7 +22,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         ViewTreeObserver.OnPreDrawListener {
     private final WindowRuntime runtime;
     private final Rect rect = new Rect();
-    private final GradientDrawable outline = new GradientDrawable();
+    private final EditorHighlight outline = new EditorHighlight();
     private WindowSession session;
     private View selected;
     private View evidence;
@@ -38,7 +37,6 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     private ElementSequence<View> sequence;
     private boolean choosingEvidence;
     private boolean browsing;
-    private boolean collapsed;
     private int position = -1;
     private int windowIndex;
     private int windowCount;
@@ -47,7 +45,6 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
 
     public TargetEditor(WindowRuntime runtime) {
         this.runtime = runtime;
-        outline.setColor(0x1F008EFA);
     }
 
     public Bundle command(String action) {
@@ -64,20 +61,6 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     private Bundle perform(String action, boolean captureImage) {
-        if ("collapse".equals(action)) {
-            collapsed = true;
-            cancelPreview();
-            if (browsing) {
-                browsing = false;
-                if (!choosingEvidence) position = sequence.position(selected);
-            }
-            return state("");
-        }
-        if ("expand".equals(action)) {
-            collapsed = false;
-            action = "status";
-        }
-        if (collapsed && !"reset".equals(action)) return state("");
         // A drag uses only its frozen coordinates. No registry scan, matching or preview capture per tick.
         if (action.startsWith("seek:")) return seek(action, false);
         List<WindowSession> windows = runtime.windows();
@@ -98,7 +81,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             windowIndex = index;
             windowCount = windows.size();
             windowTitle = runtime.title(session);
-            if (switchWindow) return state("已切换窗口");
+            if (switchWindow) return state("");
             if (lost || !("status".equals(action) || "reset".equals(action)))
                 return state("原窗口已失效，请重新选择");
             return state("");
@@ -314,10 +297,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         reset();
         session = next;
         View root = next.root();
-        outline.setStroke(Math.max(2, Math.round(root.getResources().getDisplayMetrics().density * 2)), 0xff0382ff);
         root.addOnAttachStateChangeListener(this);
         root.getViewTreeObserver().addOnPreDrawListener(this);
-        root.getOverlay().add(outline);
+        outline.attach(root);
     }
 
     private Bundle configure(String command) {
@@ -330,9 +312,11 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 if (!selection.itemAvailable()) return state("当前列表无法验证绑定");
                 item = !item;
                 if (item && text == null && description == null) {
-                    if (selection.text() != null) text = new Rule.TextCondition(Rule.Mode.EXACT, selection.text());
-                    else if (selection.description() != null)
-                        description = new Rule.TextCondition(Rule.Mode.EXACT, selection.description());
+                    if (selected == null || current() != selected) return stale("控件已变化，请重新选择");
+                    ElementInfo observed = ElementInfo.from(sequence.at(position).node());
+                    if (observed.text() != null) text = new Rule.TextCondition(Rule.Mode.EXACT, observed.text());
+                    else if (observed.description() != null)
+                        description = new Rule.TextCondition(Rule.Mode.EXACT, observed.description());
                 }
                 itemRoot = false;
                 matchType = false;
@@ -392,7 +376,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
 
     /** Even UNIQUE can affect multiple rows when applied per item. */
     public String capture() {
-        if (collapsed || page == Page.WINDOWS || browsing || choosingEvidence || needsPreview() && !previewing) return null;
+        if (page == Page.WINDOWS || browsing || choosingEvidence || needsPreview() && !previewing) return null;
         return valid() ? draft : null;
     }
 
@@ -440,40 +424,27 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         out.putBoolean("browsing", browsing);
         var entry = sequence == null ? null : sequence.at(position);
         out.putBoolean("canConfirmEvidence", choosingEvidence && !browsing && entry != null && entry.marker() != null);
+        Rule active = (editing || whole) && draft != null ? ActiveRules.decode(draft) : null;
         if ((editing || whole) && session != null) {
             out.putString("host", session.host());
-            if (draft != null) {
-                var selector = ActiveRules.decode(draft).window();
+            if (active != null) {
+                var selector = active.window();
                 if (selector.title() != null) out.putString("matchedTitle", selector.title().value());
                 if (whole) out.putString("windowTitle", selector.title() == null ? "" : selector.title().value());
             }
         }
         if (sequence != null && !sequence.complete()) message = "窗口结构过大或正在变化，无法完整读取元素";
-        String label = whole ? "整个弹窗" : selected == null ? "" : selected.getClass().getSimpleName();
-        if (entry != null && (choosingEvidence || browsing || draft == null)) {
-            label = entry.view().getClass().getSimpleName();
-            var node = entry.node();
-            if (node.resource() != null && !node.resource().isEmpty()) label += " · " + node.resource();
-            if (node.text() != null && !node.text().isEmpty()) label += " · " + node.text();
-            if (node.description() != null && !node.description().isEmpty()) label += " · " + node.description();
-        }
-        if (editing && selected != null && draft != null) {
-            Rule.ElementRule rule = (Rule.ElementRule) ActiveRules.decode(draft);
-            Rule.ItemScope item = rule.item();
-            if (item != null) {
-                Rule.ElementSelector container = item.container();
-                label += "\n列表 · " + container.viewClass();
-                if (container.resource() != null) label += " · " + container.resource();
-                if (container.path() != null) label += " · 路径 " + container.path();
-                if (item.rootClass() != null) label += "\n项根 · " + item.rootClass();
-                if (item.viewType() != null) label += " · 类型 " + item.viewType();
-                label += "\n项内控件 · " + rule.element().viewClass();
-            }
-            Rule.ElementSelector element = rule.element();
-            String res = element.resource();
-            if (res != null) label += " · " + res;
-            if (element.parentClass() != null) label += " · 父类 " + element.parentClass();
-            if (element.path() != null) label += (item == null ? " · 路径 " : " · 项内路径 ") + element.path();
+        // A rule may ignore a field or match just a substring. Always show the actual cursor node.
+        ElementInfo observed = ElementInfo.from(entry == null ? null : entry.node());
+        out.putString("elementClass", observed.viewClass());
+        out.putString("elementResource", observed.resource());
+        out.putString("elementText", observed.text());
+        out.putString("elementDescription", observed.description());
+        out.putString("element", whole ? "整个弹窗" : observed.summary());
+        if (active instanceof Rule.ElementRule rule) {
+            out.putString("ruleClass", rule.element().viewClass());
+            out.putString("ruleResource", rule.element().resource());
+            out.putString("ruleStructure", structuralConditions(rule));
         }
         out.putBoolean("evidence", evidence != null);
         if (editing && selection != null) {
@@ -486,8 +457,8 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             out.putBoolean("itemRoot", options.itemRoot());
             out.putBoolean("matchType", options.matchType());
             if (selection.viewType() != null) out.putInt("viewType", selection.viewType());
-            putCondition(out, "text", selection.text(), options.text());
-            putCondition(out, "description", selection.description(), options.description());
+            putCondition(out, "text", observed.text(), options.text());
+            putCondition(out, "description", observed.description(), options.description());
             String scope;
             if (options.item()) {
                 scope = (options.all() ? "逐项全部" : "逐项唯一") + " · 证据 " + selection.count()
@@ -504,13 +475,29 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             }
             out.putString("scope", scope);
         }
-        out.putString("element", label);
         out.putString("message", message);
         out.putBoolean("whole", whole);
         out.putBoolean("previewing", previewing);
         out.putBoolean("canPreview", editing && draft != null && selection != null);
-        out.putBoolean("canSave", !collapsed && (whole || editing) && draft != null && (!needsPreview() || previewing));
+        out.putBoolean("canSave", (whole || editing) && draft != null && (!needsPreview() || previewing));
         return out;
+    }
+
+    private static String structuralConditions(Rule.ElementRule rule) {
+        String details = "";
+        Rule.ItemScope item = rule.item();
+        if (item != null) {
+            Rule.ElementSelector container = item.container();
+            details += "\n列表 · " + container.viewClass();
+            if (container.resource() != null) details += " · " + container.resource();
+            if (container.path() != null) details += " · 路径 " + container.path();
+            if (item.rootClass() != null) details += "\n项根 · " + item.rootClass();
+            if (item.viewType() != null) details += " · 类型 " + item.viewType();
+        }
+        Rule.ElementSelector element = rule.element();
+        if (element.parentClass() != null) details += "\n父类 · " + element.parentClass();
+        if (element.path() != null) details += (item == null ? "\n路径 · " : "\n项内路径 · ") + element.path();
+        return details.trim();
     }
 
     private static String describe(Rule.ElementSelector marker) {
@@ -532,10 +519,8 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     private void highlight() {
         if (session == null) return;
         View v = !navigating() ? session.root() : choosingEvidence || browsing ? current() : selected;
-        if (collapsed || previewing || v == null || !v.isAttachedToWindow() || !v.getGlobalVisibleRect(rect)) {
-            rect.setEmpty();
-        }
-        if (!outline.getBounds().equals(rect)) outline.setBounds(rect);
+        if (previewing || v == null || !v.isAttachedToWindow()) outline.hide();
+        else outline.show(v);
     }
 
     private void cancelPreview() {
@@ -569,9 +554,8 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             root.removeOnAttachStateChangeListener(this);
             ViewTreeObserver observer = root.getViewTreeObserver();
             if (observer.isAlive()) observer.removeOnPreDrawListener(this);
-            root.getOverlay().remove(outline);
+            outline.detach();
         }
-        outline.setBounds(0, 0, 0, 0);
     }
 
     @Override public boolean onPreDraw() {

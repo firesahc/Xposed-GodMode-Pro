@@ -304,7 +304,7 @@ public final class EditorService extends Service {
                 window.noConnection();
             } else if (reply.options != null) {
                 window.showTargets(reply.options);
-            } else if (reply.id == null && target != null && window.editing()) {
+            } else if (reply.id == null && target != null && window.keepInputOnMissingTarget()) {
                 // Input may have started while foreground() was already in flight.
                 commands.offer("status");
             } else {

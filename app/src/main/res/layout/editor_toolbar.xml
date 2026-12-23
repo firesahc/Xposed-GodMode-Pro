@@ -30,10 +30,10 @@
             <LinearLayout android:id="@+id/actions" style="@style/ToolStack" android:visibility="gone">
                 <LinearLayout style="@style/ToolRow" android:id="@+id/windowBar">
                     <Button style="@style/ToolStep" android:id="@+id/windowPrev" android:text="@string/previous_window"/>
-                    <TextView style="@style/ToolCounter" android:id="@+id/windowPosition"/>
+                    <TextView style="@style/ToolCounter" android:id="@+id/windowPosition" android:lines="1" android:ellipsize="end"/>
                     <Button style="@style/ToolStep" android:id="@+id/windowNext" android:text="@string/next_window"/>
                 </LinearLayout>
-                <TextView style="@style/ToolNote" android:id="@+id/windowLabel" android:maxLines="3" android:ellipsize="end"/>
+                <TextView style="@style/ToolNote" android:id="@+id/windowLabel" android:lines="2" android:accessibilityLiveRegion="polite" android:ellipsize="end"/>
                 <LinearLayout style="@style/ToolStack" android:id="@+id/windowPanel">
                     <LinearLayout style="@style/ToolRow">
                         <Button style="@style/ToolButton" android:id="@+id/whole" android:text="@string/whole"/>
@@ -41,7 +41,9 @@
                     </LinearLayout>
                 </LinearLayout>
                 <LinearLayout style="@style/ToolStack" android:id="@+id/navigator">
-                    <TextView style="@style/ToolNote" android:id="@+id/elementLabel" android:lines="2" android:ellipsize="end"/>
+                    <TextView style="@style/ToolAttribute" android:id="@+id/elementLabel" android:textColor="@color/mint"/>
+                    <TextView style="@style/ToolAttribute" android:id="@+id/elementId"/>
+                    <TextView style="@style/ToolAttribute" android:id="@+id/elementContent"/>
                     <LinearLayout style="@style/ToolRow">
                         <Button style="@style/ToolStep" android:id="@+id/prev" android:text="@string/previous"/>
                         <TextView style="@style/ToolCounter" android:id="@+id/position"/>
@@ -61,6 +63,7 @@
                         <Button style="@style/ToolButton" android:id="@+id/range" android:text="@string/target_range"/>
                     </LinearLayout>
                     <LinearLayout style="@style/ToolStack" android:id="@+id/filters" android:visibility="gone">
+                        <TextView style="@style/ToolNote" android:id="@+id/baseConditions" android:textColor="@color/mint"/>
                         <Button style="@style/ToolCondition" android:id="@+id/matchText" android:text="@string/element_text"/>
                         <Button style="@style/ToolCondition" android:id="@+id/matchDescription" android:text="@string/element_description"/>
                         <LinearLayout style="@style/ToolRow">

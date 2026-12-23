@@ -108,7 +108,8 @@ final class ElementNavigator implements SeekBar.OnSeekBarChangeListener {
         command.accept("seek:" + version + ":" + ui.slider.getProgress());
     }
 
-    private void finish() {
+    void finish() {
+        if (!tracking) return;
         cancel();
         command.accept("finish:" + version + ":" + ui.slider.getProgress());
     }
