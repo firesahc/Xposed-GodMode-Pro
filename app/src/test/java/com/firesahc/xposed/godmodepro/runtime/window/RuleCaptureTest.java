@@ -127,4 +127,29 @@ public class RuleCaptureTest {
                 List.of(root, parent, new Node(1, 4, "Icon", "", "", "", null, false)), true);
         assertFalse(RuleCapture.matches(draft.rule(), shifted, 2));
     }
+
+    @Test public void itemDraftKeepsRelativePathAndZeroTypeAcrossReload() {
+        String pkg = "com.firesahc.xposed.godmodepro.testtarget";
+        var nodes = List.of(new Node(-1, -1, "Root", "", "", "", null, false),
+                new Node(0, 3, "List", pkg + ":id/feed", "", "", null, false),
+                new Node(1, 0, "Card", "", "", "", 0, true),
+                new Node(2, 5, "Label", "", "Ad", "paid", null, false),
+                new Node(1, 1, "Card", "", "", "", 1, true),
+                new Node(4, 5, "Label", "", "Ad", "paid", null, false),
+                new Node(1, 2, "Card", "", "", "", 0, true),
+                new Node(6, 5, "Label", "", "Article", "news", null, false));
+        var page = new WindowSnapshot(pkg, Kind.ACTIVITY, pkg + "/.Main", null, "", "", nodes, true);
+        var ad = new TextCondition(Mode.PREFIX, "Ad");
+        var paid = new TextCondition(Mode.EXACT, "paid");
+        var options = new WindowRuntime.Options(ad, paid, true, true, false, true, true, true);
+        var result = RuleCapture.select(page, 3, -1, options);
+        assertEquals(List.of(2), result.targets());
+        assertEquals(List.of(5), result.rule().element().path());
+        assertEquals(Integer.valueOf(0), result.rule().item().viewType());
+        assertEquals(result.rule(), ActiveRules.decode(RuleCodec.encode(result.rule())));
+        var anyType = new WindowRuntime.Options(ad, paid, false, true, false, true, true, false);
+        assertEquals(List.of(2, 4), RuleCapture.select(page, 3, -1, anyType).targets());
+        assertNull(RuleCapture.select(page, 7, -1, anyType).rule());
+        assertNull(RuleCapture.select(page, 1, -1, anyType).rule());
+    }
 }

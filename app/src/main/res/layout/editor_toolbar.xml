@@ -48,6 +48,11 @@
                         <Button style="@style/ToolButton" android:id="@+id/matchPath" android:text="@string/absolute_path"/>
                         <Button style="@style/ToolButton" android:id="@+id/matchAll" android:text="@string/match_all"/>
                     </LinearLayout>
+                    <LinearLayout style="@style/ToolRow" android:id="@+id/itemOptions" android:visibility="gone">
+                        <Button style="@style/ToolButton" android:id="@+id/byItem" android:text="@string/by_item"/>
+                        <Button style="@style/ToolButton" android:id="@+id/matchType" android:text="@string/no_item_type"/>
+                        <Button style="@style/ToolButton" android:id="@+id/itemRoot" android:text="@string/whole_item"/>
+                    </LinearLayout>
                 </LinearLayout>
                 <Button style="@style/ToolButtonBase" android:id="@+id/evidence" android:text="@string/set_evidence"
                     android:layout_width="match_parent" android:visibility="gone"/>

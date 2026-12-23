@@ -1,6 +1,6 @@
 # 两级独立匹配架构设计
 
-**状态**　阶段 3 已接入组合条件与窗口内批量规则，设备待验收。基线为 `godmode-pro@6910ba6d`。本文规定目标行为及职责边界，类型名用于说明概念，不冻结 Java API 或传输格式。实施顺序见[分阶段开发计划](two-level-matching-plan.md)，现行工程边界见[工程约定](README.md)，实测结果见[验证记录](verification.md)。
+**状态**　阶段 4 已接入列表验证链路，逐项匹配仅限 Debug 独立宿主，设备待验收。基线为 `godmode-pro@6910ba6d`。本文规定目标行为及职责边界，类型名用于说明概念，不冻结 Java API 或传输格式。实施顺序见[分阶段开发计划](two-level-matching-plan.md)，现行工程边界见[工程约定](README.md)，实测结果见[验证记录](verification.md)。
 
 ## 1. 决策与适用范围
 
@@ -42,12 +42,20 @@
 
 ### 阶段 2–3 接入情况
 
-- [ActiveRules](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/ActiveRules.java) 在写入、加载和目标编译时限制可执行范围。已切换发现协议、存储授权入口、独立数据库和规则格式。已开放 WINDOW + UNIQUE / ALL，仍拒绝 ITEM 和窗口正文条件。
+- [ActiveRules](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/ActiveRules.java) 在写入、加载和目标编译时限制可执行范围。已切换发现协议、存储授权入口、独立数据库和规则格式。已开放 WINDOW + UNIQUE / ALL，窗口正文条件尚未开放。ITEM 的验证范围见下节。
 - WindowTree 用同一次遍历关联节点及真实 View。仅采用资源名为 title、alertTitle 或以 _title 结尾的不可点击非按钮文本作为候选标题。多标题、未填充或不可读标题不用于关闭。无标题不限制标题字段，同一宿主和拥有者的其他窗口若满足其余条件也可能命中。选择特有证据时应同时验证相似弹窗。
 - [RuleCapture](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/window/RuleCapture.java) 默认按类和资源定位，无法唯一定位时尝试附加精确文字。文字和描述可独立忽略或选择四种模式。无资源、无文字时可显式选择直接父类或绝对路径。可先固定特有控件的类、资源及非空精确文字与描述，再选其他目标。整窗只高亮。
 - [IndexedMatcher](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/matching/IndexedMatcher.java) 按快照延迟构建资源索引。窗口证据与目标共享查询，未知资源仍参与条件校验。捕获和保存前以全量查询核对，正式执行和预览共用索引。
 - ALL 必须显式选择并成功预览。编辑进程中的工具栏只接收选择摘要，目标进程保留当前会话的实例集合。保存前核对证据及全部目标的身份，等量替换也需要重新选择。预览写入失败时回退临时效果。管理端存档图只标记初始选择，实际范围以实时预览为准。
-- RuleIndex 按种类与宿主初筛，WindowBinding 统一裁决关闭、正式效果和临时预览，按规则追踪不完整观察期限。关闭前重新检查当前快照与所属会话。列表绑定时序及宿主同值写入仍属阶段 4 验证范围。
+- RuleIndex 按种类与宿主初筛，WindowBinding 统一裁决关闭、正式效果和临时预览，按规则追踪不完整观察期限。关闭前重新检查当前快照与所属会话。
+
+### 阶段 4 列表验证范围
+
+- `ActiveRules.itemLab` 同时要求模块为 Debug 且规则包为独立测试宿主。普通应用和 Release 拒绝 ITEM。窗口规则与列表规则沿用 Schema 2。验证时使用隔离数据，切换到 Release 前移除实验规则，避免含未开放规则的整包快照被拒绝。
+- [ListHooks](../app/src/main/java/com/firesahc/xposed/godmodepro/platform/xposed/ListHooks.java) 仅在上述目标进程解析宿主 AndroidX 类。绑定前通过 holder 的 itemView 找到旧子树，脱离前同样释放，宿主 setVisibility 写入前放弃对应实例恢复权。模块自己的写入按窗口临时标记。安装失败不提供项根信号，回调失败关闭逐项观察。按原始父子关系查询直接挂载项和 viewType，不使用位置或测试日志标识推断身份。
+- 优先用列表类名与资源定位唯一容器，无资源时使用容器绝对路径。项内路径从项根起算，切换范围会清除原路径。进入逐项模式时若尚无内容条件，优先采用所选文字，其次采用描述，用户可调整。每项先判数量，再映射目标。歧义只跳过所在项。嵌套项归最近项根。容器歧义时整条规则放行。
+- 所有 ITEM 草稿需要实际预览。保存前复验目标及映射到整项前的命中实例、证据数量、歧义数量和窗口证据。换绑与脱离使旧选择和预览失效，新内容在绘制前重新求值。不完整列表组不延长旧效果。
+- 当前只对独立宿主的 RecyclerView 1.3.2 建立对照。未验证内联、绕过 setVisibility 的写入、非主线程变化、其他版本和混淆后的方法。无挂载项的内层容器无法通过子项识别边界。设备证据不足时维持现有限制。
 
 ## 3. 数据与职责
 

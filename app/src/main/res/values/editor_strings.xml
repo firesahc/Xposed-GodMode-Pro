@@ -25,6 +25,10 @@
     <string name="cancel_whole">取消</string>
     <string name="set_evidence">设为窗口证据 · 精确匹配可用资源、文字和描述</string>
     <string name="unset_evidence">取消窗口证据</string>
+    <string name="by_item">逐项匹配</string>
+    <string name="whole_item">隐藏整项</string>
+    <string name="match_item_type">类型 %1$d</string>
+    <string name="no_item_type">类型未知</string>
     <string name="match_all">全部</string>
     <string name="condition_value">输入要匹配的内容</string>
     <string name="ignore_condition">忽略此条件</string>

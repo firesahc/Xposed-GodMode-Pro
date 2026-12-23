@@ -202,8 +202,12 @@ private fun Details(entry: Entry, model: ManagerModel) {
         RuleScreenshot(entry)
         Preference(rule.label(), rule.packageName())
         Toggle(stringResource(R.string.rule_enabled), entry.enabled(), !model.saving) { model.change(entry, it) }
-        Preference(stringResource(R.string.effect),
-            stringResource(if (rule.closesWindow()) R.string.dismiss_window else R.string.hide_element))
+        val effect = when {
+            rule.closesWindow() -> R.string.dismiss_window
+            rule is Rule.ElementRule && rule.target() == Rule.Target.ITEM_ROOT -> R.string.hide_item
+            else -> R.string.hide_element
+        }
+        Preference(stringResource(R.string.effect), stringResource(effect))
         Divider()
         Section(stringResource(R.string.conditions))
         Preference(stringResource(R.string.window_type), kind(entry))
@@ -216,8 +220,18 @@ private fun Details(entry: Entry, model: ManagerModel) {
             ElementConditions(it)
         }
         if (rule is Rule.ElementRule) {
-            Section(stringResource(if (rule.cardinality() == Rule.Cardinality.ALL) R.string.all_elements else R.string.unique_element))
-            ElementConditions(rule.element())
+            val item = rule.item()
+            val all = rule.cardinality() == Rule.Cardinality.ALL
+            if (item == null) {
+                Section(stringResource(if (all) R.string.all_elements else R.string.unique_element))
+            } else {
+                Section(stringResource(R.string.item_container))
+                ElementConditions(item.container())
+                item.rootClass()?.let { Preference(stringResource(R.string.item_root_class), it) }
+                item.viewType()?.let { Preference(stringResource(R.string.item_type), it.toString()) }
+                Section(stringResource(if (all) R.string.all_in_item else R.string.unique_in_item))
+            }
+            ElementConditions(rule.element(), relative = item != null)
         }
         Divider()
         TextButton(onClick = { confirm = true }, enabled = !model.saving, modifier = Modifier.fillMaxWidth()) {
@@ -228,13 +242,15 @@ private fun Details(entry: Entry, model: ManagerModel) {
 }
 
 @Composable
-private fun ElementConditions(selector: Rule.ElementSelector) {
+private fun ElementConditions(selector: Rule.ElementSelector, relative: Boolean = false) {
     selector.viewClass()?.let { Preference(stringResource(R.string.element_type), it) }
     selector.resource()?.let { Preference(stringResource(R.string.resource_name), it) }
     selector.text()?.let { Condition(R.string.element_text, it) }
     selector.description()?.let { Condition(R.string.element_description, it) }
     selector.parentClass()?.let { Preference(stringResource(R.string.parent_type), it) }
-    selector.path()?.let { Preference(stringResource(R.string.absolute_path), it.joinToString(" / ")) }
+    selector.path()?.let {
+        Preference(stringResource(if (relative) R.string.relative_path else R.string.absolute_path), it.joinToString(" / "))
+    }
 }
 
 @Composable

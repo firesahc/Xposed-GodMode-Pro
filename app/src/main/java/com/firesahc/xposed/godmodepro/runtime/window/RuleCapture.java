@@ -65,11 +65,25 @@ final class RuleCapture {
         return matches(ActiveRules.validate(rule), snapshot, -1) ? rule : null;
     }
 
-    record Draft(ElementRule rule, int count, List<Integer> targets) {}
+    record Draft(ElementRule rule, int count, List<Integer> targets, int ambiguousGroups) {}
+
+    static int itemRoot(WindowSnapshot snapshot, int selected) {
+        for (int i = selected; i > 0; i = snapshot.nodes().get(i).parentIndex())
+            if (snapshot.nodes().get(i).itemRoot()) return i;
+        return 0;
+    }
+
+    private static List<Integer> path(WindowSnapshot snapshot, int selected, int root) {
+        List<Integer> path = new ArrayList<>();
+        for (int i = selected; i != root; i = snapshot.nodes().get(i).parentIndex())
+            path.add(snapshot.nodes().get(i).childIndex());
+        Collections.reverse(path);
+        return path;
+    }
 
     static Draft select(WindowSnapshot snapshot, int selected, int evidence, WindowRuntime.Options options) {
         WindowSelector w = window(snapshot, evidence);
-        Draft empty = new Draft(null, 0, List.of());
+        Draft empty = new Draft(null, 0, List.of(), 0);
         if (w == null || selected < 1 || selected >= snapshot.nodes().size()) return empty;
         var node = snapshot.nodes().get(selected);
         if (options == null) {
@@ -82,32 +96,43 @@ final class RuleCapture {
         String resource = available(node.resource());
         if (resource == null && options.text() == null && options.description() == null
                 && !options.path() && !options.parent()) return empty;
-        List<Integer> path = null;
-        if (options.path()) {
-            path = new ArrayList<>();
-            for (int i = selected; i > 0; i = snapshot.nodes().get(i).parentIndex())
-                path.add(snapshot.nodes().get(i).childIndex());
-            Collections.reverse(path);
+        int root = options.item() ? itemRoot(snapshot, selected) : 0;
+        ItemScope item = null;
+        if (options.item()) {
+            if (root == 0 || options.path() && selected == root) return empty;
+            var card = snapshot.nodes().get(root);
+            if (card.parentIndex() < 1 || options.matchType() && card.viewType() == null) return empty;
+            var list = snapshot.nodes().get(card.parentIndex());
+            String id = available(list.resource());
+            var container = new ElementSelector(list.viewClass(), id, null, null,
+                    id == null ? path(snapshot, card.parentIndex(), 0) : null, null);
+            item = new ItemScope(container, card.viewClass(), options.matchType() ? card.viewType() : null);
         }
+        List<Integer> path = options.path() ? path(snapshot, selected, root) : null;
         String parent = options.parent() ? snapshot.nodes().get(node.parentIndex()).viewClass() : null;
         if (options.parent() && parent == null) return empty;
         ElementSelector element = new ElementSelector(node.viewClass(), resource, options.text(),
                 options.description(), path, parent);
-        ElementRule rule = new ElementRule(UUID.randomUUID().toString(), snapshot.packageName(), w, null,
-                element, options.all() ? Cardinality.ALL : Cardinality.UNIQUE, Target.ELEMENT);
-        var result = ReferenceMatcher.evaluate(ActiveRules.validate(rule), snapshot);
-        if (result.window() != MATCHED) return empty;
-        var group = result.groups().get(0);
-        if (group.status() != MATCHED || !group.targets().contains(selected))
-            return new Draft(null, group.candidateCount(), List.of());
-        return new Draft(rule, group.candidateCount(), group.targets());
+        ElementRule rule = new ElementRule(UUID.randomUUID().toString(), snapshot.packageName(), w, item,
+                element, options.all() ? Cardinality.ALL : Cardinality.UNIQUE,
+                options.itemRoot() ? Target.ITEM_ROOT : Target.ELEMENT);
+        var summary = ReferenceMatcher.evaluate(ActiveRules.validate(rule), snapshot).summary();
+        boolean selectedMatches = summary.targets().contains(options.itemRoot() ? root : selected)
+                && (!options.itemRoot() || targets(evidenceRule(rule), snapshot).contains(selected));
+        if (summary.incomplete() || !selectedMatches)
+            return new Draft(null, summary.evidenceCount(), List.of(), summary.ambiguousGroups());
+        return new Draft(rule, summary.evidenceCount(), summary.targets(), summary.ambiguousGroups());
+    }
+
+    static ElementRule evidenceRule(ElementRule rule) {
+        if (rule.target() == Target.ELEMENT) return rule;
+        return new ElementRule(rule.id(), rule.packageName(), rule.window(), rule.item(), rule.element(),
+                rule.cardinality(), Target.ELEMENT);
     }
 
     static List<Integer> targets(ElementRule rule, WindowSnapshot snapshot) {
-        var result = ReferenceMatcher.evaluate(rule, snapshot);
-        if (result.window() != MATCHED || result.groups().size() != 1) return List.of();
-        var group = result.groups().get(0);
-        return group.status() == MATCHED ? group.targets() : List.of();
+        var summary = ReferenceMatcher.evaluate(rule, snapshot).summary();
+        return summary.incomplete() ? List.of() : summary.targets();
     }
 
     static boolean matches(Rule rule, WindowSnapshot snapshot, int selected) {

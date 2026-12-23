@@ -7,6 +7,12 @@ import java.util.List;
 public final class ActiveRules {
     private ActiveRules() {}
 
+    /** Pending device verification of holder lifecycle and host visibility writes. */
+    public static boolean itemLab(String pkg) {
+        return com.firesahc.xposed.godmodepro.BuildConfig.DEBUG
+                && "com.firesahc.xposed.godmodepro.testtarget".equals(pkg);
+    }
+
     public static Rule decode(String row) {
         return validate(RuleCodec.decode(row));
     }
@@ -23,7 +29,7 @@ public final class ActiveRules {
                 || (w.title() != null && Rule.placeholder(w.title().value()))) {
             throw new IllegalArgumentException("Unsupported window conditions");
         }
-        if (rule instanceof ElementRule r && r.item() != null) {
+        if (rule instanceof ElementRule r && r.item() != null && !itemLab(r.packageName())) {
             throw new IllegalArgumentException("Unsupported element conditions");
         }
         if (rule instanceof WindowRule && w.contains() != null

@@ -8,7 +8,10 @@ import android.view.WindowManager;
 import android.view.inspector.WindowInspector;
 import android.widget.TextView;
 
+import androidx.recyclerview.widget.RecyclerView;
+
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 /** Exercise the independent host with injection disabled and no stored module rules. */
@@ -57,6 +60,75 @@ public final class HostSmokeTest extends InstrumentationTestCase {
         } finally {
             runTestOnUiThread(activity::finish);
         }
+    }
+
+    public void testIndependentLists() throws Throwable {
+        ListLabActivity activity = launchActivityWithIntent(
+                getInstrumentation().getTargetContext().getPackageName(),
+                ListLabActivity.class, new Intent(Intent.ACTION_MAIN).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        assertNotNull(activity);
+        try {
+            await("List host never gained focus", activity::hasWindowFocus);
+            AtomicReference<ListLabActivity.Card> first = new AtomicReference<>();
+            await("Expected five mounted rows", () -> {
+                RecyclerView list = activity.findViewById(R.id.primary_feed);
+                ListLabActivity.Card last = card(list, 4);
+                return last != null && last.firstFrame > 0;
+            });
+            runTestOnUiThread(() -> {
+                RecyclerView list = activity.findViewById(R.id.primary_feed);
+                RecyclerView other = activity.findViewById(R.id.control_feed);
+                RecyclerView nested = activity.findViewById(R.id.nested_feed);
+                assertNotNull(card(other, 0));
+                assertNotNull(card(nested, 0));
+                assertEquals(0, card(list, 0).getItemViewType());
+                assertEquals(1, card(list, 1).getItemViewType());
+                assertEquals(0, card(list, 3).getItemViewType());
+                assertEquals(1, card(list, 0).firstBadgeMask);
+                assertEquals(1, card(list, 1).firstBadgeMask);
+                assertEquals(3, card(list, 2).firstBadgeMask);
+                assertText(card(list, 3).itemView, R.id.badge, activity.getString(R.string.normal_tag));
+                first.set(card(list, 0));
+            });
+            ListLabActivity.Card holder = first.get();
+            for (int label : new int[]{R.string.normal_tag, R.string.ad_tag}) {
+                int previous = holder.binding;
+                runTestOnUiThread(() -> activity.findViewById(R.id.swap_item).performClick());
+                await("No first draw for changed binding", () -> holder.binding != previous && holder.firstFrame > 0);
+                runTestOnUiThread(() -> {
+                    assertSame(holder, card(activity.findViewById(R.id.primary_feed), 0));
+                    assertEquals(View.VISIBLE, holder.firstVisibility);
+                    assertEquals(1, holder.firstBadgeMask);
+                    assertText(holder.itemView, R.id.badge, activity.getString(label));
+                });
+            }
+            runTestOnUiThread(() -> {
+                activity.findViewById(R.id.host_hide).performClick();
+                assertEquals(View.GONE, holder.itemView.getVisibility());
+                activity.findViewById(R.id.host_invisible).performClick();
+                assertEquals(View.INVISIBLE, holder.itemView.getVisibility());
+                activity.findViewById(R.id.host_show).performClick();
+                assertEquals(View.VISIBLE, holder.itemView.getVisibility());
+                activity.findViewById(R.id.same_id).performClick();
+                assertNull(activity.findViewById(R.id.control_feed));
+                activity.findViewById(R.id.same_id).performClick();
+                assertNotNull(activity.findViewById(R.id.control_feed));
+                activity.findViewById(R.id.add_item).performClick();
+            });
+            await("Insertion did not shift first row", () -> card(activity.findViewById(R.id.primary_feed), 1) == holder);
+            runTestOnUiThread(() -> activity.findViewById(R.id.add_item).performClick());
+            await("Removal did not restore first row", () -> card(activity.findViewById(R.id.primary_feed), 0) == holder);
+            runTestOnUiThread(() -> activity.findViewById(R.id.jump_feed).performClick());
+            await("Last row was never mounted", () -> card(activity.findViewById(R.id.primary_feed), 79) != null);
+            await("Did not return to start", () -> card(activity.findViewById(R.id.primary_feed), 0) != null);
+        } finally {
+            runTestOnUiThread(activity::finish);
+        }
+    }
+
+    private static ListLabActivity.Card card(RecyclerView list, int position) {
+        return (ListLabActivity.Card) list.findViewHolderForAdapterPosition(position);
     }
 
     private static View windowWith(int viewId) {

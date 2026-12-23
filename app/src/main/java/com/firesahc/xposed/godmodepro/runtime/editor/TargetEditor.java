@@ -69,6 +69,11 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             attach(windows.get((index + 1) % windows.size()));
             return state("已切换窗口");
         }
+        if (!runtime.currentSelection(selected, evidence)) {
+            releaseEvidence();
+            clearSelection();
+            return state("列表项或窗口证据已改变，请重新选择");
+        }
         if ("status".equals(action)) {
             if (selected != null && (!selected.isAttachedToWindow()
                     || selected.getRootView() != session.root())) clearSelection();
@@ -135,7 +140,8 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             previewing = runtime.preview(session, selected, draft);
             if (!previewing) discardImage();
             highlight();
-            return state(previewing ? "正在预览屏蔽 " + selection.count() + " 个控件" : "预览失败");
+            return state(previewing ? "预览中 · " + selection.targetCount()
+                    + (options.itemRoot() ? " 个列表项" : " 个控件") : "预览失败");
         }
         cancelPreview();
         List<View> all = runtime.elements(session);
@@ -187,7 +193,29 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         var text = options.text();
         var description = options.description();
         boolean parent = options.parent(), path = options.path(), all = options.all();
+        boolean item = options.item(), itemRoot = options.itemRoot(), matchType = options.matchType();
         switch (command) {
+            case "item" -> {
+                if (!selection.itemAvailable()) return state("当前列表无法验证绑定");
+                item = !item;
+                if (item && text == null && description == null) {
+                    if (selection.text() != null) text = new Rule.TextCondition(Rule.Mode.EXACT, selection.text());
+                    else if (selection.description() != null)
+                        description = new Rule.TextCondition(Rule.Mode.EXACT, selection.description());
+                }
+                itemRoot = false;
+                matchType = false;
+                path = false;
+            }
+            case "itemRoot" -> {
+                if (!item || !selection.itemAvailable()) return state("请先开启逐项匹配");
+                itemRoot = !itemRoot;
+            }
+            case "matchType" -> {
+                if (!item || !selection.itemAvailable() || selection.viewType() == null)
+                    return state("无法确认列表项类型");
+                matchType = !matchType;
+            }
             case "parent" -> parent = !parent;
             case "path" -> path = !path;
             case "all" -> all = !all;
@@ -201,12 +229,12 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 else return state("未知条件");
             }
         }
-        return update(new Options(text, description, parent, path, all));
+        return update(new Options(text, description, parent, path, all, item, itemRoot, matchType));
     }
 
     private Bundle update(Options requested) {
         selection = runtime.select(session, selected, evidence, requested);
-        if (selection == null) {
+        if (selection == null || requested != null && requested.item() && !selection.itemAvailable()) {
             clearSelection();
             return state("无法确认窗口或控件条件，请重新选择");
         }
@@ -226,9 +254,13 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         evidence = null;
     }
 
-    /** ALL is committed only while its verified preview is active. */
+    private boolean needsPreview() {
+        return options != null && (options.all() || options.item());
+    }
+
+    /** Even UNIQUE can affect multiple rows when applied per item. */
     public String capture() {
-        if (options != null && options.all() && !previewing) return null;
+        if (needsPreview() && !previewing) return null;
         return valid() ? draft : null;
     }
 
@@ -277,11 +309,22 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         out.putString("window", window);
         String label = whole ? "整个弹窗" : selected == null ? "" : selected.getClass().getSimpleName();
         if (selected != null && draft != null) {
-            Rule.ElementSelector element = ((Rule.ElementRule) ActiveRules.decode(draft)).element();
+            Rule.ElementRule rule = (Rule.ElementRule) ActiveRules.decode(draft);
+            Rule.ItemScope item = rule.item();
+            if (item != null) {
+                Rule.ElementSelector container = item.container();
+                label += "\n列表 · " + container.viewClass();
+                if (container.resource() != null) label += " · " + container.resource();
+                if (container.path() != null) label += " · 路径 " + container.path();
+                if (item.rootClass() != null) label += "\n项根 · " + item.rootClass();
+                if (item.viewType() != null) label += " · 类型 " + item.viewType();
+                label += "\n项内控件 · " + rule.element().viewClass();
+            }
+            Rule.ElementSelector element = rule.element();
             String res = element.resource();
             if (res != null) label += " · " + res;
             if (element.parentClass() != null) label += " · 父类 " + element.parentClass();
-            if (element.path() != null) label += " · 路径 " + element.path();
+            if (element.path() != null) label += (item == null ? " · 路径 " : " · 项内路径 ") + element.path();
         }
         out.putBoolean("evidence", evidence != null);
         if (selection != null) {
@@ -289,13 +332,27 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             out.putBoolean("parent", options.parent());
             out.putBoolean("path", options.path());
             out.putBoolean("all", options.all());
+            out.putBoolean("itemAvailable", selection.itemAvailable());
+            out.putBoolean("item", options.item());
+            out.putBoolean("itemRoot", options.itemRoot());
+            out.putBoolean("matchType", options.matchType());
+            if (selection.viewType() != null) out.putInt("viewType", selection.viewType());
             putCondition(out, "text", selection.text(), options.text());
             putCondition(out, "description", selection.description(), options.description());
-            String scope = "候选 " + selection.count() + " 个";
-            if (draft == null) scope += selection.count() > 1 && !options.all()
-                    ? " · 不唯一，请限定条件或选择全部" : " · 无法定位，请调整条件";
-            else if (options.all()) scope += previewing ? " · 全部预览中" : " · 全部隐藏，须预览后保存";
-            else scope += " · 唯一匹配";
+            String scope;
+            if (options.item()) {
+                scope = (options.all() ? "逐项全部" : "逐项唯一") + " · 证据 " + selection.count()
+                        + (options.itemRoot() ? " · 目标列表项 " : " · 目标控件 ") + selection.targetCount();
+                if (selection.ambiguousGroups() > 0) scope += " · 跳过歧义项 " + selection.ambiguousGroups();
+                if (draft == null) scope += " · 未定位所选项，请调整条件";
+                else scope += previewing ? " · 预览中" : " · 须预览后保存";
+            } else {
+                scope = "候选 " + selection.count() + " 个";
+                if (draft == null) scope += selection.count() > 1 && !options.all()
+                        ? " · 不唯一，请限定条件或选择全部" : " · 无法定位，请调整条件";
+                else if (options.all()) scope += previewing ? " · 全部预览中" : " · 全部隐藏，须预览后保存";
+                else scope += " · 唯一匹配";
+            }
             out.putString("scope", scope);
         }
         out.putString("element", label);
@@ -304,7 +361,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         out.putBoolean("picking", picker != null);
         out.putBoolean("previewing", previewing);
         out.putBoolean("canPreview", draft != null && selection != null);
-        out.putBoolean("canSave", draft != null && picker == null && (whole || !options.all() || previewing));
+        out.putBoolean("canSave", draft != null && picker == null && (!needsPreview() || previewing));
         return out;
     }
 

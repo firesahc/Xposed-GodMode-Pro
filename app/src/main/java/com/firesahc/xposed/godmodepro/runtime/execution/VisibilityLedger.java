@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /** Only a successful VISIBLE -> GONE transition gives the module a value to restore. */
 public final class VisibilityLedger<T> {
@@ -42,6 +43,19 @@ public final class VisibilityLedger<T> {
                 if (access.hidden(item)) owned.add(item);
             } catch (RuntimeException ignored) {
                 // An unsuccessful write cannot confer restoration rights.
+            }
+        }
+    }
+
+    void invalidate(Predicate<T> affected, boolean restore) {
+        for (T item : new ArrayList<>(owned)) {
+            if (!affected.test(item)) continue;
+            owned.remove(item);
+            if (!restore) continue;
+            try {
+                if (access.hidden(item)) access.setHidden(item, false);
+            } catch (RuntimeException ignored) {
+                // Never retry a write against a replacement binding.
             }
         }
     }

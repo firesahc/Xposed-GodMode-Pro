@@ -1,0 +1,35 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/dashboard"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <LinearLayout style="@style/Panel">
+        <TextView style="@style/Label.Heading" android:text="@string/primary_feed" />
+        <TextView style="@style/Label" android:text="@string/feed_hint" />
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/primary_feed"
+            android:layout_width="match_parent"
+            android:layout_height="220dp"
+            android:scrollbars="vertical" />
+        <LinearLayout style="@style/Row">
+            <Button android:id="@+id/swap_item" style="@style/Action" android:text="@string/swap_item" />
+            <Button android:id="@+id/delay_swap" style="@style/Action.Second" android:text="@string/delay_swap" />
+        </LinearLayout>
+        <LinearLayout style="@style/Row">
+            <Button android:id="@+id/add_item" style="@style/Action" android:text="@string/add_item" />
+            <Button android:id="@+id/refresh_feed" style="@style/Action.Second" android:text="@string/refresh_feed" />
+            <Button android:id="@+id/jump_feed" style="@style/Action.Second" android:text="@string/jump_feed" />
+        </LinearLayout>
+        <LinearLayout style="@style/Row">
+            <Button android:id="@+id/host_hide" style="@style/Action" android:text="@string/host_hide" />
+            <Button android:id="@+id/host_invisible" style="@style/Action.Second" android:text="@string/host_invisible" />
+            <Button android:id="@+id/host_show" style="@style/Action.Second" android:text="@string/host_show" />
+        </LinearLayout>
+        <CheckBox android:id="@+id/same_id" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/same_id" />
+        <TextView style="@style/Label.Heading" android:text="@string/control_feed" />
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/control_feed"
+            android:layout_width="match_parent"
+            android:layout_height="132dp" />
+    </LinearLayout>
+</ScrollView>

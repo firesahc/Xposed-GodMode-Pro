@@ -154,11 +154,11 @@ def smoke(sdk, apks):
     report = Path("test-target/build/reports")
     report.mkdir(parents=True, exist_ok=True)
     result = run(adb, "shell", "am", "instrument", "-w", "-e", "class",
-                 HOST + ".HostSmokeTest#testIndependentWindows",
+                 HOST + ".HostSmokeTest",
                  HOST + ".test/android.test.InstrumentationTestRunner", timeout=120)
     (report / "host-smoke.txt").write_text(result, encoding="utf-8")
     print(result)
-    require(re.search(r"(?m)^OK \(1 tests?\)\s*$", result), "Host smoke did not pass")
+    require(re.search(r"(?m)^OK \(2 tests?\)\s*$", result), "Host smoke did not pass")
 
 
 def main():

@@ -1,0 +1,9 @@
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/badge"
+    style="@style/Label"
+    android:layout_width="wrap_content"
+    android:layout_height="match_parent"
+    android:gravity="center"
+    android:paddingHorizontal="12dp"
+    android:textColor="#07574E"
+    android:textStyle="bold" />

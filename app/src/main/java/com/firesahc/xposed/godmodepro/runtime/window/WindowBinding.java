@@ -18,18 +18,24 @@ import java.util.Set;
 /** Observe draws only while a matching kind or an active preview needs this window. */
 final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         ViewTreeObserver.OnGlobalLayoutListener {
-    private static final VisibilityLedger.Access<View> ACCESS = new VisibilityLedger.Access<>() {
+    private View writing;
+    boolean moduleWrite(View view) { return writing == view; }
+    private java.util.function.Function<View, Integer> itemType;
+    private final VisibilityLedger.Access<View> access = new VisibilityLedger.Access<>() {
         @Override public boolean visible(View v) { return v.getVisibility() == View.VISIBLE; }
         @Override public boolean hidden(View v) { return v.getVisibility() == View.GONE; }
         @Override public void setHidden(View v, boolean hidden) {
-            v.setVisibility(hidden ? View.GONE : View.VISIBLE);
+            View previous = writing;
+            writing = v;
+            try { v.setVisibility(hidden ? View.GONE : View.VISIBLE); }
+            finally { writing = previous; }
         }
     };
     private final WindowSession session;
     private final WindowRegistry registry;
     private final Handler main;
     private final Set<View> excluded;
-    private final VisibilityLedger<View> visibility = new VisibilityLedger<>(ACCESS);
+    private final VisibilityLedger<View> visibility = new VisibilityLedger<>(access);
     private final Runnable checkContent = () -> {
         contentQueued = false;
         evaluate(false);
@@ -45,7 +51,9 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private long nextScan;
     private RuleIndex rules;
 
-    WindowBinding(WindowSession session, WindowRegistry registry, Set<View> excluded, Handler main) {
+    WindowBinding(WindowSession session, WindowRegistry registry, Set<View> excluded, Handler main,
+                  java.util.function.Function<View, Integer> itemType) {
+        this.itemType = itemType;
         this.session = session;
         this.main = main;
         this.excluded = excluded;
@@ -55,10 +63,27 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     WindowTree inspect() {
         if (!registry.contains(session)) return null;
         try {
-            return new WindowTree(session, excluded, visibility);
+            return new WindowTree(session, excluded, visibility, itemType);
         } catch (RuntimeException ignored) {
             return null;
         }
+    }
+
+    void disableItems() {
+        itemType = null;
+        invalidate(null, v -> true, true, true);
+    }
+
+    void invalidate(View root, java.util.function.Predicate<View> affected, boolean restore, boolean stale) {
+        if (observer == null) return;
+        effects.invalidate(restore ? affected : v -> v == root, restore);
+        if (stale) {
+            selected = null;
+            previewRule = null;
+            previewApplied = false;
+        }
+        // Binding callbacks run inside the host layout. Wait for its next pre-draw to read the new tree.
+        dirty = true;
     }
 
     void refresh(RuleIndex index) {

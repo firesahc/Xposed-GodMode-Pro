@@ -72,4 +72,31 @@ public class WindowEffectsTest {
         assertEquals(Long.MAX_VALUE, apply(partial, null, 210).deadline());
         assertFalse(a.hidden || b.hidden || c.hidden);
     }
+
+    @Test public void unbindReleasesDescendantsAndPreviewBeforeReuseEvenDuringRetry() {
+        RuleIndex.Plan plan = new RuleIndex.Plan(false, Map.of("ad", List.of(1, 2)), Set.of(), List.of(3));
+        assertTrue(apply(plan, Set.of(c), 0).previewApplied());
+        effects.invalidate(item -> item == c, true);
+        assertFalse(c.hidden);
+        assertEquals(210, apply(null, null, 10).deadline());
+        effects.invalidate(item -> item == a, true);
+        assertFalse(a.hidden);
+        assertTrue(b.hidden);
+        assertEquals(210, apply(null, null, 20).deadline());
+        assertFalse(a.hidden);
+        assertTrue(b.hidden);
+        apply(plan, Set.of(c), 30);
+        assertTrue(a.hidden);
+        assertEquals(3, a.writes);
+    }
+
+    @Test public void sameValueHostWriteDropsOwnershipWithoutRestoringOnUnbind() {
+        apply(new RuleIndex.Plan(false, Map.of("ad", List.of(1, 2)), Set.of(), List.of()), null, 0);
+        effects.invalidate(item -> item == a, false);
+        effects.invalidate(item -> true, true);
+        assertTrue(a.hidden);
+        assertEquals(1, a.writes);
+        assertFalse(b.hidden);
+        assertEquals(Long.MAX_VALUE, apply(null, null, 10).deadline());
+    }
 }

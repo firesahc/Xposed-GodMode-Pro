@@ -44,6 +44,13 @@
     <string name="element_text">文字</string>
     <string name="element_description">描述</string>
     <string name="parent_type">父类</string>
+    <string name="hide_item">隐藏匹配控件所属的整个列表项</string>
+    <string name="item_container">唯一匹配的列表容器</string>
+    <string name="item_root_class">列表项根控件类</string>
+    <string name="item_type">列表项类型（viewType）</string>
+    <string name="all_in_item">每项分别取全部匹配的控件</string>
+    <string name="unique_in_item">每项分别判断，仅取唯一匹配的控件</string>
+    <string name="relative_path">项内路径</string>
     <string name="absolute_path">绝对路径</string>
     <string name="all_elements">隐藏窗口内全部匹配的控件</string>
     <string name="window_marker">窗口内必须存在的控件</string>

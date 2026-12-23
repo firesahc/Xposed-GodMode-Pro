@@ -34,7 +34,13 @@ public final class RuleIndex {
 
     /** Preserve element contributions even when a dismissal might supersede them. */
     public record Plan(boolean closeMatched, Map<String, List<Integer>> targets,
-                       Set<String> incomplete, List<Integer> previewTargets) {
+                       Set<String> incomplete, List<Integer> previewTargets,
+                       int previewEvidenceCount, int previewAmbiguousGroups) {
+        Plan(boolean closeMatched, Map<String, List<Integer>> targets, Set<String> incomplete,
+             List<Integer> previewTargets) {
+            this(closeMatched, targets, incomplete, previewTargets, previewTargets.size(), 0);
+        }
+
         public Plan {
             targets = Collections.unmodifiableMap(new HashMap<>(targets));
             incomplete = Collections.unmodifiableSet(new HashSet<>(incomplete));
@@ -51,21 +57,17 @@ public final class RuleIndex {
             ReferenceMatcher.Result result = matcher.evaluate(rule);
             if (rule instanceof Rule.WindowRule) {
                 close |= result.window() == Status.MATCHED;
-            } else if (result.window() == Status.INCOMPLETE
-                    || result.window() == Status.MATCHED && result.groups().get(0).status() == Status.INCOMPLETE) {
-                incomplete.add(rule.id());
             } else {
-                List<Integer> hits = targets(result);
-                if (!hits.isEmpty()) targets.put(rule.id(), hits);
+                ReferenceMatcher.Summary summary = result.summary();
+                // An incomplete item cannot extend stale effects from another group. Release it
+                // immediately, while continuing to use the fully observed sibling groups.
+                if (summary.incomplete() && ((ElementRule) rule).item() == null) incomplete.add(rule.id());
+                if (!summary.targets().isEmpty()) targets.put(rule.id(), summary.targets());
             }
         }
-        List<Integer> temporary = preview == null ? List.of() : targets(matcher.evaluate(preview));
-        return new Plan(close, targets, incomplete, temporary);
-    }
-
-    private static List<Integer> targets(ReferenceMatcher.Result result) {
-        if (result.window() != Status.MATCHED || result.groups().size() != 1) return List.of();
-        ReferenceMatcher.Group group = result.groups().get(0);
-        return group.status() == Status.MATCHED ? group.targets() : List.of();
+        if (preview == null) return new Plan(close, targets, incomplete, List.of());
+        ReferenceMatcher.Summary temporary = matcher.evaluate(ActiveRules.validate(preview)).summary();
+        return new Plan(close, targets, incomplete, temporary.targets(),
+                temporary.evidenceCount(), temporary.ambiguousGroups());
     }
 }

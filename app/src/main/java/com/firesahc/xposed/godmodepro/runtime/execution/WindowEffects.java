@@ -22,6 +22,12 @@ public final class WindowEffects<T> {
 
     public void clear() { held.clear(); }
 
+    /** Release the outgoing binding before reuse. A host write instead supersedes our ownership. */
+    public void invalidate(Predicate<T> affected, boolean restore) {
+        held.removeIf(effect -> affected.test(effect.view()));
+        visibility.invalidate(affected, restore);
+    }
+
     public Outcome reconcile(RuleIndex.Plan plan, IntFunction<T> viewAt, Set<T> expected,
                              Predicate<T> attached, long now) {
         long deadline = Long.MAX_VALUE;

@@ -92,6 +92,8 @@
         </LinearLayout>
 
         <LinearLayout style="@style/Panel">
+            <Button android:id="@+id/open_lists" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="@string/open_lists" />
             <TextView style="@style/Label.Heading" android:text="@string/matching" />
             <TextView android:id="@+id/message" style="@style/Label" />
             <LinearLayout style="@style/Row">

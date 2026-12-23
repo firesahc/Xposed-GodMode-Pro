@@ -1,5 +1,21 @@
 # GodMode Pro 验证记录
 
+## 两级独立匹配阶段 4
+
+在 `godmode-pro@a7ca9e1f` 加第四阶段改动、Windows、JDK 17、SDK 36 上执行 `python -B scripts/verify.py` 通过。版本码 599，版本 `6.13.1-dev-20261223.1221`。4 个版本用例通过，主应用 Debug、R8 未签名 Release、宿主和 AndroidTest APK 均通过校验。主应用 Lint 0 错误、11 条警告，新增 1 条为版本目录中测试宿主 RecyclerView 1.3.2 的升级提示，宿主 Lint 无问题。
+
+Debug JVM 报告 80 项，79 通过，0 失败，0 异常，1 项仅适用 Release 的用例跳过。项目没有 `:app:testReleaseUnitTest` 任务，另以实际 Release javac 类目录及 Debug 测试类目录运行 JUnit `ItemExecutionTest.releaseRejectsItemRulesEvenInLabPackage`，1 项通过且无跳过。该检查覆盖 Release 的规则准入和预览入口。
+
+| 编号 | 本地证据 | 注入设备待验收 |
+| --- | --- | --- |
+| L01 | ItemExecutionTest 记录 4 个证据，逐项 UNIQUE 得到 2 个目标和 1 个歧义组，ALL 得到 3 个项根或 4 个标签 | 打开列表换绑测试台，选择主列表广告标签，核对预览和正式执行数量 |
+| L02 | RuleCaptureTest 校验相对路径、文字与描述、类型 0 与省略类型、编码重载 | 主列表前三项类型 0、1、0，第四项是类型 0 的普通内容，验证文字条件保留时普通项不受影响 |
+| L03 | WindowEffectsTest 验证换绑前释放正式和临时目标、重试不继承 | 首项切换广告与普通内容，延时切换期间预览并尝试保存，插删、刷新、快速往返并核对每次首帧 |
+| L04 | ItemExecutionTest 对照索引、内嵌证据和重复容器 | 主列表第五项含横向列表，确认内层和对照列表未误隐藏。切换同 ID 后整条规则放行 |
+| L05 | WindowEffectsTest 模拟宿主同值写入放弃恢复权 | 分别设置 GONE 和 INVISIBLE，再撤销、换绑、离屏，检查宿主状态 |
+
+`adb devices` 和 SDK 模拟器实例列表均为空。未执行 AndroidTest、注入联调、帧耗时测量或托管 CI。`python -B scripts/verify.py --smoke` 已包含两个无注入宿主用例。注入对照仅用 Debug 模块和独立宿主，按 `adb logcat -s ListLab` 中的 holder、binding、root 和 shownBadgeMask 核对首帧。sinceBindNs 只表示绑定到绘制回调的间隔。真实换绑和同值写入可靠性仍待验证，普通应用和 Release 保持关闭。
+
 ## 两级独立匹配阶段 3
 
 以 `godmode-pro@454ca067` 加第三阶段改动，在 Windows、JDK 17 运行 `python -B scripts/verify.py` 通过。版本码 598，版本 `6.13.1-dev-20261223.1212`。4 个版本用例及 74 个 JVM 用例通过，失败、异常和跳过均为 0。主应用 Lint 0 错误、10 条依赖版本和矢量资源警告，独立宿主无问题。脚本核对了 Debug、R8 未签名 Release、宿主和宿主 AndroidTest APK。

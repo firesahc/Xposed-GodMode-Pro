@@ -64,6 +64,7 @@ public class MainActivity extends Activity {
                 findViewById(R.id.sample_left).setVisibility(View.INVISIBLE));
         findViewById(R.id.reset_left).setOnClickListener(v ->
                 findViewById(R.id.sample_left).setVisibility(View.VISIBLE));
+        findViewById(R.id.open_lists).setOnClickListener(v -> startActivity(new Intent(this, ListLabActivity.class)));
         setupMatchingSamples();
         findViewById(R.id.rebuild).setOnClickListener(v -> recreate());
         Button change = findViewById(R.id.switch_target);

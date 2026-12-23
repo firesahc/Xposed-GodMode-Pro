@@ -22,12 +22,19 @@ final class WindowTree {
     private final List<View> views = new ArrayList<>();
     private final WindowSnapshot snapshot;
 
-    WindowTree(WindowSession session, Set<View> excluded, VisibilityLedger<View> visibility) {
+    WindowTree(WindowSession session, Set<View> excluded, VisibilityLedger<View> visibility,
+               java.util.function.Function<View, Integer> itemType) {
         String host = session.host();
         int slash = host.indexOf('/');
         String pkg = slash > 0 ? host.substring(0, slash) : "";
         snapshot = WindowSnapshot.capture(pkg, session.ruleKind(), host, session.ownerClass(),
                 session.root(), new WindowSnapshot.Source<View>() {
+            private Integer type;
+            @Override public Integer viewType(View v) {
+                type = itemType == null ? null : itemType.apply(v);
+                return type;
+            }
+            @Override public boolean itemRoot(View v) { return type != null; }
             private String resource;
             private String title = "";
             private boolean headingSeen;

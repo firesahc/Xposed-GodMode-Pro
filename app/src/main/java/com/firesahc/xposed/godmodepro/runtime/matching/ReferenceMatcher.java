@@ -7,7 +7,9 @@ import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot.Node;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.IntConsumer;
 
 /** Exhaustive oracle for one validated rule. All indices are local to this observation. */
@@ -23,10 +25,31 @@ public final class ReferenceMatcher {
         }
     }
 
+    /** Evidence includes ambiguous candidates, but only successful groups contribute targets. */
+    public record Summary(List<Integer> targets, int evidenceCount, int ambiguousGroups, boolean incomplete) {
+        public Summary {
+            targets = Collections.unmodifiableList(new ArrayList<>(targets));
+        }
+    }
+
     /** A matched WindowRule needs no groups. Action eligibility belongs to the executor. */
     public record Result(Status window, List<Group> groups) {
         public Result {
             groups = Collections.unmodifiableList(new ArrayList<>(groups));
+        }
+
+        public Summary summary() {
+            if (window != Status.MATCHED) return new Summary(List.of(), 0, 0, window == Status.INCOMPLETE);
+            Set<Integer> targets = new LinkedHashSet<>();
+            int evidence = 0, ambiguous = 0;
+            boolean incomplete = false;
+            for (Group group : groups) {
+                evidence += group.candidateCount();
+                if (group.status() == Status.MATCHED) targets.addAll(group.targets());
+                if (group.status() == Status.AMBIGUOUS) ambiguous++;
+                if (group.status() == Status.INCOMPLETE) incomplete = true;
+            }
+            return new Summary(new ArrayList<>(targets), evidence, ambiguous, incomplete);
         }
     }
 
@@ -93,7 +116,12 @@ public final class ReferenceMatcher {
         if (container.status() != Status.MATCHED) return List.of(container);
         int list = container.targets().get(0);
         List<Group> groups = new ArrayList<>();
-        // Parents precede children. The nearest item owns the evidence, even in a nested list.
+        // A nested container and its descendants cannot supply evidence for an outer item.
+        boolean[] containerRoot = new boolean[nodes.size()];
+        for (int i = 1; i < nodes.size(); i++) {
+            Node node = nodes.get(i);
+            if (node.itemRoot()) containerRoot[node.parentIndex()] = true;
+        }
         int[] nearestItem = new int[nodes.size()];
         Candidates[] items = new Candidates[nodes.size()];
         for (int i = 1; i < nodes.size(); i++) {
@@ -107,6 +135,7 @@ public final class ReferenceMatcher {
                     continue;
                 }
             }
+            if (containerRoot[i] && !node.itemRoot()) continue;
             int root = node.itemRoot() ? i : nearestItem[node.parentIndex()];
             nearestItem[i] = root;
             if (items[root] != null) {

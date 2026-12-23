@@ -46,4 +46,22 @@
     <string name="replace_batch">10 秒后等量换新</string>
     <string name="structure_hint">两块色条均无 ID 和文字。选择左侧绿色条后，插入占位可使原路径失效。</string>
     <string name="move_swatches">切换左侧占位</string>
+    <string name="open_lists">打开列表换绑测试台</string>
+    <string name="primary_feed">主列表 · 前三项广告标签数 1、1、2</string>
+    <string name="control_feed">对照列表 · 同一套卡片资源</string>
+    <string name="feed_hint">第 4 项为同类型普通内容，第 5 项含横向列表。首帧和换绑记录见日志 ListLab。</string>
+    <string name="swap_item">首项广告 / 普通</string>
+    <string name="delay_swap">10 秒后换绑</string>
+    <string name="add_item">首项插入 / 删除</string>
+    <string name="refresh_feed">刷新全部</string>
+    <string name="jump_feed">快速往返</string>
+    <string name="same_id">两列表共用 ID</string>
+    <string name="host_hide">首项隐藏</string>
+    <string name="host_invisible">首项透明占位</string>
+    <string name="host_show">首项显示</string>
+    <string name="ad_tag">广告</string>
+    <string name="normal_tag">普通</string>
+    <string name="ad_description">推广链接</string>
+    <string name="normal_description">正文链接</string>
+    <string name="card_title">卡片 %1$d</string>
 </resources>

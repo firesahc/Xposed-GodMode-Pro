@@ -88,6 +88,9 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.matchParentType.setOnClickListener(v -> service.runCommand("condition:parent"));
         ui.matchPath.setOnClickListener(v -> service.runCommand("condition:path"));
         ui.matchAll.setOnClickListener(v -> service.runCommand("condition:all"));
+        ui.byItem.setOnClickListener(v -> service.runCommand("condition:item"));
+        ui.itemRoot.setOnClickListener(v -> service.runCommand("condition:itemRoot"));
+        ui.matchType.setOnClickListener(v -> service.runCommand("condition:matchType"));
         ui.evidence.setOnClickListener(v -> service.runCommand("evidence"));
         ui.cancelCondition.setOnClickListener(v -> closeInput());
         ui.ignore.setOnClickListener(v -> apply("IGNORE"));
@@ -284,6 +287,17 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.whole.setText(whole ? R.string.cancel_whole : R.string.whole);
         ui.filters.setVisibility(editable ? View.VISIBLE : View.GONE);
         enable(ui.filters, !preview);
+        boolean item = state.getBoolean("item");
+        ui.itemOptions.setVisibility(state.getBoolean("itemAvailable") ? View.VISIBLE : View.GONE);
+        ui.byItem.setSelected(item);
+        ui.itemRoot.setEnabled(item && !preview);
+        ui.itemRoot.setSelected(state.getBoolean("itemRoot"));
+        ui.matchType.setEnabled(item && !preview && state.containsKey("viewType"));
+        ui.matchType.setSelected(state.getBoolean("matchType"));
+        ui.matchType.setText(state.containsKey("viewType")
+                ? context.getString(R.string.match_item_type, state.getInt("viewType"))
+                : context.getString(R.string.no_item_type));
+        ui.matchPath.setText(item ? R.string.relative_path : R.string.absolute_path);
         ui.matchParentType.setSelected(state.getBoolean("parent"));
         ui.matchPath.setSelected(state.getBoolean("path"));
         ui.matchAll.setSelected(state.getBoolean("all"));

@@ -38,6 +38,8 @@ final class TargetEntry extends ITarget.Stub {
     static void start(Application app) {
         TargetEntry entry = new TargetEntry(app);
         WindowHooks.install(entry.runtime);
+        if (com.firesahc.xposed.godmodepro.rule.ActiveRules.itemLab(app.getPackageName()))
+            com.firesahc.xposed.godmodepro.platform.xposed.ListHooks.install(app.getClassLoader(), entry.runtime);
         entry.runtime.start();
         entry.connection.execute(() -> entry.connect(0));
     }

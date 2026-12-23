@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="44dp"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:background="@drawable/action">
+    <TextView android:id="@+id/card_title" style="@style/Label"
+        android:layout_width="wrap_content" android:paddingHorizontal="10dp" />
+    <LinearLayout android:id="@+id/badges" android:layout_width="wrap_content"
+        android:layout_height="match_parent" android:orientation="horizontal" />
+</LinearLayout>
