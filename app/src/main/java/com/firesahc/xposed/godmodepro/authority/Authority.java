@@ -1,5 +1,7 @@
 package com.firesahc.xposed.godmodepro.authority;
 
+import android.app.ActivityManager;
+import android.app.ActivityManager.RunningAppProcessInfo;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Binder;
@@ -24,8 +26,8 @@ import java.util.concurrent.TimeUnit;
 
 /** Short synchronized registry operations. Disk and service binding run on one worker. */
 public final class Authority extends IAuthority.Stub {
-    private record Target(String app, ITarget remote) {}
-    private record Grant(Target target, IBinder token, IBinder.DeathRecipient death, EditHistory history) {}
+    private record Target(String key, String app, int uid, int pid, ITarget remote) {}
+    private record Grant(Target target, IBinder token, IBinder.DeathRecipient death, EditHistory history, boolean automatic) {}
     private record Snapshot(long version, List<String> rules) {}
 
     private final Context context;
@@ -34,6 +36,7 @@ public final class Authority extends IAuthority.Stub {
     private final Map<String, Snapshot> snapshots = new HashMap<>();
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
             r -> new Thread(r, "GodModePro-storage"));
+    private final ForegroundTargets foreground = new ForegroundTargets();
     private Grant active;
     private long revision;
     private long epoch;
@@ -63,7 +66,7 @@ public final class Authority extends IAuthority.Stub {
         requireOwner(app);
         if (Discovery.APP.equals(app) || remote == null) throw new SecurityException();
         String key = app + ":" + Binder.getCallingPid();
-        Target target = new Target(app, remote);
+        Target target = new Target(key, app, Binder.getCallingUid(), Binder.getCallingPid(), remote);
         synchronized (this) {
             if (targets.containsKey(key)) throw new IllegalStateException("Already registered");
             remote.asBinder().linkToDeath(() -> disconnected(key, target), 0);
@@ -76,6 +79,7 @@ public final class Authority extends IAuthority.Stub {
 
     private synchronized void disconnected(String key, Target target) {
         if (!targets.remove(key, target)) return;
+        foreground.report(key, false, false);
         if (active != null && active.target == target) revoke();
         if (targets.values().stream().noneMatch(t -> t.app.equals(target.app)))
             snapshots.remove(target.app);
@@ -122,24 +126,93 @@ public final class Authority extends IAuthority.Stub {
         synchronized (this) { return new ArrayList<>(targets.keySet()); }
     }
 
+    /** Never enter ActivityManager while holding the registry lock or as the controller UID. */
+    private Map<Integer, RunningAppProcessInfo> processes() {
+        long identity = Binder.clearCallingIdentity();
+        try {
+            var running = context.getSystemService(ActivityManager.class).getRunningAppProcesses();
+            Map<Integer, RunningAppProcessInfo> result = new HashMap<>();
+            if (running != null) for (var process : running) result.put(process.pid, process);
+            return result;
+        } catch (RuntimeException unavailable) {
+            return Map.of();
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
+    private static boolean eligible(Target target, Map<Integer, RunningAppProcessInfo> running, boolean automatic) {
+        if (target == null) return false;
+        RunningAppProcessInfo info = running.get(target.pid);
+        return info != null && info.uid == target.uid && ForegroundTargets.eligible(info.importance, automatic);
+    }
+
+    @Override public List<String> visibleTargets() {
+        requireOwner(Discovery.APP);
+        var running = processes();
+        synchronized (this) {
+            List<String> options = foreground.options();
+            options.removeIf(key -> !eligible(targets.get(key), running, false));
+            return options;
+        }
+    }
+
+    @Override public synchronized void reportFocus(String app, ITarget remote, boolean visible, boolean focused) {
+        String key = app + ":" + Binder.getCallingPid();
+        Target sender = targets.get(key);
+        if (sender == null || sender.uid != Binder.getCallingUid() || remote == null
+                || sender.remote.asBinder() != remote.asBinder()) throw new SecurityException();
+        foreground.report(key, visible, focused);
+        // A focusable input overlay can take focus while the same activity remains resumed.
+        // Keep its draft but block all writes until focus returns. Never carry it to another app.
+        if (active != null && (active.target == sender ? !visible : active.automatic && visible && focused))
+            revoke();
+    }
+
+    @Override public String foreground() {
+        requireOwner(Discovery.APP);
+        var running = processes();
+        synchronized (this) {
+            String key = foreground.candidate();
+            return eligible(targets.get(key), running, true) ? key : null;
+        }
+    }
+
+    @Override public ITarget follow(String key, IBinder token) throws RemoteException {
+        return grant(key, token, true);
+    }
+
     @Override public ITarget select(String key, IBinder token) throws RemoteException {
+        return grant(key, token, false);
+    }
+
+    private ITarget grant(String key, IBinder token, boolean automatic) throws RemoteException {
         requireOwner(Discovery.APP);
         int uid = Binder.getCallingUid();
+        var running = processes();
         synchronized (this) {
             Target selected = targets.get(key);
             if (selected == null || token == null) throw new IllegalStateException("目标已退出");
+            if (!eligible(selected, running, automatic) || !foreground.visible(key)
+                    || automatic && !foreground.accepts(key)) throw new IllegalStateException("前台目标已改变");
             revoke();
             IBinder.DeathRecipient death = () -> lost(token);
             token.linkToDeath(death, 0);
-            active = new Grant(selected, token, death, new EditHistory());
+            active = new Grant(selected, token, death, new EditHistory(), automatic);
             try {
-                selected.remote.authorize(token, uid);
+                if (automatic) selected.remote.authorizeForeground(token, uid);
+                else selected.remote.authorize(token, uid);
                 return selected.remote;
             } catch (RemoteException | RuntimeException error) {
                 revoke();
                 throw error;
             }
         }
+    }
+
+    @Override public synchronized void expireGrant(IBinder token) {
+        if (active != null && active.target.uid == Binder.getCallingUid()
+                && active.target.pid == Binder.getCallingPid()) lost(token);
     }
 
     @Override public void release(IBinder token) {
@@ -182,13 +255,18 @@ public final class Authority extends IAuthority.Stub {
         });
     }
 
+    private boolean current(Grant grant) {
+        return grant != null && grant == active && grant.token.isBinderAlive()
+                && (grant.automatic ? foreground.accepts(grant.target.key) : foreground.visible(grant.target.key));
+    }
+
     @Override public void change(IBinder token, String request, String rule, IResult result) {
         requireOwner(Discovery.APP);
         if (request == null || result == null || !UUID.fromString(request).toString().equals(request))
             throw new IllegalArgumentException();
         synchronized (this) {
             Grant grant = active;
-            if (grant == null || token != grant.token) throw new SecurityException();
+            if (!current(grant) || token != grant.token) throw new SecurityException();
             if (rule != null && !grant.target.app.equals(ActiveRules.decode(rule).packageName()))
                 throw new SecurityException();
             worker.execute(() -> commit(grant, request, rule, result));
@@ -201,9 +279,10 @@ public final class Authority extends IAuthority.Stub {
             String app = grant.target.app;
             EditHistory history = grant.history;
             var mutation = history.prepare(request, rule);
+            if (!eligible(grant.target, processes(), grant.automatic)) throw new SecurityException();
             long expected;
             synchronized (this) {
-                if (grant != active || !grant.token.isBinderAlive()) throw new SecurityException();
+                if (!current(grant)) throw new SecurityException();
                 expected = epoch;
             }
             if (!history.committed(request)) {
@@ -211,15 +290,24 @@ public final class Authority extends IAuthority.Stub {
                 try {
                     output = storage.request(app, request, rule, mutation.remove());
                 } catch (RemoteException lostReply) {
+                    boolean stillVisible = eligible(grant.target, processes(), grant.automatic);
                     synchronized (this) {
-                        if (epoch != expected || grant != active) throw new SecurityException();
+                        if (epoch != expected) throw new SecurityException();
+                        if (!stillVisible || !current(grant)) {
+                            Snapshot previous = snapshots.get(app);
+                            worker.execute(() -> load(app, 0, previous));
+                            throw new SecurityException();
+                        }
                     }
                     output = storage.request(app, request, rule, mutation.remove());
                 }
                 synchronized (this) {
                     if (expected != epoch) throw new SecurityException();
-                    history.accept(mutation, output.getString("affected"));
+                    // A transaction already accepted by storage is still authoritative for this
+                    // package. Its response and undo record belong only to the original grant.
                     publish(app, output);
+                    if (!current(grant)) throw new SecurityException();
+                    history.accept(mutation, output.getString("affected"));
                 }
             }
             reply.putBoolean("canUndo", history.canUndo());

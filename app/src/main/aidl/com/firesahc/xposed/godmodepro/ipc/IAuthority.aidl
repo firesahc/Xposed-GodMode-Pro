@@ -9,4 +9,10 @@ interface IAuthority {
     void release(IBinder token);
     void change(IBinder token, String requestId, String encodedRule, IResult result);
     void refreshRules(String appId, String ruleId);
+    // Append-only: older peers retain their existing manual control transactions.
+    void reportFocus(String appId, ITarget target, boolean visible, boolean focused);
+    String foreground();
+    ITarget follow(String id, IBinder token);
+    List<String> visibleTargets();
+    void expireGrant(IBinder token);
 }

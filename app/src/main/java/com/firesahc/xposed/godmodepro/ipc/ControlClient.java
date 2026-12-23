@@ -22,6 +22,7 @@ public final class ControlClient implements AutoCloseable {
     private IAuthority authority;
     private ITarget peer;
     private IBinder token;
+    private String following;
     private boolean canUndo;
     private boolean supportsPreviews;
 
@@ -35,13 +36,43 @@ public final class ControlClient implements AutoCloseable {
 
     public List<String> targets() throws Exception { return connect().targets(); }
 
-    public Bundle select(String id) throws Exception {
+    /** Keep the manager's online count separate from targets eligible for editing. */
+    public List<String> visibleTargets() throws Exception {
+        return connect().visibleTargets();
+    }
+
+    /** Null means no unique candidate, including when connected to a manual-only authority. */
+    public String foreground() throws Exception {
+        IAuthority current = connect();
+        try { return current.foreground(); }
+        catch (android.os.RemoteException unavailable) {
+            if (!current.asBinder().isBinderAlive()) throw unavailable;
+            return null;
+        }
+    }
+
+    /** Repeated polls preserve the current editor, preview, and undo history. */
+    public Bundle follow(String id) throws Exception {
+        if (id == null) throw new IllegalArgumentException();
+        if (id.equals(following) && peer != null) return command("status");
+        return acquire(id, true);
+    }
+
+    public Bundle select(String id) throws Exception { return acquire(id, false); }
+
+    private Bundle acquire(String id, boolean automatic) throws Exception {
         release();
         token = new Binder();
-        peer = connect().select(id, token);
-        Bundle status = command("status");
-        supportsPreviews = status.getBoolean(PreviewPixels.SUPPORTED);
-        return status;
+        try {
+            peer = automatic ? connect().follow(id, token) : connect().select(id, token);
+            Bundle state = command("status");
+            following = automatic ? id : null;
+            supportsPreviews = state.getBoolean(PreviewPixels.SUPPORTED);
+            return state;
+        } catch (Exception failure) {
+            try { release(); } catch (Exception ignored) { }
+            throw failure;
+        }
     }
 
     private static final class Answer extends IResult.Stub {
@@ -144,6 +175,7 @@ public final class ControlClient implements AutoCloseable {
 
     public void release() throws Exception {
         IBinder previous = token;
+        following = null;
         peer = null;
         token = null;
         canUndo = false;
