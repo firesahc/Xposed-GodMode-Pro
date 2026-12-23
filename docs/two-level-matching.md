@@ -1,6 +1,6 @@
 # 两级独立匹配架构设计
 
-**状态**　阶段 2 已接入单目标规则，设备待验收。基线为 `godmode-pro@6910ba6d`。本文规定目标行为及职责边界，类型名用于说明概念，不冻结 Java API 或传输格式。实施顺序见[分阶段开发计划](two-level-matching-plan.md)，现行工程边界见[工程约定](README.md)，实测结果见[验证记录](verification.md)。
+**状态**　阶段 3 已接入组合条件与窗口内批量规则，设备待验收。基线为 `godmode-pro@6910ba6d`。本文规定目标行为及职责边界，类型名用于说明概念，不冻结 Java API 或传输格式。实施顺序见[分阶段开发计划](two-level-matching-plan.md)，现行工程边界见[工程约定](README.md)，实测结果见[验证记录](verification.md)。
 
 ## 1. 决策与适用范围
 
@@ -40,11 +40,13 @@
 
 观察层将空串视作已知为空，null 视作未知。标题只接收明确来源，未读标题不能批准关闭，确认无标题才可仅凭特定内容证据关闭。通用按钮和占位文字的拒绝样例属于最低限度校验，无法证明所有应用中的业务唯一性。路径长度为 1–64，每项为 0–65535。重试以单调时钟计时，首次不完整后最多保留 200 ms，期间重复帧不得续期。到期再评估一次，仍不完整则释放仍有所有权的效果。撤销或卸载立即结束等待，丢失所有权时只清记录。阶段 2 负责实际调度和会话清理。
 
-### 阶段 2 接入情况
+### 阶段 2–3 接入情况
 
-- [ActiveRules](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/ActiveRules.java) 在写入、加载和目标编译时限制可执行范围。已切换发现协议、存储授权入口、独立数据库和规则格式。未开放 ALL、ITEM、路径、描述和非精确文本。
+- [ActiveRules](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/ActiveRules.java) 在写入、加载和目标编译时限制可执行范围。已切换发现协议、存储授权入口、独立数据库和规则格式。已开放 WINDOW + UNIQUE / ALL，仍拒绝 ITEM 和窗口正文条件。
 - WindowTree 用同一次遍历关联节点及真实 View。仅采用资源名为 title、alertTitle 或以 _title 结尾的不可点击非按钮文本作为候选标题。多标题、未填充或不可读标题不用于关闭。无标题不限制标题字段，同一宿主和拥有者的其他窗口若满足其余条件也可能命中。选择特有证据时应同时验证相似弹窗。
-- [RuleCapture](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/window/RuleCapture.java) 默认按类和资源定位，无法唯一定位时尝试附加精确文字。用户可切换文字条件。先选特有控件再选整窗可附加内容证据。整窗只高亮。预览及提交前复验均使用 ReferenceMatcher。
+- [RuleCapture](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/window/RuleCapture.java) 默认按类和资源定位，无法唯一定位时尝试附加精确文字。文字和描述可独立忽略或选择四种模式。无资源、无文字时可显式选择直接父类或绝对路径。可先固定特有控件的类、资源及非空精确文字与描述，再选其他目标。整窗只高亮。
+- [IndexedMatcher](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/matching/IndexedMatcher.java) 按快照延迟构建资源索引。窗口证据与目标共享查询，未知资源仍参与条件校验。捕获和保存前以全量查询核对，正式执行和预览共用索引。
+- ALL 必须显式选择并成功预览。编辑进程中的工具栏只接收选择摘要，目标进程保留当前会话的实例集合。保存前核对证据及全部目标的身份，等量替换也需要重新选择。预览写入失败时回退临时效果。管理端存档图只标记初始选择，实际范围以实时预览为准。
 - RuleIndex 按种类与宿主初筛，WindowBinding 统一裁决关闭、正式效果和临时预览，按规则追踪不完整观察期限。关闭前重新检查当前快照与所属会话。列表绑定时序及宿主同值写入仍属阶段 4 验证范围。
 
 ## 3. 数据与职责

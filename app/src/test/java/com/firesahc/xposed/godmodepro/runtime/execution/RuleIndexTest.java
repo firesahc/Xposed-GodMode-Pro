@@ -56,18 +56,18 @@ public class RuleIndexTest {
                 RuleCodec.encode(new WindowRule(id(), PKG, update))));
         RuleIndex.Plan both = index.evaluate(panel(Kind.POPUP, UPDATE.value()), b);
         assertTrue(both.closeMatched());
-        assertEquals(Map.of(a.id(), 1, b.id(), 1), both.targets());
-        assertEquals(Integer.valueOf(1), both.previewTarget());
+        assertEquals(Map.of(a.id(), List.of(1), b.id(), List.of(1)), both.targets());
+        assertEquals(List.of(1), both.previewTargets());
         RuleIndex.Plan changed = index.evaluate(panel(Kind.POPUP, ""), null);
         assertFalse(changed.closeMatched());
-        assertEquals(Map.of(b.id(), 1), changed.targets());
-        assertNull(changed.previewTarget());
+        assertEquals(Map.of(b.id(), List.of(1)), changed.targets());
+        assertTrue(changed.previewTargets().isEmpty());
         RuleIndex.Plan partial = index.evaluate(new WindowSnapshot(PKG, Kind.POPUP, HOST, "Panel",
                 UPDATE.value(), "", List.of(ROOT, BUTTON), false), a);
         assertFalse(partial.closeMatched());
         assertTrue(partial.targets().isEmpty());
         assertEquals(Set.of(a.id(), b.id()), partial.incomplete());
-        assertNull(partial.previewTarget());
+        assertTrue(partial.previewTargets().isEmpty());
     }
 
     @Test public void ambiguousOrIncompleteRulesNeverProduceNewEffects() {
@@ -77,8 +77,32 @@ public class RuleIndexTest {
         RuleIndex.Plan result = index.evaluate(new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "",
                 List.of(ROOT, BUTTON, duplicate), true), rule);
         assertTrue(result.targets().isEmpty());
-        assertNull(result.previewTarget());
+        assertTrue(result.previewTargets().isEmpty());
         assertTrue(result.incomplete().isEmpty());
+    }
+
+    @Test public void allAndWindowEvidenceAreIndependentOfRuleOrderAndRequireCompleteObservation() {
+        WindowSelector scope = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        ElementSelector marker = new ElementSelector("Label", PKG + ":id/source", null, null, null, null);
+        WindowSelector narrowed = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, marker);
+        ElementRule all = new ElementRule(id(), PKG, narrowed, null, LEFT, Cardinality.ALL, Target.ELEMENT);
+        ElementRule evidence = new ElementRule(id(), PKG, scope, null, marker, Cardinality.UNIQUE, Target.ELEMENT);
+        List<Node> nodes = List.of(ROOT, BUTTON,
+                new Node(0, 1, "Button", LEFT.resource(), "other", "", null, false),
+                new Node(0, 2, "Label", marker.resource(), "source", "", null, false));
+        String first = RuleCodec.encode(all), second = RuleCodec.encode(evidence);
+        RuleIndex index = new RuleIndex(PKG, List.of(first, second));
+        WindowSnapshot snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", nodes, true);
+        RuleIndex.Plan plan = index.evaluate(snapshot, all);
+        assertEquals(Map.of(all.id(), List.of(1, 2), evidence.id(), List.of(3)), plan.targets());
+        assertEquals(plan.targets().get(all.id()), plan.previewTargets());
+        assertEquals(plan, new RuleIndex(PKG, List.of(second, first)).evaluate(snapshot, all));
+        assertTrue(index.evaluate(panel(Kind.ACTIVITY, ""), all).targets().isEmpty());
+        RuleIndex.Plan partial = index.evaluate(new WindowSnapshot(PKG, Kind.ACTIVITY, HOST,
+                "", "", "", nodes, false), all);
+        assertEquals(Set.of(all.id(), evidence.id()), partial.incomplete());
+        assertTrue(partial.targets().isEmpty());
+        assertTrue(partial.previewTargets().isEmpty());
     }
 
     @Test public void failedWriteNeverAcquiresRestorationRightsOrInterruptsOtherTargets() {

@@ -1,6 +1,7 @@
 package com.firesahc.xposed.godmodepro.runtime.window;
 
 import android.content.res.Resources;
+import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
 import android.view.View;
 import android.view.ViewGroup;
@@ -35,8 +36,7 @@ final class WindowTree {
                 if (excluded.contains(v)) return State.OVERLAY;
                 if (!v.isAttachedToWindow()) return State.DETACHED;
                 if (v instanceof EditText || v.onCheckIsTextEditor()
-                        || v instanceof TextView label && label.getTransformationMethod()
-                        instanceof PasswordTransformationMethod) return State.SENSITIVE;
+                        || v instanceof TextView label && password(label)) return State.SENSITIVE;
                 if (v != session.root() && v.getVisibility() != View.VISIBLE) {
                     return visibility.owns(v) ? State.MODULE_HIDDEN : State.HOST_HIDDEN;
                 }
@@ -66,6 +66,11 @@ final class WindowTree {
                 return text;
             }
 
+            @Override public String description(View v) {
+                CharSequence value = v.getContentDescription();
+                return value == null ? "" : value.length() > 256 ? null : value.toString().trim();
+            }
+
             @Override public String title() { return title; }
             @Override public int childCount(View v) {
                 return v instanceof ViewGroup group ? group.getChildCount() : 0;
@@ -74,6 +79,15 @@ final class WindowTree {
                 return ((ViewGroup) v).getChildAt(index);
             }
         });
+    }
+
+    private static boolean password(TextView label) {
+        if (label.getTransformationMethod() instanceof PasswordTransformationMethod) return true;
+        int type = label.getInputType() & (InputType.TYPE_MASK_CLASS | InputType.TYPE_MASK_VARIATION);
+        return type == (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
+                || type == (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
+                || type == (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)
+                || type == (InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
     }
 
     private static String resourceName(View v) {

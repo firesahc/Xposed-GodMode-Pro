@@ -17,6 +17,7 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.view.inputmethod.InputMethodManager;
 
 import com.firesahc.xposed.godmodepro.R;
 import com.firesahc.xposed.godmodepro.databinding.EditorToolbarBinding;
@@ -37,6 +38,8 @@ final class EditorWindow implements DisplayManager.DisplayListener {
     private List<String> options;
     private boolean intercepting;
     private boolean closed;
+    private String editing;
+    private Bundle latest;
     private int maxWidth, maxHeight;
     private float touchX, touchY;
 
@@ -65,6 +68,7 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.handle.setOnTouchListener((view, event) -> drag(event));
         ui.exit.setOnClickListener(v -> service.finish(0));
         ui.collapse.setOnClickListener(v -> {
+            closeInput();
             boolean collapse = ui.body.getVisibility() == View.VISIBLE;
             ui.body.setVisibility(collapse ? View.GONE : View.VISIBLE);
             ui.collapse.setText(collapse ? R.string.expand : R.string.collapse);
@@ -79,10 +83,77 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.parentElement.setOnClickListener(v -> service.runCommand("parent"));
         ui.childElement.setOnClickListener(v -> service.runCommand("child"));
         ui.preview.setOnClickListener(v -> service.runCommand("preview"));
-        ui.matchText.setOnClickListener(v -> service.runCommand("matchText"));
+        ui.matchText.setOnClickListener(v -> openInput("text"));
+        ui.matchDescription.setOnClickListener(v -> openInput("description"));
+        ui.matchParentType.setOnClickListener(v -> service.runCommand("condition:parent"));
+        ui.matchPath.setOnClickListener(v -> service.runCommand("condition:path"));
+        ui.matchAll.setOnClickListener(v -> service.runCommand("condition:all"));
+        ui.evidence.setOnClickListener(v -> service.runCommand("evidence"));
+        ui.cancelCondition.setOnClickListener(v -> closeInput());
+        ui.ignore.setOnClickListener(v -> apply("IGNORE"));
+        ui.exact.setOnClickListener(v -> apply("EXACT"));
+        ui.contains.setOnClickListener(v -> apply("CONTAINS"));
+        ui.prefix.setOnClickListener(v -> apply("PREFIX"));
+        ui.suffix.setOnClickListener(v -> apply("SUFFIX"));
         ui.undo.setOnClickListener(v -> service.runCommand("undo"));
         ui.save.setSelected(true);
         ui.save.setOnClickListener(v -> service.runCommand("save"));
+    }
+
+    private void openInput(String key) {
+        editing = key;
+        ui.actions.setVisibility(View.GONE);
+        ui.conditionEditor.setVisibility(View.VISIBLE);
+        ui.conditionInput.setText(latest.getString(key + "Value", latest.getString(key)));
+        ui.conditionInput.setHint("text".equals(key) ? R.string.element_text : R.string.element_description);
+        params.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        reposition();
+        ui.conditionInput.requestFocus();
+        ui.conditionInput.selectAll();
+        ui.conditionInput.post(() -> {
+            if (!closed && editing != null)
+                context.getSystemService(InputMethodManager.class).showSoftInput(ui.conditionInput, 0);
+        });
+    }
+
+    private void closeInput() {
+        if (editing == null) return;
+        editing = null;
+        context.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(ui.conditionInput.getWindowToken(), 0);
+        ui.conditionInput.clearFocus();
+        ui.conditionInput.setText(null);
+        ui.conditionEditor.setVisibility(View.GONE);
+        ui.actions.setVisibility(View.VISIBLE);
+        params.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        reposition();
+    }
+
+    private void apply(String mode) {
+        String value = "IGNORE".equals(mode) ? "" : ui.conditionInput.getText().toString().trim();
+        if (value.isEmpty() && !"IGNORE".equals(mode)) {
+            ui.conditionInput.setError(context.getString(R.string.condition_value));
+            return;
+        }
+        String action = "condition:" + editing + ":" + mode + ":" + value;
+        closeInput();
+        service.runCommand(action);
+    }
+
+    private void showCondition(Button button, String key, int label) {
+        String mode = latest.getString(key + "Mode", "");
+        int description = switch (mode) {
+            case "EXACT" -> R.string.mode_exact;
+            case "CONTAINS" -> R.string.mode_contains;
+            case "PREFIX" -> R.string.mode_prefix;
+            case "SUFFIX" -> R.string.mode_suffix;
+            default -> latest.getString(key) == null ? R.string.condition_unavailable : R.string.condition_ignored;
+        };
+        button.setSelected(!mode.isEmpty());
+        button.setEnabled(!latest.getBoolean("previewing") && (!mode.isEmpty() || latest.getString(key) != null));
+        button.setText(mode.isEmpty()
+                ? context.getString(R.string.condition_label, context.getString(label), context.getString(description))
+                : context.getString(R.string.condition_active, context.getString(label), context.getString(description),
+                        latest.getString(key + "Value")));
     }
 
     void show() {
@@ -167,6 +238,8 @@ final class EditorWindow implements DisplayManager.DisplayListener {
     }
 
     void showTargets(List<String> ids) {
+        closeInput();
+        latest = null;
         intercepting = false;
         ui.handle.setText(context.getString(R.string.drag, context.getString(R.string.choose_target)));
         ui.status.setText(ids.isEmpty() ? R.string.empty_targets : R.string.selection_hint);
@@ -194,7 +267,10 @@ final class EditorWindow implements DisplayManager.DisplayListener {
     void render(String target, Bundle state) {
         ui.handle.setText(context.getString(R.string.drag, target));
         ui.targets.setVisibility(View.GONE);
-        ui.actions.setVisibility(View.VISIBLE);
+        latest = state;
+        boolean editable = state.getBoolean("editable");
+        if (!editable) closeInput();
+        ui.actions.setVisibility(editing == null ? View.VISIBLE : View.GONE);
         enable(ui.actions, true);
         intercepting = state.getBoolean("picking");
         boolean preview = state.getBoolean("previewing");
@@ -206,13 +282,20 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.whole.setSelected(whole);
         ui.whole.setEnabled(!intercepting);
         ui.whole.setText(whole ? R.string.cancel_whole : R.string.whole);
-        String exact = state.getString("exactText");
-        ui.matchText.setVisibility(!whole && state.getBoolean("canSave") ? View.VISIBLE : View.GONE);
-        ui.matchText.setEnabled(!preview && !intercepting);
-        ui.matchText.setSelected(exact != null);
-        ui.matchText.setText(exact == null ? context.getString(R.string.ignore_text)
-                : context.getString(R.string.match_text, exact));
-        ui.preview.setEnabled(!whole && !intercepting && (preview || state.getBoolean("canSave")));
+        ui.filters.setVisibility(editable ? View.VISIBLE : View.GONE);
+        enable(ui.filters, !preview);
+        ui.matchParentType.setSelected(state.getBoolean("parent"));
+        ui.matchPath.setSelected(state.getBoolean("path"));
+        ui.matchAll.setSelected(state.getBoolean("all"));
+        showCondition(ui.matchText, "text", R.string.element_text);
+        showCondition(ui.matchDescription, "description", R.string.element_description);
+        boolean evidence = state.getBoolean("evidence");
+        ui.evidence.setVisibility(editable || evidence ? View.VISIBLE : View.GONE);
+        ui.evidence.setEnabled(!preview && !intercepting);
+        ui.evidence.setSelected(evidence);
+        ui.evidence.setText(evidence ? R.string.unset_evidence : R.string.set_evidence);
+        ui.scope.setText(state.getString("scope"));
+        ui.preview.setEnabled(!whole && !intercepting && (preview || state.getBoolean("canPreview")));
         ui.save.setText(whole ? R.string.save_window : R.string.save);
         ui.save.setEnabled(!intercepting && state.getBoolean("canSave"));
         ui.undo.setEnabled(!intercepting && state.getBoolean("canUndo"));

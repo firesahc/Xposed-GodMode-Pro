@@ -92,6 +92,30 @@
         </LinearLayout>
 
         <LinearLayout style="@style/Panel">
+            <TextView style="@style/Label.Heading" android:text="@string/matching" />
+            <TextView android:id="@+id/message" style="@style/Label" />
+            <LinearLayout style="@style/Row">
+                <Button android:id="@+id/change_text" style="@style/Action" android:text="@string/change_text" />
+                <Button android:id="@+id/change_description" style="@style/Action.Second" android:text="@string/change_description" />
+            </LinearLayout>
+            <TextView style="@style/Label" android:layout_marginTop="12dp" android:text="@string/batch_hint" />
+            <LinearLayout android:id="@+id/batch" style="@style/Row" />
+            <LinearLayout style="@style/Row">
+                <Button android:id="@+id/resize_batch" style="@style/Action" android:text="@string/resize_batch" />
+                <Button android:id="@+id/replace_batch" style="@style/Action.Second" android:text="@string/replace_batch" />
+            </LinearLayout>
+            <TextView style="@style/Label" android:layout_marginTop="12dp" android:text="@string/structure_hint" />
+            <LinearLayout android:id="@+id/swatches" style="@style/Row">
+                <View android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp"
+                    android:background="#0D766B" />
+                <View android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp"
+                    android:background="#DB9741" />
+            </LinearLayout>
+            <Button android:id="@+id/move_swatches" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="@string/move_swatches" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Panel">
             <TextView style="@style/Label.Heading" android:text="@string/lifecycle" />
             <TextView style="@style/Label" android:text="@string/lifecycle_hint" />
             <LinearLayout style="@style/Row">

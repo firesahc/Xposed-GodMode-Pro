@@ -1,0 +1,75 @@
+package com.firesahc.xposed.godmodepro.runtime.execution;
+
+import org.junit.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.Assert.*;
+
+public class WindowEffectsTest {
+    private static final class Item {
+        boolean hidden, refuse, detached;
+        int writes;
+    }
+
+    private final Item a = new Item(), b = new Item(), c = new Item();
+    private final List<Item> items = List.of(a, b, c);
+    private final WindowEffects<Item> effects = new WindowEffects<>(
+            new VisibilityLedger<>(new VisibilityLedger.Access<Item>() {
+                @Override public boolean visible(Item item) { return !item.hidden; }
+                @Override public boolean hidden(Item item) { return item.hidden; }
+                @Override public void setHidden(Item item, boolean hidden) {
+                    if (item.refuse) return;
+                    item.hidden = hidden;
+                    item.writes++;
+                }
+            }));
+
+    private WindowEffects.Outcome apply(RuleIndex.Plan plan, Set<Item> preview, long now) {
+        return effects.reconcile(plan, i -> items.get(i - 1), preview, item -> !item.detached, now);
+    }
+
+    @Test public void overlappingEffectsStayHiddenUntilLastContributionIsRemoved() {
+        RuleIndex.Plan both = new RuleIndex.Plan(false, Map.of("a", List.of(1, 2), "b", List.of(2)),
+                Set.of(), List.of(3, 2));
+        assertTrue(apply(both, Set.of(b, c), 0).previewApplied());
+        assertTrue(apply(both, Set.of(b, c), 1).previewApplied());
+        assertTrue(a.hidden && b.hidden && c.hidden);
+        apply(new RuleIndex.Plan(false, Map.of("b", List.of(2)), Set.of(), List.of()), null, 2);
+        assertFalse(a.hidden || c.hidden);
+        assertTrue(b.hidden);
+        assertEquals(1, b.writes);
+        apply(new RuleIndex.Plan(false, Map.of(), Set.of(), List.of()), null, 3);
+        assertFalse(b.hidden);
+        assertEquals(2, b.writes);
+    }
+
+    @Test public void previewRejectsEqualCountReplacementAndRollsBackPartialWrites() {
+        RuleIndex.Plan plan = new RuleIndex.Plan(false, Map.of("a", List.of(1)), Set.of(), List.of(1, 2, 3));
+        c.refuse = true;
+        assertFalse(apply(plan, Set.of(a, b, c), 0).previewApplied());
+        assertTrue(a.hidden);
+        assertFalse(b.hidden || c.hidden);
+        c.refuse = false;
+        RuleIndex.Plan changed = new RuleIndex.Plan(false, Map.of("a", List.of(1)), Set.of(), List.of(1, 3));
+        assertFalse(apply(changed, Set.of(a, b), 1).previewApplied());
+        assertTrue(a.hidden);
+        assertEquals(0, c.writes);
+    }
+
+    @Test public void incompleteObservationRetainsOnlyAttachedFormalTargetsUntilFirstDeadline() {
+        apply(new RuleIndex.Plan(false, Map.of("all", List.of(1, 2)), Set.of(), List.of(3)), Set.of(c), 0);
+        RuleIndex.Plan partial = new RuleIndex.Plan(false, Map.of(), Set.of("all"), List.of());
+        assertEquals(210, apply(partial, Set.of(c), 10).deadline());
+        assertTrue(a.hidden && b.hidden);
+        assertFalse(c.hidden);
+        b.detached = true;
+        assertEquals(210, apply(null, null, 205).deadline());
+        assertTrue(a.hidden);
+        assertFalse(b.hidden);
+        assertEquals(Long.MAX_VALUE, apply(partial, null, 210).deadline());
+        assertFalse(a.hidden || b.hidden || c.hidden);
+    }
+}

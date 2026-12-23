@@ -13,6 +13,8 @@ import com.firesahc.xposed.godmodepro.preview.CapturedPreview;
 import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime;
+import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime.Options;
+import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime.Selection;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowSession;
 
 import java.util.List;
@@ -26,6 +28,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     private WindowSession session;
     private View selected;
     private View picker;
+    private View evidence;
+    private Selection selection;
+    private Options options;
     private boolean whole;
     private boolean previewing;
     private String draft;
@@ -67,9 +72,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if ("status".equals(action)) {
             if (selected != null && (!selected.isAttachedToWindow()
                     || selected.getRootView() != session.root())) clearSelection();
-            if (draft != null && capture() == null) {
+            if (draft != null && !valid()) {
                 clearSelection();
-                return state("内容已变化，请重新选择");
+                return state("内容或作用范围已变化，请重新选择并预览");
             }
             return state("");
         }
@@ -84,31 +89,37 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         removePicker();
         if ("whole".equals(action)) {
             boolean cancel = whole;
-            if (!cancel && draft != null && capture() == null) {
+            if (!cancel && draft != null && !valid()) {
                 clearSelection();
-                return state("内容已变化，请重新选择");
+                return state("内容或作用范围已变化，请重新选择并预览");
             }
-            View candidate = selected;
+            View candidate = evidence != null ? evidence : selected;
             clearSelection();
             if (cancel) return state("已取消整窗预览");
             if (!session.canClose()) return state("仅支持关闭独立弹窗");
             draft = runtime.captureWindow(session, candidate);
+            releaseEvidence();
             if (draft == null) return state("缺少可靠标题，请先点选弹窗特有的控件");
             whole = true;
             highlight();
             return state("确认后将关闭匹配的弹窗");
         }
-        if ("matchText".equals(action)) {
-            if (whole || previewing || selected == null) return state("请先选中可编辑的控件");
-            if (capture() == null) {
+        if ("evidence".equals(action)) {
+            if (previewing || whole) return state("请先取消预览");
+            if (evidence != null) {
+                releaseEvidence();
                 clearSelection();
-                return state("内容已变化，请重新选择");
+                return state("已取消窗口证据，请重新选择目标");
             }
-            boolean exact = ((Rule.ElementRule) ActiveRules.decode(draft)).element().text() == null;
-            String next = runtime.capture(session, selected, exact);
-            if (next == null) return state(exact ? "没有可用的精确文字" : "忽略文字后无法唯一定位");
-            draft = next;
-            return state(exact ? "已启用精确文字" : "已忽略文字");
+            if (selection == null) return state("请先选择窗口特有的控件");
+            if (!runtime.pinEvidence(session, selected)) return state("此控件缺少可用的窗口证据");
+            evidence = selected;
+            clearSelection();
+            return state("已固定证据控件，请选择要隐藏的目标");
+        }
+        if (action.startsWith("condition:")) {
+            if (selection == null || previewing) return state("请先选择可编辑的控件");
+            return configure(action.substring(10));
         }
         if ("preview".equals(action)) {
             if (whole) return state("整窗仅高亮预览");
@@ -116,12 +127,15 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 cancelPreview();
                 return state("已取消预览");
             }
-            if (capture() == null) return state("请重新选择可定位的元素");
+            if (!valid()) {
+                clearSelection();
+                return state("范围已变化，请重新选择并预览");
+            }
             if (captureImage) beforePreview = PreviewCapture.draw(session.root(), selected, false, outline);
             previewing = runtime.preview(session, selected, draft);
             if (!previewing) discardImage();
             highlight();
-            return state(previewing ? "正在预览屏蔽" : "预览失败");
+            return state(previewing ? "正在预览屏蔽 " + selection.count() + " 个控件" : "预览失败");
         }
         cancelPreview();
         List<View> all = runtime.elements(session);
@@ -164,21 +178,67 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     private Bundle select(View v) {
         clearSelection();
         selected = v;
-        v.addOnAttachStateChangeListener(this);
-        draft = runtime.capture(session, v, false);
-        if (draft == null) draft = runtime.capture(session, v, true);
+        if (v != evidence) v.addOnAttachStateChangeListener(this);
         highlight();
-        return state(draft == null ? "此元素没有唯一定位条件" : "");
+        return update(null);
     }
 
-    /** Re-evaluate the chosen conditions on this attachment without changing the request ID. */
+    private Bundle configure(String command) {
+        var text = options.text();
+        var description = options.description();
+        boolean parent = options.parent(), path = options.path(), all = options.all();
+        switch (command) {
+            case "parent" -> parent = !parent;
+            case "path" -> path = !path;
+            case "all" -> all = !all;
+            default -> {
+                String[] parts = command.split(":", 3);
+                if (parts.length != 3) return state("条件格式错误");
+                Rule.TextCondition condition = "IGNORE".equals(parts[1]) ? null
+                        : new Rule.TextCondition(Rule.Mode.valueOf(parts[1]), parts[2]);
+                if ("text".equals(parts[0])) text = condition;
+                else if ("description".equals(parts[0])) description = condition;
+                else return state("未知条件");
+            }
+        }
+        return update(new Options(text, description, parent, path, all));
+    }
+
+    private Bundle update(Options requested) {
+        selection = runtime.select(session, selected, evidence, requested);
+        if (selection == null) {
+            clearSelection();
+            return state("无法确认窗口或控件条件，请重新选择");
+        }
+        draft = selection.draft();
+        options = requested;
+        if (requested == null) {
+            Rule.ElementSelector initial = draft == null ? null : ((Rule.ElementRule) ActiveRules.decode(draft)).element();
+            options = new Options(initial == null ? null : initial.text(), initial == null ? null : initial.description(),
+                    initial != null && initial.parentClass() != null, initial != null && initial.path() != null, false);
+        }
+        return state("");
+    }
+
+    private void releaseEvidence() {
+        if (evidence != null) evidence.removeOnAttachStateChangeListener(this);
+        runtime.releaseEvidence();
+        evidence = null;
+    }
+
+    /** ALL is committed only while its verified preview is active. */
     public String capture() {
-        if (draft == null || session == null || picker != null) return null;
+        if (options != null && options.all() && !previewing) return null;
+        return valid() ? draft : null;
+    }
+
+    private boolean valid() {
+        if (draft == null || session == null || picker != null) return false;
         try {
-            if (!session.root().isShown() || session.root().getWindowVisibility() != View.VISIBLE) return null;
-            return runtime.validate(session, selected, draft) ? draft : null;
+            if (!session.root().isShown() || session.root().getWindowVisibility() != View.VISIBLE) return false;
+            return runtime.validate(session, selected, draft);
         } catch (RuntimeException ignored) {
-            return null;
+            return false;
         }
     }
 
@@ -203,6 +263,14 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if (draft != null) {
             Rule rule = ActiveRules.decode(draft);
             if (whole) window += " · " + rule.label();
+            else if (rule.window().title() != null) window += " · 标题「" + rule.window().title().value() + "」";
+            Rule.ElementSelector marker = rule.window().contains();
+            if (marker != null) {
+                window += "\n窗口证据 · " + marker.viewClass();
+                if (marker.resource() != null) window += " · " + marker.resource();
+                if (marker.text() != null) window += " · 精确文字「" + marker.text().value() + "」";
+                if (marker.description() != null) window += " · 精确描述「" + marker.description().value() + "」";
+            }
             if (rule.window().kind() != Rule.Kind.ACTIVITY && rule.window().title() == null)
                 window += " · 不限定标题";
         }
@@ -211,16 +279,41 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if (selected != null && draft != null) {
             Rule.ElementSelector element = ((Rule.ElementRule) ActiveRules.decode(draft)).element();
             String res = element.resource();
-            if (res != null) label += " · " + res.substring(res.lastIndexOf('/') + 1);
-            if (element.text() != null) out.putString("exactText", element.text().value());
+            if (res != null) label += " · " + res;
+            if (element.parentClass() != null) label += " · 父类 " + element.parentClass();
+            if (element.path() != null) label += " · 路径 " + element.path();
+        }
+        out.putBoolean("evidence", evidence != null);
+        if (selection != null) {
+            out.putBoolean("editable", true);
+            out.putBoolean("parent", options.parent());
+            out.putBoolean("path", options.path());
+            out.putBoolean("all", options.all());
+            putCondition(out, "text", selection.text(), options.text());
+            putCondition(out, "description", selection.description(), options.description());
+            String scope = "候选 " + selection.count() + " 个";
+            if (draft == null) scope += selection.count() > 1 && !options.all()
+                    ? " · 不唯一，请限定条件或选择全部" : " · 无法定位，请调整条件";
+            else if (options.all()) scope += previewing ? " · 全部预览中" : " · 全部隐藏，须预览后保存";
+            else scope += " · 唯一匹配";
+            out.putString("scope", scope);
         }
         out.putString("element", label);
         out.putString("message", message);
         out.putBoolean("whole", whole);
         out.putBoolean("picking", picker != null);
         out.putBoolean("previewing", previewing);
-        out.putBoolean("canSave", draft != null && picker == null);
+        out.putBoolean("canPreview", draft != null && selection != null);
+        out.putBoolean("canSave", draft != null && picker == null && (whole || !options.all() || previewing));
         return out;
+    }
+
+    private static void putCondition(Bundle out, String key, String observed, Rule.TextCondition condition) {
+        out.putString(key, observed);
+        if (condition != null) {
+            out.putString(key + "Mode", condition.mode().name());
+            out.putString(key + "Value", condition.value());
+        }
     }
 
     /** Only collect one gesture, on the selected root. Never replace any host touch listener. */
@@ -308,7 +401,10 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     private void clearSelection() {
-        if (selected != null) selected.removeOnAttachStateChangeListener(this);
+        if (selected != null && selected != evidence) selected.removeOnAttachStateChangeListener(this);
+        runtime.clearSelection();
+        selection = null;
+        options = null;
         cancelPreview();
         selected = null;
         draft = null;
@@ -319,6 +415,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     public void reset() {
         WindowSession old = session;
         session = null;
+        releaseEvidence();
         removePicker();
         clearSelection();
         if (old != null) {
@@ -340,6 +437,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     @Override public void onViewAttachedToWindow(View v) {}
     @Override public void onViewDetachedFromWindow(View v) {
         if (session != null && v == session.root()) reset();
-        else if (v == selected) clearSelection();
+        else if (v == evidence) {
+            releaseEvidence();
+            clearSelection();
+        } else if (v == selected) clearSelection();
     }
 }

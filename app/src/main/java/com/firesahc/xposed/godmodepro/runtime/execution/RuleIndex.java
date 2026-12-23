@@ -3,6 +3,7 @@ package com.firesahc.xposed.godmodepro.runtime.execution;
 import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.rule.Rule.ElementRule;
+import com.firesahc.xposed.godmodepro.runtime.matching.IndexedMatcher;
 import com.firesahc.xposed.godmodepro.runtime.matching.ReferenceMatcher;
 import com.firesahc.xposed.godmodepro.runtime.matching.ReferenceMatcher.Status;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot;
@@ -32,8 +33,8 @@ public final class RuleIndex {
     }
 
     /** Preserve element contributions even when a dismissal might supersede them. */
-    public record Plan(boolean closeMatched, Map<String, Integer> targets,
-                       Set<String> incomplete, Integer previewTarget) {
+    public record Plan(boolean closeMatched, Map<String, List<Integer>> targets,
+                       Set<String> incomplete, List<Integer> previewTargets) {
         public Plan {
             targets = Collections.unmodifiableMap(new HashMap<>(targets));
             incomplete = Collections.unmodifiableSet(new HashSet<>(incomplete));
@@ -41,29 +42,30 @@ public final class RuleIndex {
     }
 
     public Plan evaluate(WindowSnapshot snapshot, ElementRule preview) {
+        IndexedMatcher matcher = new IndexedMatcher(snapshot);
         boolean close = false;
-        Map<String, Integer> targets = new HashMap<>();
+        Map<String, List<Integer>> targets = new HashMap<>();
         Set<String> incomplete = new HashSet<>();
         Scope key = new Scope(snapshot.kind(), snapshot.host());
         for (Rule rule : candidates.getOrDefault(key, List.of())) {
-            ReferenceMatcher.Result result = ReferenceMatcher.evaluate(rule, snapshot);
+            ReferenceMatcher.Result result = matcher.evaluate(rule);
             if (rule instanceof Rule.WindowRule) {
                 close |= result.window() == Status.MATCHED;
             } else if (result.window() == Status.INCOMPLETE
                     || result.window() == Status.MATCHED && result.groups().get(0).status() == Status.INCOMPLETE) {
                 incomplete.add(rule.id());
             } else {
-                Integer target = unique(result);
-                if (target != null) targets.put(rule.id(), target);
+                List<Integer> hits = targets(result);
+                if (!hits.isEmpty()) targets.put(rule.id(), hits);
             }
         }
-        Integer temporary = preview == null ? null : unique(ReferenceMatcher.evaluate(preview, snapshot));
+        List<Integer> temporary = preview == null ? List.of() : targets(matcher.evaluate(preview));
         return new Plan(close, targets, incomplete, temporary);
     }
 
-    private static Integer unique(ReferenceMatcher.Result result) {
-        if (result.window() != Status.MATCHED || result.groups().size() != 1) return null;
+    private static List<Integer> targets(ReferenceMatcher.Result result) {
+        if (result.window() != Status.MATCHED || result.groups().size() != 1) return List.of();
         ReferenceMatcher.Group group = result.groups().get(0);
-        return group.status() == Status.MATCHED && group.targets().size() == 1 ? group.targets().get(0) : null;
+        return group.status() == Status.MATCHED ? group.targets() : List.of();
     }
 }

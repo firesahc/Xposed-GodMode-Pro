@@ -23,18 +23,23 @@ public class RuleCaptureTest {
         return new WindowSnapshot(PKG, kind, PKG + "/.Main", "Panel", title, "", nodes, true);
     }
 
+    private static ElementRule exactLabel(WindowSnapshot snapshot) {
+        var text = new TextCondition(Mode.EXACT, snapshot.nodes().get(1).text());
+        return RuleCapture.select(snapshot, 1, -1, new WindowRuntime.Options(text, null, false, false, false)).rule();
+    }
+
     @Test public void capturePreviewReloadAndUndoUseSameConditions() {
         for (Kind kind : Kind.values()) {
             var initial = panel(kind, "", "消息 1");
             var next = panel(kind, "", "消息 2");
-            ElementRule draft = (ElementRule) RuleCapture.create(initial, 1, false, false);
+            ElementRule draft = RuleCapture.select(initial, 1, -1, null).rule();
             assertNull(draft.element().text());
             assertTrue(RuleCapture.matches(draft, next, 1));
-            assertFalse(RuleCapture.matches(RuleCapture.create(initial, 1, false, true), next, 1));
+            assertFalse(RuleCapture.matches(exactLabel(initial), next, 1));
             RuleIndex index = new RuleIndex(PKG, List.of(RuleCodec.encode(draft)));
             var plan = index.evaluate(next, draft);
-            assertEquals(Integer.valueOf(1), plan.previewTarget());
-            assertEquals(plan.previewTarget(), plan.targets().get(draft.id()));
+            assertEquals(List.of(1), plan.previewTargets());
+            assertEquals(plan.previewTargets(), plan.targets().get(draft.id()));
             for (Kind other : Kind.values()) if (other != kind)
                 assertTrue(index.evaluate(panel(other, "", "消息 1"), null).targets().isEmpty());
             assertTrue(new RuleIndex(PKG, List.of()).evaluate(next, null).targets().isEmpty());
@@ -43,8 +48,8 @@ public class RuleCaptureTest {
 
     @Test public void duplicateOrDifferentInstanceCannotConfirmDraft() {
         var first = panel(Kind.ACTIVITY, "", "A", "B");
-        assertNull(RuleCapture.create(first, 1, false, false));
-        Rule draft = RuleCapture.create(first, 1, false, true);
+        assertNull(RuleCapture.select(first, 1, -1, new WindowRuntime.Options(null, null, false, false, false)).rule());
+        Rule draft = exactLabel(first);
         assertTrue(RuleCapture.matches(draft, first, 1));
         assertFalse(RuleCapture.matches(draft, panel(Kind.ACTIVITY, "", "B", "A"), 1));
         assertFalse(RuleCapture.matches(draft, panel(Kind.ACTIVITY, "", "A", "A"), 1));
@@ -54,9 +59,9 @@ public class RuleCaptureTest {
         assertTrue(RuleCapture.heading("android:id/alertTitle"));
         assertTrue(RuleCapture.heading(PKG + ":id/sample_title"));
         assertFalse(RuleCapture.heading(PKG + ":id/subtitle"));
-        assertNull(RuleCapture.create(panel(Kind.DIALOG, "正在载入…"), -1, true, false));
-        assertNull(RuleCapture.create(panel(Kind.DIALOG, null), -1, true, false));
-        Rule draft = RuleCapture.create(panel(Kind.DIALOG, "发现新版本"), -1, true, false);
+        assertNull(RuleCapture.close(panel(Kind.DIALOG, "正在载入…"), -1));
+        assertNull(RuleCapture.close(panel(Kind.DIALOG, null), -1));
+        Rule draft = RuleCapture.close(panel(Kind.DIALOG, "发现新版本"), -1);
         RuleIndex index = new RuleIndex(PKG, List.of(RuleCodec.encode(draft)));
         assertTrue(index.evaluate(panel(Kind.DIALOG, "发现新版本"), null).closeMatched());
         assertFalse(index.evaluate(panel(Kind.DIALOG, "确认删除"), null).closeMatched());
@@ -65,8 +70,8 @@ public class RuleCaptureTest {
 
     @Test public void untitledPopupRequiresExplicitMarkerForDismissal() {
         var menu = panel(Kind.POPUP, "", "检查更新");
-        assertNull(RuleCapture.create(menu, -1, true, false));
-        Rule draft = RuleCapture.create(menu, 1, true, false);
+        assertNull(RuleCapture.close(menu, -1));
+        Rule draft = RuleCapture.close(menu, 1);
         assertTrue(draft.closesWindow());
         assertTrue(RuleCapture.matches(draft, menu, -1));
         assertFalse(RuleCapture.matches(draft, panel(Kind.POPUP, "", "其他"), -1));
@@ -74,18 +79,52 @@ public class RuleCaptureTest {
 
     @Test public void genericHeadingNeedsAdditionalEvidenceAndCannotLoseItOnSave() {
         var initial = panel(Kind.DIALOG, "提示", "检查更新");
-        assertThrows(IllegalArgumentException.class, () -> RuleCapture.create(initial, -1, true, false));
-        Rule draft = RuleCapture.create(initial, 1, true, false);
+        assertThrows(IllegalArgumentException.class, () -> RuleCapture.close(initial, -1));
+        Rule draft = RuleCapture.close(initial, 1);
         assertTrue(draft.label().contains("检查更新"));
         assertFalse(RuleCapture.matches(draft, panel(Kind.DIALOG, "提示", "删除"), -1));
         assertFalse(RuleCapture.matches(draft, panel(Kind.DIALOG, "提示"), -1));
     }
 
     @Test public void futurePoliciesCannotBeActivatedByEncodedRows() {
-        ElementRule draft = (ElementRule) RuleCapture.create(panel(Kind.ACTIVITY, "", "A"), 1, false, true);
-        String all = RuleCodec.encode(new ElementRule(draft.id(), PKG, draft.window(), null,
+        ElementRule draft = exactLabel(panel(Kind.ACTIVITY, "", "A"));
+        String all = RuleCodec.encode(new ElementRule(draft.id(), PKG, draft.window(),
+                new ItemScope(draft.element(), null, null),
                 draft.element(), Cardinality.ALL, Target.ELEMENT));
         assertThrows(IllegalArgumentException.class, () -> ActiveRules.decode(all));
         assertThrows(IllegalArgumentException.class, () -> new RuleIndex(PKG, List.of(all)));
+    }
+
+    @Test public void markerAndBatchAreIndependentAndAmbiguityIsExplicit() {
+        var initial = panel(Kind.ACTIVITY, "", "VIP", "A", "A");
+        var ambiguous = RuleCapture.select(initial, 2, 1, null);
+        assertNull(ambiguous.rule());
+        assertEquals(3, ambiguous.count());
+        var all = new WindowRuntime.Options(new TextCondition(Mode.EXACT, "A"), null, false, false, true);
+        var batch = RuleCapture.select(initial, 2, 1, all);
+        assertEquals(2, batch.count());
+        assertEquals(List.of(2, 3), batch.targets());
+        var reloaded = new RuleIndex(PKG, List.of(RuleCodec.encode(batch.rule())));
+        var plan = reloaded.evaluate(initial, batch.rule());
+        assertEquals(batch.targets(), plan.previewTargets());
+        assertEquals(batch.targets(), plan.targets().get(batch.rule().id()));
+        assertTrue(RuleCapture.targets(batch.rule(), panel(Kind.ACTIVITY, "", "B", "A", "A")).isEmpty());
+        assertFalse(RuleCapture.sameMarker(initial, 2, batch.rule().window().contains()));
+        assertNull(RuleCapture.select(initial, 1, -1, all).rule());
+    }
+
+    @Test public void structuralSelectionUsesActualChildPositionsAndNeverFallsBack() {
+        Node root = new Node(-1, -1, "Root", "", "", "", null, false);
+        Node parent = new Node(0, 3, "Row", "", "", "", null, false);
+        Node icon = new Node(1, 5, "Icon", "", "", "", null, false);
+        var initial = new WindowSnapshot(PKG, Kind.ACTIVITY, PKG + "/.Main", null, "", "",
+                List.of(root, parent, icon), true);
+        assertNull(RuleCapture.select(initial, 2, -1, null).rule());
+        var draft = RuleCapture.select(initial, 2, -1, new WindowRuntime.Options(null, null, true, true, false));
+        assertEquals(List.of(3, 5), draft.rule().element().path());
+        assertEquals("Row", draft.rule().element().parentClass());
+        var shifted = new WindowSnapshot(PKG, Kind.ACTIVITY, PKG + "/.Main", null, "", "",
+                List.of(root, parent, new Node(1, 4, "Icon", "", "", "", null, false)), true);
+        assertFalse(RuleCapture.matches(draft.rule(), shifted, 2));
     }
 }

@@ -12,6 +12,8 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.TextView;
 
@@ -23,6 +25,8 @@ public class MainActivity extends Activity {
     private int created;
     private int dismissed;
     private int left;
+    private int messages = 1;
+    private int inbox = 1;
     private int right;
 
     @Override protected void onCreate(Bundle saved) {
@@ -60,6 +64,7 @@ public class MainActivity extends Activity {
                 findViewById(R.id.sample_left).setVisibility(View.INVISIBLE));
         findViewById(R.id.reset_left).setOnClickListener(v ->
                 findViewById(R.id.sample_left).setVisibility(View.VISIBLE));
+        setupMatchingSamples();
         findViewById(R.id.rebuild).setOnClickListener(v -> recreate());
         Button change = findViewById(R.id.switch_target);
         if (this instanceof SecondaryActivity) {
@@ -69,6 +74,53 @@ public class MainActivity extends Activity {
         } else {
             change.setOnClickListener(v -> startActivity(new Intent(this, SecondaryActivity.class)));
         }
+    }
+
+    private void setupMatchingSamples() {
+        TextView message = findViewById(R.id.message);
+        message.setText(getString(R.string.message, messages));
+        message.setContentDescription(getString(R.string.message_description, inbox));
+        findViewById(R.id.change_text).setOnClickListener(v ->
+                message.setText(getString(R.string.message, ++messages)));
+        findViewById(R.id.change_description).setOnClickListener(v -> {
+            message.setContentDescription(getString(R.string.message_description, ++inbox));
+            message.requestLayout();
+        });
+
+        LinearLayout batch = findViewById(R.id.batch);
+        addAction(batch, new FrameLayout(this));
+        addAction(batch, new LinearLayout(this));
+        findViewById(R.id.resize_batch).setOnClickListener(v -> afterDelay(v, () -> {
+            if (batch.getChildCount() == 2) addAction(batch, new FrameLayout(this));
+            else batch.removeViewAt(2);
+        }));
+        findViewById(R.id.replace_batch).setOnClickListener(v -> afterDelay(v, () -> {
+            for (int i = 0; i < batch.getChildCount(); i++) {
+                ViewGroup parent = (ViewGroup) batch.getChildAt(i);
+                parent.removeAllViews();
+                getLayoutInflater().inflate(R.layout.batch_action, parent, true);
+            }
+        }));
+
+        LinearLayout swatches = findViewById(R.id.swatches);
+        View spacer = new android.widget.Space(this);
+        findViewById(R.id.move_swatches).setOnClickListener(v -> {
+            if (spacer.getParent() == null) swatches.addView(spacer, 0, new LinearLayout.LayoutParams(0, 1, 1));
+            else swatches.removeView(spacer);
+        });
+    }
+
+    private void addAction(LinearLayout batch, ViewGroup parent) {
+        getLayoutInflater().inflate(R.layout.batch_action, parent, true);
+        batch.addView(parent, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+    }
+
+    private void afterDelay(View trigger, Runnable change) {
+        trigger.setEnabled(false);
+        handler.postDelayed(() -> {
+            change.run();
+            trigger.setEnabled(true);
+        }, 10_000);
     }
 
     private void refreshCounts() {

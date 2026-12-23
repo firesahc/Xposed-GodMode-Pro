@@ -8,6 +8,7 @@ import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot.Node;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.IntConsumer;
 
 /** Exhaustive oracle for one validated rule. All indices are local to this observation. */
 public final class ReferenceMatcher {
@@ -30,19 +31,27 @@ public final class ReferenceMatcher {
     }
 
     public static Result evaluate(Rule rule, WindowSnapshot snapshot) {
-        Status window = matchWindow(rule, snapshot);
+        return evaluate(rule, snapshot, null);
+    }
+
+    interface ResourceIndex {
+        void visit(String resource, IntConsumer visitor);
+    }
+
+    static Result evaluate(Rule rule, WindowSnapshot snapshot, ResourceIndex index) {
+        Status window = matchWindow(rule, snapshot, index);
         if (window != Status.MATCHED || !(rule instanceof ElementRule element)) {
             return new Result(window, List.of());
         }
         List<Node> nodes = snapshot.nodes();
         if (element.item() == null) {
-            Candidates candidates = scan(nodes, element.element());
+            Candidates candidates = scan(nodes, element.element(), index);
             return new Result(window, List.of(candidates.finish(0, element.cardinality(), element.target())));
         }
-        return new Result(window, matchItems(nodes, element));
+        return new Result(window, matchItems(nodes, element, index));
     }
 
-    private static Status matchWindow(Rule rule, WindowSnapshot snapshot) {
+    private static Status matchWindow(Rule rule, WindowSnapshot snapshot, ResourceIndex index) {
         WindowSelector window = rule.window();
         if (snapshot.kind() == null) return Status.UNAVAILABLE;
         if (!rule.packageName().equals(snapshot.packageName()) || window.kind() != snapshot.kind()) {
@@ -60,23 +69,27 @@ public final class ReferenceMatcher {
             if (!title.isEmpty() && Rule.placeholder(title)) return Status.NOT_MATCHED;
         }
         if (window.contains() != null) {
-            Candidates evidence = scan(snapshot.nodes(), window.contains());
+            Candidates evidence = scan(snapshot.nodes(), window.contains(), index);
             status = and(status, evidence.existence());
         }
         return status;
     }
 
-    private static Candidates scan(List<Node> nodes, ElementSelector selector) {
+    private static Candidates scan(List<Node> nodes, ElementSelector selector, ResourceIndex index) {
         Candidates candidates = new Candidates();
-        for (int i = 1; i < nodes.size(); i++) {
-            candidates.add(i, matchNode(nodes, i, 0, selector));
+        if (index == null || selector.resource() == null) {
+            for (int i = 1; i < nodes.size(); i++) {
+                candidates.add(i, matchNode(nodes, i, 0, selector));
+            }
+        } else {
+            index.visit(selector.resource(), i -> candidates.add(i, matchNode(nodes, i, 0, selector)));
         }
         return candidates;
     }
 
-    private static List<Group> matchItems(List<Node> nodes, ElementRule rule) {
+    private static List<Group> matchItems(List<Node> nodes, ElementRule rule, ResourceIndex index) {
         ItemScope scope = rule.item();
-        Group container = scan(nodes, scope.container()).finish(0, Cardinality.UNIQUE, Target.ELEMENT);
+        Group container = scan(nodes, scope.container(), index).finish(0, Cardinality.UNIQUE, Target.ELEMENT);
         if (container.status() != Status.MATCHED) return List.of(container);
         int list = container.targets().get(0);
         List<Group> groups = new ArrayList<>();

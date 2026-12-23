@@ -24,9 +24,10 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
             return "关闭 · " + window().title().value();
         ElementSelector s = this instanceof ElementRule e ? e.element() : window().contains();
         String name = s.text() != null ? s.text().value()
+                : s.description() != null ? s.description().value()
                 : s.resource() != null ? s.resource().substring(s.resource().lastIndexOf('/') + 1)
                 : s.viewClass() != null ? s.viewClass() : "元素";
-        if (!closesWindow()) return "屏蔽 · " + name;
+        if (this instanceof ElementRule e) return (e.cardinality() == Cardinality.ALL ? "屏蔽全部 · " : "屏蔽 · ") + name;
         return "关闭 · " + (window().title() == null ? "" : window().title().value() + " · ") + name;
     }
 

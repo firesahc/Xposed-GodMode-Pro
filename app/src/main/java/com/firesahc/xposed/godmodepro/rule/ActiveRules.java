@@ -19,24 +19,22 @@ public final class ActiveRules {
 
     public static Rule validate(Rule rule) {
         WindowSelector w = rule.window();
-        if (!exact(w.title()) || w.detail() != null || (w.contains() != null && !basic(w.contains()))
+        if (!exact(w.title()) || w.detail() != null
                 || (w.title() != null && Rule.placeholder(w.title().value()))) {
             throw new IllegalArgumentException("Unsupported window conditions");
         }
-        if (rule instanceof ElementRule r && (r.item() != null || r.cardinality() != Cardinality.UNIQUE
-                || !basic(r.element()))) {
+        if (rule instanceof ElementRule r && r.item() != null) {
             throw new IllegalArgumentException("Unsupported element conditions");
         }
-        if (rule instanceof WindowRule && w.title() == null && w.contains().text() != null
-                && Rule.placeholder(w.contains().text().value())) {
+        if (rule instanceof WindowRule && w.contains() != null
+                && (placeholder(w.contains().text()) || placeholder(w.contains().description()))) {
             throw new IllegalArgumentException("Loading content cannot identify a window");
         }
         return rule;
     }
 
-    private static boolean basic(ElementSelector s) {
-        return s.viewClass() != null && (s.resource() != null || s.text() != null)
-                && exact(s.text()) && s.description() == null && s.path() == null && s.parentClass() == null;
+    private static boolean placeholder(TextCondition condition) {
+        return condition != null && Rule.placeholder(condition.value());
     }
 
     private static boolean exact(TextCondition condition) {

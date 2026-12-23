@@ -6,13 +6,12 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 
 import com.firesahc.xposed.godmodepro.rule.Rule.ElementRule;
-import com.firesahc.xposed.godmodepro.runtime.matching.ObservationRetry;
 import com.firesahc.xposed.godmodepro.runtime.execution.RuleIndex;
 import com.firesahc.xposed.godmodepro.runtime.execution.VisibilityLedger;
+import com.firesahc.xposed.godmodepro.runtime.execution.WindowEffects;
 
+import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.IdentityHashMap;
 import java.util.Set;
 
@@ -37,11 +36,10 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     };
     private final Runnable dismiss = this::dismissIfCurrent;
     private ViewTreeObserver observer;
-    private View selected;
+    private Set<View> selected;
     private ElementRule previewRule;
     private boolean previewApplied;
-    private record Held(View view, ObservationRetry retry) {}
-    private final Map<String, Held> held = new HashMap<>();
+    private final WindowEffects<View> effects = new WindowEffects<>(visibility);
     private final Runnable retry = () -> evaluate(false);
     private boolean dirty, contentQueued, closing;
     private long nextScan;
@@ -65,7 +63,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
 
     void refresh(RuleIndex index) {
         if (rules != index) {
-            held.clear();
+            effects.clear();
             main.removeCallbacks(retry);
             main.removeCallbacks(dismiss);
             closing = false;
@@ -84,9 +82,10 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         evaluate(false);
     }
 
-    boolean preview(View view, ElementRule rule) {
-        if (view == null || rule == null) return false;
-        selected = view;
+    boolean preview(Collection<View> expected, ElementRule rule) {
+        if (expected == null || expected.isEmpty() || rule == null) return false;
+        selected = Collections.newSetFromMap(new IdentityHashMap<>());
+        selected.addAll(expected);
         previewRule = rule;
         previewApplied = false;
         refresh(rules);
@@ -95,7 +94,14 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         return false;
     }
 
+    boolean isPreviewing(ElementRule rule) {
+        if (!previewApplied || rule == null || !rule.equals(previewRule) || selected == null) return false;
+        for (View view : selected) if (!visibility.owns(view)) return false;
+        return true;
+    }
+
     void cancelPreview() {
+        previewApplied = false;
         selected = null;
         previewRule = null;
         refresh(rules);
@@ -159,45 +165,23 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
 
     private void reconcile(WindowTree tree, RuleIndex.Plan plan) {
         main.removeCallbacks(retry);
-        long now = SystemClock.uptimeMillis();
-        long deadline = Long.MAX_VALUE;
-        Set<View> wanted = Collections.newSetFromMap(new IdentityHashMap<>());
-        Map<String, Held> next = new HashMap<>();
-        for (Map.Entry<String, Held> entry : held.entrySet()) {
-            if (plan != null && !plan.incomplete().contains(entry.getKey())) continue;
-            Held previous = entry.getValue();
-            View view = previous.view();
-            if (!view.isAttachedToWindow() || view.getRootView() != session.root()) continue;
-            if (previous.retry().incomplete(now, true, visibility.owns(view))
-                    != ObservationRetry.Decision.HOLD_UNTIL_DEADLINE) continue;
-            deadline = Math.min(deadline, previous.retry().deadline());
-            next.put(entry.getKey(), previous);
-            wanted.add(view);
+        WindowEffects.Outcome result = effects.reconcile(plan, index -> tree.view(index), selected,
+                view -> view.isAttachedToWindow() && view.getRootView() == session.root(),
+                SystemClock.uptimeMillis());
+        if (result.deadline() != Long.MAX_VALUE) main.postAtTime(retry, result.deadline());
+        previewApplied = result.previewApplied();
+        if (!previewApplied) {
+            selected = null;
+            previewRule = null;
+            if (!rules.watches(session.ruleKind(), session.host())) dispose();
         }
-        if (deadline != Long.MAX_VALUE) main.postAtTime(retry, deadline);
-        if (plan != null) {
-            plan.targets().forEach((id, index) -> {
-                View view = tree.view(index);
-                wanted.add(view);
-                next.put(id, new Held(view, new ObservationRetry()));
-            });
-        }
-        boolean previewMatches = plan != null && plan.previewTarget() != null
-                && tree.view(plan.previewTarget()) == selected;
-        if (previewMatches) wanted.add(selected);
-        visibility.reconcile(wanted);
-        held.clear();
-        next.forEach((id, value) -> {
-            if (visibility.owns(value.view())) held.put(id, value);
-        });
-        previewApplied = previewMatches && visibility.owns(selected);
     }
 
     void dispose() {
         selected = null;
         previewRule = null;
         previewApplied = false;
-        held.clear();
+        effects.clear();
         main.removeCallbacks(retry);
         main.removeCallbacks(checkContent);
         main.removeCallbacks(dismiss);

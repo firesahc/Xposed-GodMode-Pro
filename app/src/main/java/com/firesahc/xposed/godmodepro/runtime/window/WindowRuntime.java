@@ -40,6 +40,8 @@ public final class WindowRuntime implements WindowRegistry.Events {
     public void start() { registry.start(); }
 
     public void stop() {
+        clearSelection();
+        releaseEvidence();
         listener = null;
         registry.stop();
         excluded.clear();
@@ -68,46 +70,108 @@ public final class WindowRuntime implements WindowRegistry.Events {
         return tree == null ? Collections.emptyList() : tree.elements();
     }
 
-    public String captureWindow(WindowSession session, View evidence) {
-        return session != null && session.canClose() ? encode(session, evidence, true, false) : null;
+    public record Options(Rule.TextCondition text, Rule.TextCondition description,
+                          boolean parent, boolean path, boolean all) {}
+    public record Selection(String draft, int count, String text, String description) {}
+
+    private record Scope(WindowSession session, String draft, View selected, View evidence, Set<View> views) {}
+    private Scope scope;
+    private record Pin(WindowSession session, View view, Rule.ElementSelector marker) {}
+    private Pin pin;
+
+    public boolean pinEvidence(WindowSession session, View view) {
+        WindowTree tree = inspect(session);
+        if (tree == null || !tree.snapshot().complete()) return false;
+        int index = tree.index(view);
+        if (index < 1) return false;
+        try {
+            pin = new Pin(session, view, RuleCapture.marker(tree.snapshot().nodes().get(index)));
+            return true;
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
     }
 
-    public String capture(WindowSession session, View element, boolean matchText) {
-        return element == null ? null : encode(session, element, false, matchText);
+    public void releaseEvidence() { pin = null; }
+
+    private boolean currentEvidence(WindowSession session, View view, WindowTree tree, int index) {
+        return pin != null && pin.session == session && pin.view == view
+                && RuleCapture.sameMarker(tree.snapshot(), index, pin.marker);
     }
+
+    public void clearSelection() { scope = null; }
 
     private WindowTree inspect(WindowSession session) {
         WindowBinding b = bindings.get(session);
         return b == null ? null : b.inspect();
     }
 
-    private String encode(WindowSession session, View selected, boolean whole, boolean matchText) {
+    public String captureWindow(WindowSession session, View evidence) {
+        clearSelection();
+        if (session == null || !session.canClose()) return null;
         WindowTree tree = inspect(session);
         if (tree == null || !packageName.equals(tree.snapshot().packageName())) return null;
         try {
-            int index = tree.index(selected);
-            if (selected != null && index < 1) return null;
-            Rule rule = RuleCapture.create(tree.snapshot(), index, whole, matchText);
-            return rule == null ? null : RuleCodec.encode(rule);
+            int index = tree.index(evidence);
+            if (evidence != null && (index < 1 || pin != null && !currentEvidence(session, evidence, tree, index))) return null;
+            Rule rule = RuleCapture.close(tree.snapshot(), index);
+            if (rule == null) return null;
+            String draft = RuleCodec.encode(rule);
+            scope = new Scope(session, draft, null, evidence, Collections.emptySet());
+            return draft;
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    public Selection select(WindowSession session, View selected, View evidence, Options options) {
+        clearSelection();
+        WindowTree tree = inspect(session);
+        if (tree == null || !tree.snapshot().complete() || !packageName.equals(tree.snapshot().packageName())) return null;
+        int index = tree.index(selected);
+        int marker = tree.index(evidence);
+        if (index < 1 || evidence != null && !currentEvidence(session, evidence, tree, marker)) return null;
+        var node = tree.snapshot().nodes().get(index);
+        try {
+            var result = RuleCapture.select(tree.snapshot(), index, marker, options);
+            String draft = result.rule() == null ? null : RuleCodec.encode(result.rule());
+            if (draft != null) {
+                Set<View> views = Collections.newSetFromMap(new IdentityHashMap<>());
+                for (int target : result.targets()) views.add(tree.view(target));
+                if (views.size() != result.targets().size()) return null;
+                scope = new Scope(session, draft, selected, evidence, views);
+            }
+            return new Selection(draft, result.count(), RuleCapture.available(node.text()),
+                    RuleCapture.available(node.description()));
         } catch (IllegalArgumentException invalid) {
             return null;
         }
     }
 
     public boolean validate(WindowSession session, View element, String draft) {
+        Scope expected = scope;
+        if (expected == null || expected.session != session || expected.selected != element
+                || !expected.draft.equals(draft)) return false;
         WindowTree tree = inspect(session);
-        if (tree == null) return false;
+        if (tree == null || !tree.snapshot().complete()) return false;
         Rule rule = ActiveRules.decode(draft);
-        if (!packageName.equals(rule.packageName()) || rule.closesWindow() != (element == null)) return false;
-        if (rule.closesWindow() && !session.canClose()) return false;
-        return RuleCapture.matches(rule, tree.snapshot(), tree.index(element));
+        if (expected.evidence != null && !RuleCapture.sameMarker(tree.snapshot(), tree.index(expected.evidence),
+                rule.window().contains())) return false;
+        if (rule instanceof Rule.WindowRule) return session.canClose() && RuleCapture.matches(rule, tree.snapshot(), -1);
+        Rule.ElementRule hide = (Rule.ElementRule) rule;
+        if (preview != null && !preview.isPreviewing(hide)) return false;
+        List<Integer> targets = RuleCapture.targets(hide, tree.snapshot());
+        if (targets.size() != expected.views.size()) return false;
+        for (int index : targets) if (!expected.views.contains(tree.view(index))) return false;
+        return scope == expected;
     }
 
     public boolean preview(WindowSession session, View element, String draft) {
         cancelPreview();
         WindowBinding binding = bindings.get(session);
-        if (binding == null || !(ActiveRules.decode(draft) instanceof Rule.ElementRule rule)
-                || !packageName.equals(rule.packageName()) || !binding.preview(element, rule)) return false;
+        if (binding == null || element == null || !validate(session, element, draft)
+                || !(ActiveRules.decode(draft) instanceof Rule.ElementRule rule)
+                || !binding.preview(scope.views, rule)) return false;
         preview = binding;
         return true;
     }
@@ -126,6 +190,8 @@ public final class WindowRuntime implements WindowRegistry.Events {
     }
 
     @Override public void detached(WindowSession session) {
+        if (pin != null && pin.session == session) releaseEvidence();
+        if (scope != null && scope.session == session) clearSelection();
         WindowBinding b = bindings.remove(session);
         if (b != null) {
             if (preview == b) preview = null;

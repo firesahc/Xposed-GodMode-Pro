@@ -18,7 +18,7 @@
             android:orientation="vertical">
             <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:paddingHorizontal="8dp" android:paddingVertical="5dp" android:textColor="@color/panel_hint"
-                android:text="@string/checking_status" android:textSize="13sp" android:maxLines="3" android:ellipsize="end" />
+                android:text="@string/checking_status" android:textSize="13sp" />
             <LinearLayout android:id="@+id/targets" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:orientation="vertical" />
             <LinearLayout android:id="@+id/actions" android:layout_width="match_parent"
@@ -35,14 +35,46 @@
                     <Button style="@style/ToolButton" android:id="@+id/prev" android:text="@string/previous"/>
                     <Button style="@style/ToolButton" android:id="@+id/next" android:text="@string/next"/>
                 </LinearLayout>
-                <Button style="@style/ToolButtonBase" android:id="@+id/matchText" android:text="@string/ignore_text"
-                    android:layout_width="match_parent" android:visibility="gone"
-                    android:maxLines="2" android:ellipsize="end" android:textAllCaps="false"/>
+                <LinearLayout android:id="@+id/filters" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                    <LinearLayout style="@style/ToolRow">
+                        <Button style="@style/ToolButton" android:id="@+id/matchText" android:text="@string/element_text"
+                            android:maxLines="2" android:ellipsize="end" android:textAllCaps="false"/>
+                        <Button style="@style/ToolButton" android:id="@+id/matchDescription" android:text="@string/element_description"
+                            android:maxLines="2" android:ellipsize="end" android:textAllCaps="false"/>
+                    </LinearLayout>
+                    <LinearLayout style="@style/ToolRow">
+                        <Button style="@style/ToolButton" android:id="@+id/matchParentType" android:text="@string/parent_type"/>
+                        <Button style="@style/ToolButton" android:id="@+id/matchPath" android:text="@string/absolute_path"/>
+                        <Button style="@style/ToolButton" android:id="@+id/matchAll" android:text="@string/match_all"/>
+                    </LinearLayout>
+                </LinearLayout>
+                <Button style="@style/ToolButtonBase" android:id="@+id/evidence" android:text="@string/set_evidence"
+                    android:layout_width="match_parent" android:visibility="gone"/>
+                <TextView android:id="@+id/scope" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:paddingHorizontal="8dp" android:textColor="@color/gold" android:textSize="14sp"/>
                 <LinearLayout style="@style/ToolRow">
                     <Button style="@style/ToolButton" android:id="@+id/preview" android:text="@string/preview"/>
                     <Button style="@style/ToolButton" android:id="@+id/undo" android:text="@string/undo"/>
                     <Button style="@style/ToolButton" android:id="@+id/save" android:text="@string/save"
                         android:layout_weight="1.4" android:fontFamily="sans-serif-medium" />
+                </LinearLayout>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/conditionEditor" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                <EditText android:id="@+id/conditionInput" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:minHeight="48dp" android:hint="@string/condition_value" android:inputType="textNoSuggestions"
+                    android:imeOptions="flagNoPersonalizedLearning" android:importantForAutofill="no"
+                    android:maxLength="256" android:textColor="@color/mint" android:textColorHint="@color/panel_hint"/>
+                <LinearLayout style="@style/ToolRow">
+                    <Button style="@style/ToolButton" android:id="@+id/exact" android:text="@string/mode_exact"/>
+                    <Button style="@style/ToolButton" android:id="@+id/contains" android:text="@string/mode_contains"/>
+                    <Button style="@style/ToolButton" android:id="@+id/prefix" android:text="@string/mode_prefix"/>
+                    <Button style="@style/ToolButton" android:id="@+id/suffix" android:text="@string/mode_suffix"/>
+                </LinearLayout>
+                <LinearLayout style="@style/ToolRow">
+                    <Button style="@style/ToolButton" android:id="@+id/ignore" android:text="@string/ignore_condition"/>
+                    <Button style="@style/ToolButton" android:id="@+id/cancelCondition" android:text="@string/cancel_whole"/>
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>

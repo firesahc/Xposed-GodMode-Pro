@@ -7,7 +7,7 @@
     <string name="help_window">拦截弹窗</string>
     <string name="help_window_summary">使用「换窗口」选中弹窗。若无可靠标题，先点选该弹窗特有的控件。点「整窗」高亮预览，核对识别条件后点「拦截整窗」，或点「取消」退出预览。</string>
     <string name="help_element">屏蔽控件</string>
-    <string name="help_element_summary">点「点选」后触摸控件，可用「父级」或「子级」调整选区。点文字条件可切换忽略文字或精确匹配。仅在窗口中唯一命中时才能保存。点「预览」确认效果，点「还原」取消预览，点「保存」提交规则。</string>
+    <string name="help_element_summary">点「点选」后触摸控件，可用「父级」或「子级」调整选区。文字、描述可分别设置匹配方式。可用父类或绝对路径区分同名控件。要用一个控件限定窗口，先将它设为窗口证据，再选要隐藏的控件。默认仅隐藏唯一匹配，选择「全部」后必须预览并核对数量才能保存。点「预览」确认效果，点「还原」取消预览，点「保存」提交规则。</string>
     <string name="help_album">浏览规则相册</string>
     <string name="help_album_summary">在首页横向滑动查看规则。点按图片或文字卡片查看详情，长按可删除单条规则。点按应用名称查看完整列表。在详情页点按截图可全屏查看，双指缩放，放大后可拖动。点按「隐藏标记」查看原图。没有截图的规则显示文字摘要。</string>
     <string name="help_finish">退出编辑</string>

@@ -95,7 +95,8 @@ public class RuleStorageServiceTest {
         assertEquals(RuleCodec.Reason.UNSUPPORTED_VERSION, assertThrows(RuleCodec.Failure.class,
                 () -> new Request(APP, null, null, null).apply(rules, null)).reason());
         assertThrows(RuleCodec.Failure.class, () -> add(dialog("B")).apply(rules, null));
-        var future = new ElementRule(uuid(), APP, first.window(), null,
+        var future = new ElementRule(uuid(), APP, first.window(),
+                new ItemScope(new ElementSelector("List", null, null, null, null, null), null, null),
                 new ElementSelector("Button", "example.target:id/open", null, null, null, null),
                 Cardinality.ALL, Target.ELEMENT);
         assertThrows(IllegalArgumentException.class, () -> add(future));

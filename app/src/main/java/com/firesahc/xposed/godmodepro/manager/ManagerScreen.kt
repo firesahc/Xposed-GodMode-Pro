@@ -209,14 +209,14 @@ private fun Details(entry: Entry, model: ManagerModel) {
         Preference(stringResource(R.string.window_type), kind(entry))
         Preference(stringResource(R.string.host_page), window.host().substringAfter('/'))
         window.owner()?.let { Preference(stringResource(R.string.owner_class), it) }
-        window.title()?.let { Preference(stringResource(R.string.title_match), it.value()) }
-        window.detail()?.let { Preference(stringResource(R.string.detail_match), it.value()) }
+        window.title()?.let { Condition(R.string.title_match, it) }
+        window.detail()?.let { Condition(R.string.detail_match, it) }
         window.contains()?.let {
             Section(stringResource(R.string.window_marker))
             ElementConditions(it)
         }
         if (rule is Rule.ElementRule) {
-            Section(stringResource(R.string.unique_element))
+            Section(stringResource(if (rule.cardinality() == Rule.Cardinality.ALL) R.string.all_elements else R.string.unique_element))
             ElementConditions(rule.element())
         }
         Divider()
@@ -231,7 +231,21 @@ private fun Details(entry: Entry, model: ManagerModel) {
 private fun ElementConditions(selector: Rule.ElementSelector) {
     selector.viewClass()?.let { Preference(stringResource(R.string.element_type), it) }
     selector.resource()?.let { Preference(stringResource(R.string.resource_name), it) }
-    selector.text()?.let { Preference(stringResource(R.string.element_text), it.value()) }
+    selector.text()?.let { Condition(R.string.element_text, it) }
+    selector.description()?.let { Condition(R.string.element_description, it) }
+    selector.parentClass()?.let { Preference(stringResource(R.string.parent_type), it) }
+    selector.path()?.let { Preference(stringResource(R.string.absolute_path), it.joinToString(" / ")) }
+}
+
+@Composable
+private fun Condition(label: Int, condition: Rule.TextCondition) {
+    val mode = when (condition.mode()) {
+        Rule.Mode.EXACT -> R.string.mode_exact
+        Rule.Mode.CONTAINS -> R.string.mode_contains
+        Rule.Mode.PREFIX -> R.string.mode_prefix
+        Rule.Mode.SUFFIX -> R.string.mode_suffix
+    }
+    Preference(stringResource(R.string.condition_label, stringResource(label), stringResource(mode)), condition.value())
 }
 
 @Composable

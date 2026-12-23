@@ -35,4 +35,15 @@
     <string name="finish">返回主进程</string>
     <string name="reset">重设左侧可见</string>
     <string name="cycle">隐藏左侧</string>
+    <string name="matching">组合条件与批量范围</string>
+    <string name="message">消息 %1$d 条</string>
+    <string name="message_description">打开收件箱 %1$d</string>
+    <string name="change_text">消息数 +1</string>
+    <string name="change_description">描述编号 +1</string>
+    <string name="batch_hint">同名按钮共用 ID。左侧父类为 FrameLayout，右侧为 LinearLayout。可在按钮禁用期间预览，变化后尝试保存。</string>
+    <string name="batch_action">标记</string>
+    <string name="resize_batch">10 秒后切换 2 / 3 个</string>
+    <string name="replace_batch">10 秒后等量换新</string>
+    <string name="structure_hint">两块色条均无 ID 和文字。选择左侧绿色条后，插入占位可使原路径失效。</string>
+    <string name="move_swatches">切换左侧占位</string>
 </resources>
