@@ -17,6 +17,10 @@ public final class WindowSession {
     private Object owner;
     private String host = "";
     private boolean closeAttempted;
+    private long bindingRevision;
+
+    public long bindingRevision() { return bindingRevision; }
+    void bindingChanged() { bindingRevision++; }
 
     WindowSession(long id, View root) {
         this.id = id;
@@ -28,16 +32,6 @@ public final class WindowSession {
     public Kind kind() { return kind; }
     public Rule.Kind ruleKind() { return kind == Kind.UNKNOWN ? null : Rule.Kind.valueOf(kind.name()); }
     public String host() { return host; }
-
-    public String label() {
-        String type = switch (kind) {
-            case ACTIVITY -> "页面";
-            case DIALOG -> "对话框";
-            case POPUP -> "弹出窗口";
-            case UNKNOWN -> "其他窗口";
-        };
-        return type + " #" + id;
-    }
 
     boolean identify(Kind source, Object instance, String activity) {
         // A snapshot can discover the root before the semantic show callback does.

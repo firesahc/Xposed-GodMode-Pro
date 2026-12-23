@@ -82,7 +82,7 @@ final class PreviewCapture {
             Canvas canvas = new Canvas(image);
             canvas.scale((float) size.width() / area.width(), (float) size.height() / area.height());
             canvas.translate(-area.left - target.getScrollX(), -area.top - target.getScrollY());
-            // The picker is detached before selection. The outline belongs to the root overlay.
+            // Exclude the selection outline from the saved image.
             Rect bounds = outline.copyBounds();
             try {
                 outline.setBounds(0, 0, 0, 0);

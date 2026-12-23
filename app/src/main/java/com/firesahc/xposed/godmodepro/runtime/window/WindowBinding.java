@@ -34,7 +34,6 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private final WindowSession session;
     private final WindowRegistry registry;
     private final Handler main;
-    private final Set<View> excluded;
     private final VisibilityLedger<View> visibility = new VisibilityLedger<>(access);
     private final Runnable checkContent = () -> {
         contentQueued = false;
@@ -51,19 +50,18 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private long nextScan;
     private RuleIndex rules;
 
-    WindowBinding(WindowSession session, WindowRegistry registry, Set<View> excluded, Handler main,
+    WindowBinding(WindowSession session, WindowRegistry registry, Handler main,
                   java.util.function.Function<View, Integer> itemType) {
         this.itemType = itemType;
         this.session = session;
         this.main = main;
-        this.excluded = excluded;
         this.registry = registry;
     }
 
     WindowTree inspect() {
         if (!registry.contains(session)) return null;
         try {
-            return new WindowTree(session, excluded, visibility, itemType);
+            return new WindowTree(session, visibility, itemType);
         } catch (RuntimeException ignored) {
             return null;
         }

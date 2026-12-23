@@ -2,12 +2,12 @@
     <string name="help_setup">准备工作</string>
     <string name="help_scope">激活模块</string>
     <string name="help_start">打开编辑工具栏</string>
-    <string name="help_start_summary">在首页打开「启用编辑」并允许显示悬浮窗。展开控制中心，进入编辑界面，添加「上帝模式 Pro」磁贴并保存。点按磁贴即可打开工具栏。也可以在设置中开启通知栏入口。进入要编辑的应用，在工具栏中选择对应的进程。</string>
+    <string name="help_start_summary">在首页打开「启用编辑」并允许显示悬浮窗。展开控制中心，进入编辑界面，添加「上帝模式 Pro」磁贴并保存。点按磁贴即可打开工具栏。也可以在设置中开启通知栏入口。工具栏会自动跟随前台应用，无法确定时可手动选择进程，也可点顶栏的「切换」。手动选择后会保留该目标，直到它不再可见或你在「切换」中选择「跟随前台」。</string>
     <string name="help_edit">创建规则</string>
     <string name="help_window">拦截弹窗</string>
-    <string name="help_window_summary">使用「换窗口」选中弹窗。若无可靠标题，先点选该弹窗特有的控件。点「整窗」高亮预览，核对识别条件后点「拦截整窗」，或点「取消」退出预览。</string>
+    <string name="help_window_summary">用「上一窗口」和「下一窗口」切换高亮窗口。点「屏蔽窗口」，核对窗口信息。缺少可靠标题时，在此页点「添加识别特征」，选择弹窗特有的控件并确认。最后点「确认屏蔽」。</string>
     <string name="help_element">屏蔽控件</string>
-    <string name="help_element_summary">点「点选」后触摸控件，可用「父级」或「子级」调整选区。文字、描述可分别设置匹配方式。可用父类或绝对路径区分同名控件。要用一个控件限定窗口，先将它设为窗口证据，再选要隐藏的控件。默认仅隐藏唯一匹配，选择「全部」后必须预览并核对数量才能保存。点「预览」确认效果，点「还原」取消预览，点「保存」提交规则。</string>
+    <string name="help_element_summary">在高亮窗口中点「编辑元素」。拖动滑条快速浏览，点按或长按「上一个」「下一个」调整选区。在「匹配条件」中设置文字、描述、父类和路径，也可添加窗口识别特征。在「作用范围」中可将默认的唯一匹配改为全部匹配。批量隐藏时先点「预览」核对数量，再点「屏蔽」。点「还原」取消预览，点「撤销」撤回本次编辑中保存的规则。</string>
     <string name="help_album">浏览规则相册</string>
     <string name="help_album_summary">在首页横向滑动查看规则。点按图片或文字卡片查看详情，长按可删除单条规则。点按应用名称查看完整列表。在详情页点按截图可全屏查看，双指缩放，放大后可拖动。点按「隐藏标记」查看原图。没有截图的规则显示文字摘要。</string>
     <string name="help_finish">退出编辑</string>

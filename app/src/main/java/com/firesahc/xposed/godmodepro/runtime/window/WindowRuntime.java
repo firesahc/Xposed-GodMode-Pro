@@ -16,14 +16,12 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
-import java.util.WeakHashMap;
 
 /** The target process owns one main-thread runtime for all its windows. */
 public final class WindowRuntime implements WindowRegistry.Events {
     private final WindowRegistry registry;
     private final String packageName;
     private final IdentityHashMap<WindowSession, WindowBinding> bindings = new IdentityHashMap<>();
-    private final Set<View> excluded = Collections.newSetFromMap(new WeakHashMap<>());
     private RuleIndex rules;
     private WindowBinding preview;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -45,16 +43,12 @@ public final class WindowRuntime implements WindowRegistry.Events {
         releaseEvidence();
         listener = null;
         registry.stop();
-        excluded.clear();
         main.removeCallbacksAndMessages(null);
     }
 
     public void setListener(Runnable listener) { this.listener = listener; }
     public List<WindowSession> windows() { return registry.windows(); }
     public void onWindowShown(Object owner) { registry.shown(owner); }
-
-
-    public void exclude(View overlay) { excluded.add(overlay); }
 
     public void setRules(List<String> encodedRules) {
         try {
@@ -65,10 +59,17 @@ public final class WindowRuntime implements WindowRegistry.Events {
         for (WindowBinding b : new ArrayList<>(bindings.values())) b.refresh(rules);
     }
 
-    public List<View> elements(WindowSession session) {
-        WindowBinding binding = bindings.get(session);
-        WindowTree tree = binding == null ? null : binding.inspect();
-        return tree == null ? Collections.emptyList() : tree.elements();
+    public String title(WindowSession session) {
+        WindowTree tree = inspect(session);
+        return tree != null && tree.snapshot().complete() ? tree.snapshot().title() : null;
+    }
+
+    public ElementSequence<View> elements(WindowSession session) {
+        long revision = session.bindingRevision();
+        WindowTree tree = inspect(session);
+        if (tree == null || !tree.snapshot().complete()) return ElementSequence.incomplete(revision);
+        ElementSequence<View> sequence = tree.elements(revision);
+        return session.bindingRevision() == revision ? sequence : ElementSequence.incomplete(revision);
     }
 
     public record Options(Rule.TextCondition text, Rule.TextCondition description,
@@ -99,7 +100,16 @@ public final class WindowRuntime implements WindowRegistry.Events {
         for (WindowBinding b : bindings.values()) b.disableItems();
     }
 
-    public void beforeItemChange(View root) { invalidate(root, true); }
+    public void beforeItemChange(View root) {
+        if (root != null && itemType != null) {
+            // A recycled holder can be rebound before it has a parent. In that case no frozen
+            // slider in this process can prove that its old coordinates still identify the row.
+            View window = root.isAttachedToWindow() ? root.getRootView() : null;
+            for (WindowSession session : bindings.keySet())
+                if (window == null || session.root() == window) session.bindingChanged();
+        }
+        invalidate(root, true);
+    }
     public void hostVisibility(View view) {
         for (WindowBinding b : bindings.values()) if (b.moduleWrite(view)) return;
         invalidate(view, false);
@@ -128,18 +138,14 @@ public final class WindowRuntime implements WindowRegistry.Events {
                 && (evidence == null || pin != null && pin.view == evidence);
     }
 
-    public boolean pinEvidence(WindowSession session, View view) {
-        if (editing.get() != view) return false;
+    public boolean pinEvidence(WindowSession session, View view, Rule.ElementSelector expected) {
+        if (expected == null) return false;
         WindowTree tree = inspect(session);
         if (tree == null || !tree.snapshot().complete()) return false;
         int index = tree.index(view);
-        if (index < 1) return false;
-        try {
-            pin = new Pin(session, view, RuleCapture.marker(tree.snapshot().nodes().get(index)));
-            return true;
-        } catch (IllegalArgumentException invalid) {
-            return false;
-        }
+        if (!RuleCapture.sameMarker(tree.snapshot(), index, expected)) return false;
+        pin = new Pin(session, view, expected);
+        return true;
     }
 
     public void releaseEvidence() { pin = null; }
@@ -163,7 +169,7 @@ public final class WindowRuntime implements WindowRegistry.Events {
         if (tree == null || !packageName.equals(tree.snapshot().packageName())) return null;
         try {
             int index = tree.index(evidence);
-            if (evidence != null && (index < 1 || pin != null && !currentEvidence(session, evidence, tree, index))) return null;
+            if (evidence != null && (index < 1 || !currentEvidence(session, evidence, tree, index))) return null;
             Rule rule = RuleCapture.close(tree.snapshot(), index);
             if (rule == null) return null;
             String draft = RuleCodec.encode(rule);
@@ -251,7 +257,7 @@ public final class WindowRuntime implements WindowRegistry.Events {
 
     @Override public void changed(WindowSession session) {
         WindowBinding b = bindings.computeIfAbsent(session,
-                s -> new WindowBinding(s, registry, excluded, main, itemType));
+                s -> new WindowBinding(s, registry, main, itemType));
         b.refresh(rules);
         signal();
     }

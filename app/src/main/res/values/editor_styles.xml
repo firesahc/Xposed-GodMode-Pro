@@ -1,6 +1,7 @@
 <resources>
     <style name="ToolButtonBase" parent="@android:style/Widget.Material.Button.Borderless">
         <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/bg_editor_button</item>
         <item name="android:minWidth">0dp</item>
         <item name="android:minHeight">48dp</item>
         <item name="android:paddingHorizontal">2dp</item>
@@ -17,5 +18,34 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:orientation">horizontal</item>
         <item name="android:gravity">center_vertical</item>
+    </style>
+    <style name="ToolStack">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+    <style name="ToolNote">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingHorizontal">8dp</item>
+        <item name="android:paddingVertical">4dp</item>
+        <item name="android:textColor">@color/panel_hint</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+    <style name="ToolCounter" parent="ToolNote">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/mint</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+    <style name="ToolStep" parent="ToolButtonBase">
+        <item name="android:layout_width">80dp</item>
+    </style>
+    <style name="ToolCondition" parent="ToolButtonBase">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:maxLines">2</item>
+        <item name="android:ellipsize">end</item>
     </style>
 </resources>

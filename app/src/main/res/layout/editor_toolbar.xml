@@ -3,10 +3,14 @@
     android:orientation="vertical" android:paddingHorizontal="10dp" android:paddingBottom="6dp"
     android:background="@drawable/bg_panel">
     <LinearLayout style="@style/ToolRow">
+        <Button style="@style/ToolButton" android:id="@+id/back" android:text="@string/back"
+            android:layout_weight="0" android:layout_width="52dp" android:visibility="gone"/>
         <TextView android:id="@+id/handle" android:layout_width="0dp" android:layout_height="48dp"
             android:layout_weight="1" android:paddingHorizontal="6dp" android:gravity="center_vertical"
             android:maxLines="1" android:ellipsize="start" android:contentDescription="@string/editor_handle"
             android:textColor="@color/mint" android:fontFamily="sans-serif-medium" android:textSize="15sp" />
+        <Button style="@style/ToolButton" android:id="@+id/chooseProcess" android:text="@string/switch_process"
+            android:layout_weight="0" android:layout_width="52dp" android:visibility="gone"/>
         <Button style="@style/ToolButton" android:id="@+id/collapse" android:text="@string/collapse"
             android:layout_weight="0" android:layout_width="52dp" />
         <Button style="@style/ToolButton" android:id="@+id/exit" android:text="@string/exit"
@@ -16,53 +20,81 @@
         android:layout_height="wrap_content" android:overScrollMode="ifContentScrolls">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical">
-            <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:paddingHorizontal="8dp" android:paddingVertical="5dp" android:textColor="@color/panel_hint"
-                android:text="@string/checking_status" android:textSize="13sp" />
-            <LinearLayout android:id="@+id/targets" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:orientation="vertical" />
-            <LinearLayout android:id="@+id/actions" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                <LinearLayout style="@style/ToolRow">
-                    <Button style="@style/ToolButton" android:id="@+id/switchTarget" android:text="@string/switch_target"/>
-                    <Button style="@style/ToolButton" android:id="@+id/windowNext" android:text="@string/window_next"/>
-                    <Button style="@style/ToolButton" android:id="@+id/pick" android:text="@string/pick"/>
-                    <Button style="@style/ToolButton" android:id="@+id/whole" android:text="@string/whole"/>
+            <TextView android:id="@+id/status" style="@style/ToolNote" android:text="@string/checking_status"
+                android:accessibilityLiveRegion="polite" android:textColor="@color/gold"/>
+            <LinearLayout android:id="@+id/connection" style="@style/ToolRow">
+                <Button style="@style/ToolButton" android:id="@+id/follow" android:text="@string/auto_follow"/>
+                <Button style="@style/ToolButton" android:id="@+id/switchTarget" android:text="@string/manual_target"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/targets" style="@style/ToolStack"/>
+            <LinearLayout android:id="@+id/actions" style="@style/ToolStack" android:visibility="gone">
+                <LinearLayout style="@style/ToolRow" android:id="@+id/windowBar">
+                    <Button style="@style/ToolStep" android:id="@+id/windowPrev" android:text="@string/previous_window"/>
+                    <TextView style="@style/ToolCounter" android:id="@+id/windowPosition"/>
+                    <Button style="@style/ToolStep" android:id="@+id/windowNext" android:text="@string/next_window"/>
                 </LinearLayout>
-                <LinearLayout style="@style/ToolRow">
-                    <Button style="@style/ToolButton" android:id="@+id/parentElement" android:text="@string/parent"/>
-                    <Button style="@style/ToolButton" android:id="@+id/childElement" android:text="@string/child"/>
-                    <Button style="@style/ToolButton" android:id="@+id/prev" android:text="@string/previous"/>
-                    <Button style="@style/ToolButton" android:id="@+id/next" android:text="@string/next"/>
-                </LinearLayout>
-                <LinearLayout android:id="@+id/filters" android:layout_width="match_parent"
-                    android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                <TextView style="@style/ToolNote" android:id="@+id/windowLabel" android:maxLines="3" android:ellipsize="end"/>
+                <LinearLayout style="@style/ToolStack" android:id="@+id/windowPanel">
                     <LinearLayout style="@style/ToolRow">
-                        <Button style="@style/ToolButton" android:id="@+id/matchText" android:text="@string/element_text"
-                            android:maxLines="2" android:ellipsize="end" android:textAllCaps="false"/>
-                        <Button style="@style/ToolButton" android:id="@+id/matchDescription" android:text="@string/element_description"
-                            android:maxLines="2" android:ellipsize="end" android:textAllCaps="false"/>
-                    </LinearLayout>
-                    <LinearLayout style="@style/ToolRow">
-                        <Button style="@style/ToolButton" android:id="@+id/matchParentType" android:text="@string/parent_type"/>
-                        <Button style="@style/ToolButton" android:id="@+id/matchPath" android:text="@string/absolute_path"/>
-                        <Button style="@style/ToolButton" android:id="@+id/matchAll" android:text="@string/match_all"/>
-                    </LinearLayout>
-                    <LinearLayout style="@style/ToolRow" android:id="@+id/itemOptions" android:visibility="gone">
-                        <Button style="@style/ToolButton" android:id="@+id/byItem" android:text="@string/by_item"/>
-                        <Button style="@style/ToolButton" android:id="@+id/matchType" android:text="@string/no_item_type"/>
-                        <Button style="@style/ToolButton" android:id="@+id/itemRoot" android:text="@string/whole_item"/>
+                        <Button style="@style/ToolButton" android:id="@+id/whole" android:text="@string/whole"/>
+                        <Button style="@style/ToolButton" android:id="@+id/enterElements" android:text="@string/enter_elements"/>
                     </LinearLayout>
                 </LinearLayout>
-                <Button style="@style/ToolButtonBase" android:id="@+id/evidence" android:text="@string/set_evidence"
-                    android:layout_width="match_parent" android:visibility="gone"/>
-                <TextView android:id="@+id/scope" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:paddingHorizontal="8dp" android:textColor="@color/gold" android:textSize="14sp"/>
-                <LinearLayout style="@style/ToolRow">
+                <LinearLayout style="@style/ToolStack" android:id="@+id/navigator">
+                    <TextView style="@style/ToolNote" android:id="@+id/elementLabel" android:lines="2" android:ellipsize="end"/>
+                    <LinearLayout style="@style/ToolRow">
+                        <Button style="@style/ToolStep" android:id="@+id/prev" android:text="@string/previous"/>
+                        <TextView style="@style/ToolCounter" android:id="@+id/position"/>
+                        <Button style="@style/ToolStep" android:id="@+id/next" android:text="@string/next"/>
+                    </LinearLayout>
+                    <SeekBar android:id="@+id/slider" android:layout_width="match_parent" android:layout_height="48dp"
+                        android:thumbTint="@color/mint" android:progressTint="@color/mint" android:progressBackgroundTint="@color/panel_hint"
+                        android:contentDescription="@string/slider_description"/>
+                </LinearLayout>
+                <LinearLayout style="@style/ToolRow" android:id="@+id/evidencePanel">
+                    <Button style="@style/ToolButton" android:id="@+id/cancelEvidence" android:text="@string/cancel"/>
+                    <Button style="@style/ToolButton" android:id="@+id/confirmEvidence" android:text="@string/confirm_evidence"/>
+                </LinearLayout>
+                <LinearLayout style="@style/ToolStack" android:id="@+id/elementPanel">
+                    <LinearLayout style="@style/ToolRow">
+                        <Button style="@style/ToolButton" android:id="@+id/conditions" android:text="@string/conditions"/>
+                        <Button style="@style/ToolButton" android:id="@+id/range" android:text="@string/target_range"/>
+                    </LinearLayout>
+                    <LinearLayout style="@style/ToolStack" android:id="@+id/filters" android:visibility="gone">
+                        <Button style="@style/ToolCondition" android:id="@+id/matchText" android:text="@string/element_text"/>
+                        <Button style="@style/ToolCondition" android:id="@+id/matchDescription" android:text="@string/element_description"/>
+                        <LinearLayout style="@style/ToolRow">
+                            <Button style="@style/ToolButton" android:id="@+id/matchParentType" android:text="@string/parent_type"/>
+                            <Button style="@style/ToolButton" android:id="@+id/matchPath" android:text="@string/absolute_path"/>
+                        </LinearLayout>
+                    </LinearLayout>
+                    <LinearLayout style="@style/ToolStack" android:id="@+id/rangePanel" android:visibility="gone">
+                        <LinearLayout style="@style/ToolRow">
+                            <Button style="@style/ToolButton" android:id="@+id/matchUnique" android:text="@string/match_unique"/>
+                            <Button style="@style/ToolButton" android:id="@+id/matchAll" android:text="@string/match_all"/>
+                        </LinearLayout>
+                        <LinearLayout style="@style/ToolRow" android:id="@+id/itemOptions" android:visibility="gone">
+                            <Button style="@style/ToolButton" android:id="@+id/byItem" android:text="@string/by_item"/>
+                            <Button style="@style/ToolButton" android:id="@+id/matchType" android:text="@string/no_item_type"/>
+                            <Button style="@style/ToolButton" android:id="@+id/itemRoot" android:text="@string/whole_item"/>
+                        </LinearLayout>
+                    </LinearLayout>
+                    <TextView android:id="@+id/scope" style="@style/ToolNote" android:textColor="@color/gold"/>
+                </LinearLayout>
+                <LinearLayout style="@style/ToolStack" android:id="@+id/recognition" android:visibility="gone">
+                    <TextView style="@style/ToolNote" android:id="@+id/windowConditions"/>
+                    <TextView style="@style/ToolNote" android:id="@+id/evidenceLabel"/>
+                    <LinearLayout style="@style/ToolRow">
+                        <Button style="@style/ToolButton" android:id="@+id/beginEvidence" android:text="@string/set_evidence"/>
+                        <Button style="@style/ToolButton" android:id="@+id/clearEvidence" android:text="@string/unset_evidence"/>
+                    </LinearLayout>
+                </LinearLayout>
+                <TextView android:id="@+id/wholeHint" style="@style/ToolNote" android:text="@string/whole_hint"/>
+                <LinearLayout style="@style/ToolRow" android:id="@+id/footer">
                     <Button style="@style/ToolButton" android:id="@+id/preview" android:text="@string/preview"/>
                     <Button style="@style/ToolButton" android:id="@+id/undo" android:text="@string/undo"/>
-                    <Button style="@style/ToolButton" android:id="@+id/save" android:text="@string/save"
-                        android:layout_weight="1.4" android:fontFamily="sans-serif-medium" />
+                    <Button style="@style/ToolButton" android:id="@+id/save" android:text="@string/block_element"
+                        android:layout_weight="1.2" android:fontFamily="sans-serif-medium"/>
                 </LinearLayout>
             </LinearLayout>
             <LinearLayout android:id="@+id/conditionEditor" android:layout_width="match_parent"
@@ -79,7 +111,7 @@
                 </LinearLayout>
                 <LinearLayout style="@style/ToolRow">
                     <Button style="@style/ToolButton" android:id="@+id/ignore" android:text="@string/ignore_condition"/>
-                    <Button style="@style/ToolButton" android:id="@+id/cancelCondition" android:text="@string/cancel_whole"/>
+                    <Button style="@style/ToolButton" android:id="@+id/cancelCondition" android:text="@string/cancel"/>
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>

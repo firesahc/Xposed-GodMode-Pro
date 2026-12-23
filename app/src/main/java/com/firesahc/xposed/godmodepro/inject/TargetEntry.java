@@ -165,9 +165,6 @@ final class TargetEntry extends ITarget.Stub {
                     answer.putString("rule", rule);
                     if (rule != null && PreviewPixels.CAPTURE.equals(action))
                         PreviewPixels.put(answer, editor.takePreview());
-                } else if ("reset".equals(action)) {
-                    editor.reset();
-                    answer = editor.command("status");
                 } else if (PreviewPixels.PREVIEW.equals(action)) {
                     answer = editor.command("preview", true);
                 } else answer = editor.command(action);

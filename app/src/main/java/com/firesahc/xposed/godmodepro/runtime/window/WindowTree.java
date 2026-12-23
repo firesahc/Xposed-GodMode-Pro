@@ -15,14 +15,13 @@ import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot.State;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 /** Maps one observation's indices back to local views. Never retained across evaluations. */
 final class WindowTree {
     private final List<View> views = new ArrayList<>();
     private final WindowSnapshot snapshot;
 
-    WindowTree(WindowSession session, Set<View> excluded, VisibilityLedger<View> visibility,
+    WindowTree(WindowSession session, VisibilityLedger<View> visibility,
                java.util.function.Function<View, Integer> itemType) {
         String host = session.host();
         int slash = host.indexOf('/');
@@ -40,7 +39,6 @@ final class WindowTree {
             private boolean headingSeen;
 
             @Override public State state(View v) {
-                if (excluded.contains(v)) return State.OVERLAY;
                 if (!v.isAttachedToWindow()) return State.DETACHED;
                 if (v instanceof EditText || v.onCheckIsTextEditor()
                         || v instanceof TextView label && password(label)) return State.SENSITIVE;
@@ -113,7 +111,18 @@ final class WindowTree {
         for (int i = 1; i < snapshot.nodes().size(); i++) if (views.get(i) == view) return i;
         return -1;
     }
-    List<View> elements() {
-        return snapshot.complete() ? views.subList(1, views.size()) : List.of();
+    ElementSequence<View> elements(long revision) {
+        ElementSequence<View> sequence = new ElementSequence<>(revision, snapshot.title());
+        android.graphics.Rect visible = new android.graphics.Rect();
+        boolean[] shown = new boolean[views.size()];
+        for (int i = 0; i < views.size(); i++) {
+            View view = views.get(i);
+            var node = snapshot.nodes().get(i);
+            shown[i] = (i == 0 || shown[node.parentIndex()])
+                    && view.getVisibility() == View.VISIBLE && view.getAlpha() > 0;
+            if (i > 0 && shown[i] && view.getGlobalVisibleRect(visible) && !visible.isEmpty())
+                sequence.add(view, views.get(node.parentIndex()), node);
+        }
+        return sequence;
     }
 }

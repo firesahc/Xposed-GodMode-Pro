@@ -1,0 +1,40 @@
+package com.firesahc.xposed.godmodepro.manager.overlay;
+
+import java.util.ArrayDeque;
+
+/** Main-thread queue. Only the current command is submitted to the IPC worker. */
+final class EditorCommands {
+    private final ArrayDeque<String> pending = new ArrayDeque<>();
+    private volatile long session;
+
+    // A manual choice in split screen survives polls until release or loss of visibility.
+    static String heartbeat(boolean choosing, boolean manual, boolean connected, boolean editing, boolean dragging) {
+        if (choosing) return "targets";
+        return connected && (manual || editing || dragging) ? "status" : "follow";
+    }
+
+    long session() { return session; }
+
+    void invalidate() {
+        session++;
+        pending.clear();
+    }
+
+    void offer(String action) {
+        // A finger can cross hundreds of positions during one round trip. Do not
+        // discard a release, a discrete step, or any command between gestures.
+        String last = pending.peekLast();
+        if (last != null && last.startsWith("seek:")
+                && (action.startsWith("seek:") || action.startsWith("finish:"))) {
+            pending.removeLast();
+        }
+        pending.addLast(action);
+    }
+
+    boolean hasBarrier() {
+        String last = pending.peekLast();
+        return last != null && !last.startsWith("seek:");
+    }
+
+    String poll() { return pending.pollFirst(); }
+}

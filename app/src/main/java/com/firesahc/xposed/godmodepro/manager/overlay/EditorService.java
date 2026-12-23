@@ -28,7 +28,7 @@ import com.firesahc.xposed.godmodepro.ipc.ControlClient;
 import com.firesahc.xposed.godmodepro.manager.MainActivity;
 import com.firesahc.xposed.godmodepro.manager.tile.EditorTileService;
 
-import java.util.ArrayList;
+import java.util.Objects;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -41,18 +41,18 @@ public final class EditorService extends Service {
     private static final String GENERATION = "generation";
     private static final long POLL_MS = 1_000;
     private static final long STALL_MS = 6_000;
-    private static final long PICK_TIMEOUT_MS = 30_000;
     private static volatile boolean running;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private ControlClient client; // serial worker only
     private EditorWindow window;
     private String target;
-    private int revision;
+    private boolean choosing;
+    private boolean manual;
+    private final EditorCommands commands = new EditorCommands();
     private long pendingSince;
-    private long lastTouch;
     private volatile boolean ending;
-    private final List<Future<?>> jobs = new ArrayList<>();
+    private Future<?> job;
     private long generation;
     // Toolbar sessions can change without the master permission generation changing.
     private final String stopAction = "stop." + UUID.randomUUID();
@@ -120,10 +120,9 @@ public final class EditorService extends Service {
                 window.show();
                 running = true;
                 refreshTile(this);
-                lastTouch = SystemClock.elapsedRealtime();
                 updateShortcut(this);
                 // The overlay becomes attached on the next window traversal.
-                query("targets");
+                poll();
                 main.postDelayed(pulse, POLL_MS);
             } catch (RuntimeException denied) {
                 finish(R.string.access_error);
@@ -212,81 +211,137 @@ public final class EditorService extends Service {
                 finish(R.string.safety_stop);
                 return;
             }
-            if (window.intercepting() && now - lastTouch > PICK_TIMEOUT_MS) {
-                finish(R.string.notice_too_long);
-                return;
-            }
-            if (pendingSince == 0) query(target == null ? "targets" : "status");
+            if (pendingSince == 0) poll();
             main.postDelayed(this, POLL_MS);
         }
     };
 
-    void choose(String id) {
+    private void poll() {
+        // The overlay's own IME can temporarily take focus from the application.
+        // Keep the grant alive, without replacing a draft or the user's slider position.
+        dispatch(EditorCommands.heartbeat(choosing, manual, target != null, window.editing(), window.draggingSlider()));
+    }
+
+    void follow() { switchTo(null, false); }
+
+    void choose(String id) { switchTo(id, id == null); }
+
+    private void switchTo(String id, boolean list) {
+        if (ending) return;
+        commands.invalidate();
         target = id;
-        runCommand(id == null ? "release" : "select");
+        choosing = list;
+        manual = id != null;
+        window.busy();
+        enqueue(list ? "targets" : manual ? "select" : "follow");
     }
 
     void runCommand(String action) {
-        if (ending) return;
-        lastTouch = SystemClock.elapsedRealtime();
-        window.busy();
-        query(action);
+        if (ending || target == null || choosing) return;
+        if (!action.startsWith("seek:")) window.busy();
+        enqueue(action);
     }
 
-    // Invalidate poll results on every user interaction, including before a target switch.
-    private void query(String action) {
-        int ticket = ++revision;
+    private void enqueue(String action) {
+        if (pendingSince != 0) commands.offer(action);
+        else dispatch(action);
+    }
+
+    private record Reply(String id, Bundle state, List<String> options) {}
+
+    // All client and binder access stays on the serial worker. Never replay a gesture
+    // against a replacement process, even when its package and PID are identical.
+    private Reply request(String action, String id, long session) throws Exception {
+        if (client == null) client = new ControlClient(getApplicationContext());
+        if ("targets".equals(action)) {
+            client.release();
+            return new Reply(null, null, client.visibleTargets());
+        }
+        if ("release".equals(action)) {
+            client.release();
+            return new Reply(null, null, null);
+        }
+        Bundle state;
+        if ("follow".equals(action)) {
+            String candidate = client.foreground();
+            if (commands.session() != session) return null;
+            if (candidate == null) return new Reply(null, null, null);
+            id = candidate;
+            state = client.follow(id);
+        } else if ("select".equals(action)) state = client.select(id);
+        else state = client.command(action);
+        if (state == null || !state.containsKey("page"))
+            throw new IllegalStateException("Unsupported editor protocol");
+        return new Reply(id, state, null);
+    }
+
+    private void dispatch(String action) {
+        long session = commands.session();
         String id = target;
         pendingSince = SystemClock.elapsedRealtime();
-        jobs.removeIf(Future::isDone);
-        jobs.add(io.submit(() -> {
-            if (ending || !access(this).current(generation)) return;
+        job = io.submit(() -> {
+            Reply result = null;
             try {
-                if (client == null) client = new ControlClient(getApplicationContext());
-                if ("release".equals(action)) client.release();
-                if (id == null) {
-                    List<String> options = client.targets();
-                    main.post(() -> {
-                        if (ticket != revision) return;
-                        pendingSince = 0;
-                        window.showTargets(options);
-                    });
-                } else {
-                    Bundle result = "select".equals(action) ? client.select(id) : client.command(action);
-                    if (result == null) throw new IllegalStateException("No target state");
-                    main.post(() -> {
-                        if (ticket != revision) return;
-                        pendingSince = 0;
-                        window.render(id, result);
-                    });
-                }
+                if (!ending && commands.session() == session && access(this).current(generation))
+                    result = request(action, id, session);
             } catch (Exception disconnected) {
-                main.post(() -> {
-                    if (ticket != revision) return;
-                    pendingSince = 0;
-                    if (id == null && "targets".equals(action)) window.noConnection();
-                    else finish(R.string.safety_stop);
-                });
+                if (client != null) client.close();
+                client = null;
             }
-        }));
+            Reply reply = result;
+            main.post(() -> complete(session, action, reply));
+        });
+    }
+
+    private void complete(long session, String action, Reply reply) {
+        if (ending) return;
+        pendingSince = 0;
+        if (session == commands.session()) {
+            if (reply == null) {
+                commands.invalidate();
+                target = null;
+                manual = choosing = false;
+                window.noConnection();
+            } else if (reply.options != null) {
+                window.showTargets(reply.options);
+            } else if (reply.id == null && target != null && window.editing()) {
+                // Input may have started while foreground() was already in flight.
+                commands.offer("status");
+            } else {
+                boolean changed = !Objects.equals(reply.id, target);
+                if (changed) {
+                    commands.invalidate();
+                    target = reply.id;
+                    manual = false;
+                    if (target == null) commands.offer("release");
+                }
+                boolean heartbeat = "status".equals(action) || "follow".equals(action);
+                if (target == null) window.waiting();
+                else if (!commands.hasBarrier() && (changed || !heartbeat
+                        || (!window.draggingSlider() && !window.editing()))) {
+                    window.render(target, reply.state);
+                }
+            }
+        }
+        String next = commands.poll();
+        if (next != null) dispatch(next);
     }
 
     void finish(int reason) {
         if (ending) return;
         ending = true;
-        revision++;
+        commands.invalidate();
         if (reason != 0) Toast.makeText(this, reason, Toast.LENGTH_SHORT).show();
         stopSelf();
     }
 
     @Override public void onDestroy() {
         ending = true;
-        revision++;
+        commands.invalidate();
         running = false;
         main.removeCallbacksAndMessages(null);
         // Interrupt outstanding IPC waits, then release the grant on the same serial worker.
-        for (Future<?> job : jobs) job.cancel(true);
-        jobs.clear();
+        if (job != null) job.cancel(true);
         io.execute(() -> { if (client != null) client.close(); });
         io.shutdown();
         if (window != null) window.close();

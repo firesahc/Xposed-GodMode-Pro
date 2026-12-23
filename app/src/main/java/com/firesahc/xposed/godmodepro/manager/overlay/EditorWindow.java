@@ -2,8 +2,10 @@ package com.firesahc.xposed.godmodepro.manager.overlay;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
+import android.graphics.drawable.Drawable;
 import android.hardware.display.DisplayManager;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -16,13 +18,16 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.TextView;
 
 import com.firesahc.xposed.godmodepro.R;
 import com.firesahc.xposed.godmodepro.databinding.EditorToolbarBinding;
 
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import static android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
 
@@ -35,8 +40,12 @@ final class EditorWindow implements DisplayManager.DisplayListener {
     private final WindowManager.LayoutParams params;
     private final EditorToolbarBinding ui;
     private final Point origin = new Point();
+    private final ExecutorService labels = Executors.newSingleThreadExecutor();
     private List<String> options;
-    private boolean intercepting;
+    private final ElementNavigator navigator;
+    private String target;
+    private String page;
+    private View expanded;
     private boolean closed;
     private String editing;
     private Bundle latest;
@@ -59,6 +68,7 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         params.setFitInsetsTypes(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
         params.setTitle("GodMode Pro");
         ui = EditorToolbarBinding.inflate(LayoutInflater.from(context));
+        navigator = new ElementNavigator(ui, service::runCommand);
         bind();
     }
 
@@ -72,26 +82,48 @@ final class EditorWindow implements DisplayManager.DisplayListener {
             boolean collapse = ui.body.getVisibility() == View.VISIBLE;
             ui.body.setVisibility(collapse ? View.GONE : View.VISIBLE);
             ui.collapse.setText(collapse ? R.string.expand : R.string.collapse);
-            if (collapse && intercepting) service.runCommand("pick");
+            show(ui.back, !collapse && page != null && !"windows".equals(page));
+            show(ui.chooseProcess, !collapse && "windows".equals(page));
+            if (latest != null) {
+                navigator.cancel();
+                service.runCommand(collapse ? "collapse" : "expand");
+            }
         });
+        ui.chooseProcess.setOnClickListener(v -> service.choose(null));
         ui.switchTarget.setOnClickListener(v -> service.choose(null));
+        ui.follow.setOnClickListener(v -> service.follow());
+        ui.windowPrev.setOnClickListener(v -> service.runCommand("windowPrev"));
         ui.windowNext.setOnClickListener(v -> service.runCommand("windowNext"));
-        ui.pick.setOnClickListener(v -> service.runCommand("pick"));
         ui.whole.setOnClickListener(v -> service.runCommand("whole"));
-        ui.prev.setOnClickListener(v -> service.runCommand("prev"));
-        ui.next.setOnClickListener(v -> service.runCommand("next"));
-        ui.parentElement.setOnClickListener(v -> service.runCommand("parent"));
-        ui.childElement.setOnClickListener(v -> service.runCommand("child"));
+        ui.enterElements.setOnClickListener(v -> service.runCommand("enterElements"));
+        ui.back.setOnClickListener(v -> {
+            if (editing()) closeInput();
+            else if (expanded != null) expand(null);
+            else service.runCommand("evidence".equals(page) ? "cancelEvidence" : "back");
+        });
+        ui.beginEvidence.setOnClickListener(v -> service.runCommand("beginEvidence"));
+        ui.clearEvidence.setOnClickListener(v -> service.runCommand("clearEvidence"));
+        ui.confirmEvidence.setOnClickListener(v -> service.runCommand("confirmEvidence:"
+                + latest.getLong("version") + ":" + latest.getInt("position")));
+        ui.cancelEvidence.setOnClickListener(v -> service.runCommand("cancelEvidence"));
+        ui.conditions.setOnClickListener(v -> expand(ui.filters));
+        ui.range.setOnClickListener(v -> expand(ui.rangePanel));
+        ui.enterElements.setSelected(true);
+        ui.confirmEvidence.setSelected(true);
         ui.preview.setOnClickListener(v -> service.runCommand("preview"));
         ui.matchText.setOnClickListener(v -> openInput("text"));
         ui.matchDescription.setOnClickListener(v -> openInput("description"));
         ui.matchParentType.setOnClickListener(v -> service.runCommand("condition:parent"));
         ui.matchPath.setOnClickListener(v -> service.runCommand("condition:path"));
-        ui.matchAll.setOnClickListener(v -> service.runCommand("condition:all"));
+        ui.matchUnique.setOnClickListener(v -> {
+            if (latest.getBoolean("all")) service.runCommand("condition:all");
+        });
+        ui.matchAll.setOnClickListener(v -> {
+            if (!latest.getBoolean("all")) service.runCommand("condition:all");
+        });
         ui.byItem.setOnClickListener(v -> service.runCommand("condition:item"));
         ui.itemRoot.setOnClickListener(v -> service.runCommand("condition:itemRoot"));
         ui.matchType.setOnClickListener(v -> service.runCommand("condition:matchType"));
-        ui.evidence.setOnClickListener(v -> service.runCommand("evidence"));
         ui.cancelCondition.setOnClickListener(v -> closeInput());
         ui.ignore.setOnClickListener(v -> apply("IGNORE"));
         ui.exact.setOnClickListener(v -> apply("EXACT"));
@@ -101,6 +133,19 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.undo.setOnClickListener(v -> service.runCommand("undo"));
         ui.save.setSelected(true);
         ui.save.setOnClickListener(v -> service.runCommand("save"));
+    }
+
+    private static void show(View view, boolean shown) {
+        view.setVisibility(shown ? View.VISIBLE : View.GONE);
+    }
+
+    private void expand(View panel) {
+        expanded = panel == expanded ? null : panel;
+        show(ui.filters, expanded == ui.filters);
+        show(ui.rangePanel, expanded == ui.rangePanel);
+        show(ui.recognition, "whole".equals(page) || expanded == ui.filters);
+        ui.conditions.setSelected(expanded == ui.filters);
+        ui.range.setSelected(expanded == ui.rangePanel);
     }
 
     private void openInput(String key) {
@@ -152,7 +197,7 @@ final class EditorWindow implements DisplayManager.DisplayListener {
             default -> latest.getString(key) == null ? R.string.condition_unavailable : R.string.condition_ignored;
         };
         button.setSelected(!mode.isEmpty());
-        button.setEnabled(!latest.getBoolean("previewing") && (!mode.isEmpty() || latest.getString(key) != null));
+        button.setEnabled(button.isEnabled() && (!mode.isEmpty() || latest.getString(key) != null));
         button.setText(mode.isEmpty()
                 ? context.getString(R.string.condition_label, context.getString(label), context.getString(description))
                 : context.getString(R.string.condition_active, context.getString(label), context.getString(description),
@@ -174,7 +219,9 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         return ui.getRoot().isAttachedToWindow() && ui.getRoot().getWindowVisibility() == View.VISIBLE;
     }
 
-    boolean intercepting() { return intercepting; }
+    boolean collapsed() { return ui.body.getVisibility() != View.VISIBLE; }
+    boolean editing() { return editing != null; }
+    boolean draggingSlider() { return navigator.tracking(); }
 
     private void measureDisplay() {
         var metrics = wm.getCurrentWindowMetrics();
@@ -182,7 +229,7 @@ final class EditorWindow implements DisplayManager.DisplayListener {
                 WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
         maxWidth = Math.max(1, metrics.getBounds().width() - bars.left - bars.right);
         maxHeight = Math.max(1, metrics.getBounds().height() - bars.top - bars.bottom);
-        params.width = Math.min(maxWidth, Math.round(context.getResources().getDisplayMetrics().density * 300));
+        params.width = Math.min(maxWidth, Math.round(context.getResources().getDisplayMetrics().density * 336));
     }
 
     private boolean drag(MotionEvent event) {
@@ -223,8 +270,12 @@ final class EditorWindow implements DisplayManager.DisplayListener {
     }
 
     void busy() {
+        ui.back.setEnabled(false);
+        ui.chooseProcess.setEnabled(false);
         enable(ui.actions, false);
         enable(ui.targets, false);
+        enable(ui.connection, false);
+        ui.chooseProcess.setEnabled(false);
     }
 
     private static void enable(ViewGroup group, boolean enabled) {
@@ -235,19 +286,34 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         }
     }
 
-    void noConnection() {
-        showTargets(java.util.Collections.emptyList());
-        ui.status.setText(R.string.disconnected_hint);
+    void noConnection() { disconnected(R.string.disconnected_hint, false); }
+
+    void waiting() { disconnected(R.string.waiting_hint, false); }
+
+    private void disconnected(int hint, boolean manual) {
+        closeInput();
+        navigator.cancel();
+        latest = null;
+        target = null;
+        page = null;
+        ui.handle.setTag(null);
+        ui.handle.setCompoundDrawablesRelative(null, null, null, null);
+        ui.handle.setText(context.getString(R.string.drag,
+                context.getString(manual ? R.string.choose_target : R.string.waiting_target)));
+        ui.status.setText(hint);
+        show(ui.status, true);
+        show(ui.connection, true);
+        show(ui.back, false);
+        show(ui.chooseProcess, false);
+        enable(ui.connection, true);
+        show(ui.follow, manual);
+        show(ui.switchTarget, !manual);
+        show(ui.targets, manual);
+        show(ui.actions, false);
     }
 
     void showTargets(List<String> ids) {
-        closeInput();
-        latest = null;
-        intercepting = false;
-        ui.handle.setText(context.getString(R.string.drag, context.getString(R.string.choose_target)));
-        ui.status.setText(ids.isEmpty() ? R.string.empty_targets : R.string.selection_hint);
-        ui.targets.setVisibility(View.VISIBLE);
-        ui.actions.setVisibility(View.GONE);
+        disconnected(ids.isEmpty() ? R.string.empty_targets : R.string.selection_hint, true);
         if (ids.equals(options)) {
             enable(ui.targets, true);
             return;
@@ -259,40 +325,162 @@ final class EditorWindow implements DisplayManager.DisplayListener {
             item.setTextColor(context.getColor(R.color.mint));
             item.setTextSize(14);
             item.setAllCaps(false);
-            int separator = id.lastIndexOf(':');
-            item.setText(separator > 0 ? context.getString(R.string.target_process,
-                    id.substring(0, separator), id.substring(separator + 1)) : id);
+            showApp(item, id);
             item.setOnClickListener(v -> service.choose(id));
             ui.targets.addView(item);
         }
     }
 
-    void render(String target, Bundle state) {
-        ui.handle.setText(context.getString(R.string.drag, target));
-        ui.targets.setVisibility(View.GONE);
+    private void showApp(TextView view, String id) {
+        int separator = id.lastIndexOf(':');
+        String name = separator > 0 ? id.substring(0, separator) : id;
+        view.setTag(id);
+        view.setCompoundDrawablesRelative(null, null, null, null);
+        view.setText(appLabel(view, id, name));
+        labels.execute(() -> {
+            try {
+                var pm = context.getPackageManager();
+                var info = pm.getApplicationInfo(name, 0);
+                String label = info.loadLabel(pm).toString().trim();
+                Drawable icon = info.loadIcon(pm);
+                ui.getRoot().post(() -> {
+                    if (closed || !id.equals(view.getTag())) return;
+                    view.setText(appLabel(view, id, label.isEmpty() ? name : label));
+                    if (icon != null) {
+                        int size = Math.round(context.getResources().getDisplayMetrics().density * 24);
+                        icon.setBounds(0, 0, size, size);
+                        view.setCompoundDrawablePadding(size / 3);
+                        view.setCompoundDrawablesRelative(icon, null, null, null);
+                    }
+                });
+            } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
+                // Package visibility can prevent resolving the target. Keep the package name.
+            }
+        });
+    }
+
+    private String appLabel(TextView view, String id, String label) {
+        if (view == ui.handle) return context.getString(R.string.drag, label);
+        int separator = id.lastIndexOf(':');
+        return separator > 0 ? context.getString(R.string.target_process, label, id.substring(separator + 1)) : label;
+    }
+
+    void render(String id, Bundle state) {
+        String next = state.getString("page", "");
+        boolean windows = "windows".equals(next);
+        boolean elements = "elements".equals(next);
+        boolean evidence = "evidence".equals(next);
+        boolean whole = "whole".equals(next);
+        if (!windows && !elements && !evidence && !whole) {
+            service.finish(R.string.safety_stop);
+            return;
+        }
+        if (navigator.tracking() && next.equals(page) && id.equals(target)
+                && latest != null && latest.getLong("version") == state.getLong("version")) {
+            // Keep the controls stationary and preserve the touch stream during live browsing.
+            ui.elementLabel.setText(state.getString("element"));
+            ui.save.setEnabled(false);
+            ui.preview.setEnabled(false);
+            ui.confirmEvidence.setEnabled(false);
+            ui.undo.setEnabled(false);
+            enable(ui.elementPanel, false);
+            enable(ui.recognition, false);
+            return;
+        }
+        boolean reconnected = !id.equals(target);
+        if (reconnected) showApp(ui.handle, id);
+        if (!next.equals(page) || reconnected) {
+            closeInput();
+            navigator.cancel();
+            expand(null);
+            ui.body.scrollTo(0, 0);
+        }
+        page = next;
+        target = id;
         latest = state;
-        boolean editable = state.getBoolean("editable");
+        boolean editable = elements && state.getBoolean("editable");
         if (!editable) closeInput();
-        ui.actions.setVisibility(editing == null ? View.VISIBLE : View.GONE);
-        enable(ui.actions, true);
-        intercepting = state.getBoolean("picking");
         boolean preview = state.getBoolean("previewing");
-        boolean whole = state.getBoolean("whole");
-        ui.pick.setSelected(intercepting);
-        ui.pick.setText(intercepting ? R.string.cancel_pick : R.string.pick);
+        boolean browsing = state.getBoolean("browsing");
+        boolean hasWindow = state.getInt("windowCount") > 0;
+        show(ui.targets, false);
+        show(ui.connection, false);
+        show(ui.chooseProcess, windows && !collapsed());
+        ui.chooseProcess.setEnabled(true);
+        show(ui.actions, !editing());
+        enable(ui.actions, true);
+        String message = state.getString("message");
+        ui.status.setText(message);
+        show(ui.status, !TextUtils.isEmpty(message));
+        show(ui.windowBar, windows && state.getInt("windowCount") > 1);
+        show(ui.windowPanel, windows && hasWindow);
+        show(ui.windowLabel, hasWindow);
+        show(ui.navigator, elements || evidence);
+        show(ui.evidencePanel, evidence);
+        show(ui.elementPanel, elements);
+        show(ui.wholeHint, whole && TextUtils.isEmpty(message));
+        ui.wholeHint.setText(state.getBoolean("canSave") ? R.string.whole_hint : R.string.window_required);
+        show(ui.footer, !evidence && (!windows || state.getBoolean("canUndo")));
+        show(ui.recognition, whole || elements && expanded == ui.filters);
+        enable(ui.recognition, !preview && !browsing);
+        ui.save.setText(whole ? R.string.save_window : R.string.block_element);
+        show(ui.back, !windows && !collapsed());
+        ui.back.setEnabled(!browsing);
+        show(ui.undo, !whole);
+        show(ui.preview, elements);
+        show(ui.save, elements || whole);
+        renderWindow(state, windows, evidence);
+        ui.confirmEvidence.setEnabled(!browsing && state.getBoolean("canConfirmEvidence"));
+        ui.elementLabel.setText(state.getString("element"));
+        navigator.render(state, (elements || evidence) && !preview && !browsing);
+        renderConditions(state, editable && !preview && !browsing);
         ui.preview.setSelected(preview);
         ui.preview.setText(preview ? R.string.revert : R.string.preview);
-        ui.whole.setSelected(whole);
-        ui.whole.setEnabled(!intercepting);
-        ui.whole.setText(whole ? R.string.cancel_whole : R.string.whole);
-        ui.filters.setVisibility(editable ? View.VISIBLE : View.GONE);
-        enable(ui.filters, !preview);
+        ui.preview.setEnabled(!browsing && (preview || state.getBoolean("canPreview")));
+        ui.save.setEnabled(!browsing && state.getBoolean("canSave"));
+        ui.undo.setEnabled(!browsing && state.getBoolean("canUndo"));
+        if (reconnected && collapsed()) service.runCommand("collapse");
+    }
+
+    private void renderWindow(Bundle state, boolean windows, boolean evidence) {
+        ui.windowPrev.setEnabled(state.getInt("windowIndex") > 0);
+        ui.windowNext.setEnabled(state.getInt("windowIndex") + 1 < state.getInt("windowCount"));
+        String kind = context.getString(switch (state.getString("windowKind", "")) {
+            case "DIALOG" -> R.string.dialog_kind;
+            case "POPUP" -> R.string.popup_kind;
+            default -> R.string.page_kind;
+        });
+        ui.windowPosition.setText(context.getString(R.string.window_index, kind,
+                state.getInt("windowIndex") + 1, state.getInt("windowCount")));
+        String title = state.getString("windowTitle");
+        String label = TextUtils.isEmpty(title) ? context.getString(R.string.window_unnamed) : title;
+        if (evidence) label = context.getString(R.string.choose_evidence);
+        else if (!windows || state.getInt("windowCount") == 1) label = context.getString(R.string.condition_label, kind, label);
+        ui.windowLabel.setText(label);
+        String host = state.getString("host", "");
+        String match = state.getString("matchedTitle");
+        String conditions = context.getString(R.string.window_host, host.substring(host.lastIndexOf('/') + 1));
+        if (match != null) conditions += "\n" + context.getString(R.string.matched_title, match);
+        ui.windowConditions.setText(conditions);
+        boolean pinned = state.getBoolean("evidence");
+        show(ui.evidenceLabel, pinned);
+        ui.evidenceLabel.setText(context.getString(R.string.evidence_summary, state.getString("evidenceLabel", "")));
+        ui.beginEvidence.setText(pinned ? R.string.change_evidence : R.string.set_evidence);
+        show(ui.clearEvidence, pinned);
+        ui.whole.setEnabled(state.getBoolean("canClose"));
+    }
+
+    private void renderConditions(Bundle state, boolean enabled) {
+        ui.conditions.setEnabled(enabled);
+        ui.range.setEnabled(enabled);
+        enable(ui.filters, enabled);
+        enable(ui.rangePanel, enabled);
         boolean item = state.getBoolean("item");
         ui.itemOptions.setVisibility(state.getBoolean("itemAvailable") ? View.VISIBLE : View.GONE);
         ui.byItem.setSelected(item);
-        ui.itemRoot.setEnabled(item && !preview);
+        ui.itemRoot.setEnabled(enabled && item);
         ui.itemRoot.setSelected(state.getBoolean("itemRoot"));
-        ui.matchType.setEnabled(item && !preview && state.containsKey("viewType"));
+        ui.matchType.setEnabled(enabled && item && state.containsKey("viewType"));
         ui.matchType.setSelected(state.getBoolean("matchType"));
         ui.matchType.setText(state.containsKey("viewType")
                 ? context.getString(R.string.match_item_type, state.getInt("viewType"))
@@ -300,30 +488,17 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.matchPath.setText(item ? R.string.relative_path : R.string.absolute_path);
         ui.matchParentType.setSelected(state.getBoolean("parent"));
         ui.matchPath.setSelected(state.getBoolean("path"));
+        ui.matchUnique.setSelected(!state.getBoolean("all"));
         ui.matchAll.setSelected(state.getBoolean("all"));
         showCondition(ui.matchText, "text", R.string.element_text);
         showCondition(ui.matchDescription, "description", R.string.element_description);
-        boolean evidence = state.getBoolean("evidence");
-        ui.evidence.setVisibility(editable || evidence ? View.VISIBLE : View.GONE);
-        ui.evidence.setEnabled(!preview && !intercepting);
-        ui.evidence.setSelected(evidence);
-        ui.evidence.setText(evidence ? R.string.unset_evidence : R.string.set_evidence);
         ui.scope.setText(state.getString("scope"));
-        ui.preview.setEnabled(!whole && !intercepting && (preview || state.getBoolean("canPreview")));
-        ui.save.setText(whole ? R.string.save_window : R.string.save);
-        ui.save.setEnabled(!intercepting && state.getBoolean("canSave"));
-        ui.undo.setEnabled(!intercepting && state.getBoolean("canUndo"));
-        String message = state.getString("message");
-        String label = whole ? context.getString(R.string.window_scope)
-                : state.getString("element", context.getString(R.string.no_selection));
-        String summary = context.getString(R.string.window_summary,
-                state.getString("window", context.getString(R.string.no_selection)), label);
-        if (intercepting) summary = context.getString(R.string.pick_hint);
-        ui.status.setText(TextUtils.isEmpty(message) ? summary : message + "\n" + summary);
     }
 
     void close() {
+        navigator.cancel();
         closed = true;
+        labels.shutdownNow();
         displays.unregisterDisplayListener(this);
         try {
             wm.removeViewImmediate(ui.getRoot());
