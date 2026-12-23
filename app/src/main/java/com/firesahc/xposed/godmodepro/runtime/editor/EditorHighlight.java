@@ -1,31 +1,21 @@
 package com.firesahc.xposed.godmodepro.runtime.editor;
 
-import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.graphics.Rect;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.view.View;
 
 /** One non-interactive drawable in the selected window, never a sibling window or a touch layer. */
-final class EditorHighlight extends GradientDrawable {
-    private static final int BLUE = 0xff0075ed;
+final class EditorHighlight extends ColorDrawable {
     private final Rect visible = new Rect();
-    private final Paint contrast = new Paint(Paint.ANTI_ALIAS_FLAG);
     private View root;
-    private int preferredStroke;
-    private int stroke = -1;
 
     EditorHighlight() {
-        contrast.setStyle(Paint.Style.STROKE);
-        contrast.setColor(0xffffffff);
+        super(0x96FF0000); // Original editor's translucent red selection.
     }
 
     void attach(View host) {
         if (host == root) return;
         detach();
-        float density = host.getResources().getDisplayMetrics().density;
-        preferredStroke = Math.max(2, Math.round(3 * density));
-        contrast.setStrokeWidth(Math.max(1, density));
         root = host;
         host.getOverlay().add(this);
     }
@@ -55,34 +45,9 @@ final class EditorHighlight extends GradientDrawable {
         old.getOverlay().remove(this);
     }
 
-    // GradientDrawable insets the fill by half the stroke on each side. Leave at least one pixel.
-    static int strokeFor(int preferred, int width, int height) {
-        return Math.min(preferred, Math.max(0, Math.min(width, height) - 1));
-    }
-
     @Override protected void onBoundsChange(Rect bounds) {
         super.onBoundsChange(bounds);
-        if (bounds.isEmpty()) return;
-        int width = strokeFor(preferredStroke, bounds.width(), bounds.height());
-        if (width != stroke) {
-            stroke = width;
-            setStroke(stroke, BLUE);
-            setColor(stroke == 0 ? BLUE : 0x480075ed);
-        }
-        // Drawable.setBounds invalidates only the old bounds. Also redraw the new region on
-        // first display, after a move, and when PreviewCapture restores the saved bounds.
-        invalidateSelf();
-    }
-
-    @Override public void draw(Canvas canvas) {
-        Rect bounds = getBounds();
-        if (bounds.isEmpty()) return;
-        super.draw(canvas);
-        // A thin inner keyline keeps a blue border visible against similarly colored content.
-        float inset = stroke + contrast.getStrokeWidth() / 2;
-        if (bounds.width() > inset * 2 && bounds.height() > inset * 2) {
-            canvas.drawRect(bounds.left + inset, bounds.top + inset,
-                    bounds.right - inset, bounds.bottom - inset, contrast);
-        }
+        // setBounds invalidates the old area only. Refresh the new area even on a static window.
+        if (!bounds.isEmpty()) invalidateSelf();
     }
 }
