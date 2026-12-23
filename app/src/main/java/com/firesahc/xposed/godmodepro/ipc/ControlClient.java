@@ -7,7 +7,7 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.system.ErrnoException;
 
-import com.firesahc.xposed.godmodepro.rule.RuleDefinition;
+import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import com.firesahc.xposed.godmodepro.storage.RuleManager;
 
 import java.io.ByteArrayOutputStream;
@@ -133,7 +133,7 @@ public final class ControlClient implements AutoCloseable {
                 if (!image.compress(Bitmap.CompressFormat.WEBP_LOSSY, 80, bytes)) return;
             }
             if (bytes.size() <= RuleManager.MAX_PREVIEW_BYTES)
-                new RuleManager(context).attachPreview(RuleDefinition.decode(encoded), bytes.toByteArray(),
+                new RuleManager(context).attachPreview(ActiveRules.decode(encoded), bytes.toByteArray(),
                         PreviewPixels.region(capture));
         } catch (ErrnoException | RuntimeException | OutOfMemoryError ignored) {
             // The committed rule must not be retried on an optional image failure.

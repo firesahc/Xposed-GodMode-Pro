@@ -11,9 +11,12 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Process;
 
-import com.firesahc.xposed.godmodepro.ipc.IStorage;
+import com.firesahc.xposed.godmodepro.ipc.Discovery;
+import com.firesahc.xposed.godmodepro.ipc.IStorageV2;
 import com.firesahc.xposed.godmodepro.preview.PreviewRegion;
-import com.firesahc.xposed.godmodepro.rule.RuleDefinition;
+import com.firesahc.xposed.godmodepro.rule.ActiveRules;
+import com.firesahc.xposed.godmodepro.rule.Rule;
+import com.firesahc.xposed.godmodepro.rule.RuleCodec;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -24,7 +27,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -38,7 +40,7 @@ public final class RuleStorageService extends Service {
         return shared;
     }
 
-    private final IStorage.Stub binder = new IStorage.Stub() {
+    private final IStorageV2.Stub binder = new IStorageV2.Stub() {
         @Override public Bundle transactRules(String appId, String requestId, String addRule,
                                                String removeId) {
             if (Binder.getCallingUid() != Process.SYSTEM_UID) {
@@ -46,6 +48,8 @@ public final class RuleStorageService extends Service {
             }
             try {
                 return store(RuleStorageService.this).transact(new Request(appId, requestId, addRule, removeId));
+            } catch (RuleCodec.Failure failure) {
+                throw new IllegalStateException(failure.reason().name(), failure);
             } catch (IllegalStateException failure) {
                 throw failure;
             } catch (RuntimeException failure) {
@@ -55,7 +59,7 @@ public final class RuleStorageService extends Service {
     };
 
     @Override public IBinder onBind(Intent intent) {
-        return binder;
+        return intent != null && Discovery.STORAGE_ACTION.equals(intent.getAction()) ? binder : null;
     }
 
     record Request(String app, String id, String add, String remove) {
@@ -72,7 +76,7 @@ public final class RuleStorageService extends Service {
                     throw new IllegalStateException("Expected exactly one mutation");
                 }
                 if (remove != null) checkId(remove);
-                if (add != null && !app.equals(RuleDefinition.decode(add).packageName())) {
+                if (add != null && !app.equals(ActiveRules.decode(add).packageName())) {
                     throw new IllegalStateException("Rule belongs to another package");
                 }
             }
@@ -99,39 +103,32 @@ public final class RuleStorageService extends Service {
             if (replay && !Arrays.equals(previous, fingerprint())) {
                 throw new IllegalStateException("Request ID reused for a different operation");
             }
-            RuleDefinition next = add == null ? null : RuleDefinition.decode(add);
-            int total = 0;
-            int deletion = -1;
-            for (int i = 0; i < rules.size(); i++) {
-                String encoded = rules.get(i);
-                RuleDefinition existing = RuleDefinition.decode(encoded);
-                if (!app.equals(existing.packageName())) throw new IllegalStateException("Invalid stored rule");
-                if (!replay && next != null && (next.id().equals(existing.id()) ||
-                        (next.window().equals(existing.window()) &&
-                                Objects.equals(next.element(), existing.element())))) {
-                    throw new IllegalStateException("Duplicate rule");
-                }
-                if (existing.id().equals(remove)) deletion = i;
-                total += encoded.length();
+            // Validate the entire prospective snapshot, including disabled rules, before mutation.
+            List<String> candidate = rules;
+            if (add != null && !replay) {
+                candidate = new ArrayList<>(rules);
+                candidate.add(add);
             }
-            if (!replay && add != null) total += add.length();
-            if (total > 64_000) throw new IllegalStateException("Rule snapshot exceeds IPC limit");
-            if (!replay && id != null) {
-                if (add != null) {
-                    rules.add(add);
-                } else {
-                    if (deletion < 0) throw new IllegalStateException("Rule not found");
-                    rules.remove(deletion);
-                }
-            }
+            List<Rule> decoded = ActiveRules.decodeSnapshot(app, candidate);
             if (id == null) return "";
-            return next != null ? next.id() : remove;
+            if (add != null) {
+                if (replay) return ActiveRules.decode(add).id();
+                rules.add(add);
+                return decoded.get(decoded.size() - 1).id();
+            }
+            if (!replay) {
+                int index = 0;
+                while (index < decoded.size() && !decoded.get(index).id().equals(remove)) index++;
+                if (index == decoded.size()) throw new IllegalStateException("Rule not found");
+                rules.remove(index);
+            }
+            return remove;
         }
     }
 
     static final class Store extends SQLiteOpenHelper {
         private Store(Context context) {
-            super(context, "rules.db", null, 4, db -> {
+            super(context, "rules-v2.db", null, 1, db -> {
                 // Do not let the default corruption handler erase rules and return a blank database.
                 throw new IllegalStateException("Rule database is corrupt");
             });
@@ -142,7 +139,6 @@ public final class RuleStorageService extends Service {
             db.execSQL("CREATE TABLE receipts (request TEXT PRIMARY KEY NOT NULL, fingerprint BLOB NOT NULL)");
             createOverrides(db);
             createPreviews(db);
-            addPreviewRegion(db);
         }
 
         // Presence also protects a manually managed rule from a racing editor undo,
@@ -155,33 +151,21 @@ public final class RuleStorageService extends Service {
         private static void createPreviews(SQLiteDatabase db) {
             db.execSQL("CREATE TABLE previews (app TEXT NOT NULL, id TEXT NOT NULL, " +
                     "webp BLOB NOT NULL CHECK(length(webp) BETWEEN 1 AND " + RuleManager.MAX_PREVIEW_BYTES +
-                    "), PRIMARY KEY(app,id))");
-        }
-
-        // v3 saved only the selected target. Defaults preserve its pixels without a BLOB rewrite.
-        private static void addPreviewRegion(SQLiteDatabase db) {
-            db.execSQL("ALTER TABLE previews ADD COLUMN kind TEXT NOT NULL DEFAULT 'TARGET'");
-            db.execSQL("ALTER TABLE previews ADD COLUMN x0 REAL NOT NULL DEFAULT 0");
-            db.execSQL("ALTER TABLE previews ADD COLUMN y0 REAL NOT NULL DEFAULT 0");
-            db.execSQL("ALTER TABLE previews ADD COLUMN x1 REAL NOT NULL DEFAULT 1");
-            db.execSQL("ALTER TABLE previews ADD COLUMN y1 REAL NOT NULL DEFAULT 1");
+                    "), kind TEXT NOT NULL, x0 REAL NOT NULL, y0 REAL NOT NULL, " +
+                    "x1 REAL NOT NULL, y1 REAL NOT NULL, PRIMARY KEY(app,id))");
         }
 
         @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-            if (oldVersion < 1 || oldVersion > 3 || newVersion != 4)
-                throw new IllegalStateException("Unsupported storage upgrade");
-            if (oldVersion == 1) createOverrides(db);
-            if (oldVersion < 3) createPreviews(db);
-            addPreviewRegion(db);
+            throw new IllegalStateException("Unsupported storage upgrade");
         }
 
-        boolean attachPreview(RuleDefinition rule, byte[] webp, PreviewRegion region) {
+        boolean attachPreview(Rule rule, byte[] webp, PreviewRegion region) {
             SQLiteDatabase db = getWritableDatabase();
             String app = rule.packageName();
             db.beginTransaction();
             try {
                 // Match the full immutable definition under the same lock as delete and undo.
-                if (!read(db, app).contains(rule.encode())) return false;
+                if (!ActiveRules.decodeSnapshot(app, read(db, app)).contains(rule)) return false;
                 db.execSQL("INSERT OR REPLACE INTO previews(app,id,webp,kind,x0,y0,x1,y1) VALUES (?,?,?,?,?,?,?,?)",
                         new Object[]{app, rule.id(), webp, region.kind().name(),
                                 region.left(), region.top(), region.right(), region.bottom()});
@@ -192,7 +176,7 @@ public final class RuleStorageService extends Service {
             }
         }
 
-        RuleManager.Preview preview(RuleDefinition rule) {
+        RuleManager.Preview preview(Rule rule) {
             try (Cursor cursor = getReadableDatabase().rawQuery(
                     "SELECT webp,kind,x0,y0,x1,y1 FROM previews WHERE app=? AND id=?",
                     new String[]{rule.packageName(), rule.id()})) {
@@ -257,8 +241,9 @@ public final class RuleStorageService extends Service {
                     String app = cursor.getString(0);
                     Map<String, Boolean> states = overrides(db, app);
                     Set<String> previews = previewIds(db, app);
-                    for (String encoded : split(cursor.getString(1)))
-                        entries.add(RuleManager.Entry.read(app, encoded, states, previews));
+                    for (Rule rule : ActiveRules.decodeSnapshot(app, split(cursor.getString(1))))
+                        entries.add(new RuleManager.Entry(rule, states.getOrDefault(rule.id(), true),
+                                previews.contains(rule.id())));
                 }
                 db.setTransactionSuccessful();
                 return entries;
@@ -276,7 +261,7 @@ public final class RuleStorageService extends Service {
                 ArrayList<String> rules = read(db, app);
                 entry.verify(rules, overrides(db, app));
                 if (enabled == null) {
-                    rules.remove(entry.rule().encode());
+                    rules.remove(RuleCodec.encode(entry.rule()));
                     write(db, app, rules);
                     deletePreview(db, app, id);
                     db.delete("overrides", "app=? AND id=?", new String[]{app, id});

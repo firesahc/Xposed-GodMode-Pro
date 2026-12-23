@@ -35,6 +35,9 @@
                     <Button style="@style/ToolButton" android:id="@+id/prev" android:text="@string/previous"/>
                     <Button style="@style/ToolButton" android:id="@+id/next" android:text="@string/next"/>
                 </LinearLayout>
+                <Button style="@style/ToolButtonBase" android:id="@+id/matchText" android:text="@string/ignore_text"
+                    android:layout_width="match_parent" android:visibility="gone"
+                    android:maxLines="2" android:ellipsize="end" android:textAllCaps="false"/>
                 <LinearLayout style="@style/ToolRow">
                     <Button style="@style/ToolButton" android:id="@+id/preview" android:text="@string/preview"/>
                     <Button style="@style/ToolButton" android:id="@+id/undo" android:text="@string/undo"/>

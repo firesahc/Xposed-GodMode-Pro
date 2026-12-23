@@ -17,6 +17,19 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
     String packageName();
     WindowSelector window();
 
+    default boolean closesWindow() { return this instanceof WindowRule; }
+
+    default String label() {
+        if (this instanceof WindowRule && window().title() != null && window().contains() == null)
+            return "关闭 · " + window().title().value();
+        ElementSelector s = this instanceof ElementRule e ? e.element() : window().contains();
+        String name = s.text() != null ? s.text().value()
+                : s.resource() != null ? s.resource().substring(s.resource().lastIndexOf('/') + 1)
+                : s.viewClass() != null ? s.viewClass() : "元素";
+        if (!closesWindow()) return "屏蔽 · " + name;
+        return "关闭 · " + (window().title() == null ? "" : window().title().value() + " · ") + name;
+    }
+
     record TextCondition(Mode mode, String value) {
         public TextCondition {
             require(mode != null && value != null);

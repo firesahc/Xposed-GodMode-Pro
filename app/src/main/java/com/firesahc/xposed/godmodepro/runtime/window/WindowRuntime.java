@@ -5,9 +5,9 @@ import android.os.Handler;
 import android.os.Looper;
 
 import android.view.View;
-import com.firesahc.xposed.godmodepro.rule.RuleDefinition;
-import com.firesahc.xposed.godmodepro.rule.RuleDefinition.Element;
-import com.firesahc.xposed.godmodepro.rule.RuleDefinition.WindowSelector;
+import com.firesahc.xposed.godmodepro.rule.ActiveRules;
+import com.firesahc.xposed.godmodepro.rule.Rule;
+import com.firesahc.xposed.godmodepro.rule.RuleCodec;
 import com.firesahc.xposed.godmodepro.runtime.execution.RuleIndex;
 
 import java.util.ArrayList;
@@ -15,7 +15,6 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import java.util.WeakHashMap;
 
 /** The target process owns one main-thread runtime for all its windows. */
@@ -69,32 +68,46 @@ public final class WindowRuntime implements WindowRegistry.Events {
         return tree == null ? Collections.emptyList() : tree.elements();
     }
 
-    public String captureWindow(WindowSession session) {
-        return session != null && session.canClose() ? encode(session, null) : null;
+    public String captureWindow(WindowSession session, View evidence) {
+        return session != null && session.canClose() ? encode(session, evidence, true, false) : null;
     }
 
-    public String capture(WindowSession session, View element) {
-        return element == null ? null : encode(session, element);
+    public String capture(WindowSession session, View element, boolean matchText) {
+        return element == null ? null : encode(session, element, false, matchText);
     }
 
-    private String encode(WindowSession session, View element) {
+    private WindowTree inspect(WindowSession session) {
         WindowBinding b = bindings.get(session);
-        WindowTree tree = b == null ? null : b.inspect();
-        if (tree == null) return null;
+        return b == null ? null : b.inspect();
+    }
+
+    private String encode(WindowSession session, View selected, boolean whole, boolean matchText) {
+        WindowTree tree = inspect(session);
+        if (tree == null || !packageName.equals(tree.snapshot().packageName())) return null;
         try {
-            WindowSelector selector = tree.selector(session);
-            Element key = element == null ? null : tree.key(element);
-            if (selector == null || (element != null && key == null)) return null;
-            return new RuleDefinition(UUID.randomUUID().toString(), packageName, selector, key).encode();
-        } catch (RuntimeException ignored) {
+            int index = tree.index(selected);
+            if (selected != null && index < 1) return null;
+            Rule rule = RuleCapture.create(tree.snapshot(), index, whole, matchText);
+            return rule == null ? null : RuleCodec.encode(rule);
+        } catch (IllegalArgumentException invalid) {
             return null;
         }
     }
 
-    public boolean preview(WindowSession session, View element) {
+    public boolean validate(WindowSession session, View element, String draft) {
+        WindowTree tree = inspect(session);
+        if (tree == null) return false;
+        Rule rule = ActiveRules.decode(draft);
+        if (!packageName.equals(rule.packageName()) || rule.closesWindow() != (element == null)) return false;
+        if (rule.closesWindow() && !session.canClose()) return false;
+        return RuleCapture.matches(rule, tree.snapshot(), tree.index(element));
+    }
+
+    public boolean preview(WindowSession session, View element, String draft) {
         cancelPreview();
         WindowBinding binding = bindings.get(session);
-        if (binding == null || !binding.preview(element)) return false;
+        if (binding == null || !(ActiveRules.decode(draft) instanceof Rule.ElementRule rule)
+                || !packageName.equals(rule.packageName()) || !binding.preview(element, rule)) return false;
         preview = binding;
         return true;
     }

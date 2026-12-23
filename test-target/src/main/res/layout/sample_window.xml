@@ -9,6 +9,8 @@
         android:padding="20dp">
         <TextView android:id="@+id/sample_title" style="@style/Label.Heading" />
         <TextView android:id="@+id/sample_detail" style="@style/Label" />
+        <Button android:id="@+id/sample_left" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/sample" />
         <LinearLayout style="@style/Row">
             <Button android:id="@+id/add_dialog" style="@style/Action" android:text="@string/popup_dialog" />
             <Button android:id="@+id/close" style="@style/Action.Second" android:text="@string/close" />

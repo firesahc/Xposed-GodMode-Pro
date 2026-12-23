@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
         findViewById(R.id.custom_delete).setOnClickListener(v -> showCustomSample(R.string.delete));
         findViewById(R.id.popup_update).setOnClickListener(v -> showPopup(v, R.string.update));
         findViewById(R.id.popup_delete).setOnClickListener(v -> showPopup(v, R.string.delete));
+        findViewById(R.id.popup_menu).setOnClickListener(v -> showPopup(v, 0));
         findViewById(R.id.sample_left).setOnClickListener(v -> {
             left++;
             refreshCounts();
@@ -104,6 +105,10 @@ public class MainActivity extends Activity {
         Dialog sample = new Dialog(this);
         sample.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         sample.setContentView(R.layout.sample_window);
+        sample.findViewById(R.id.sample_left).setOnClickListener(v -> {
+            left++;
+            refreshCounts();
+        });
         sample.findViewById(R.id.add_dialog).setVisibility(View.GONE);
         sample.findViewById(R.id.close).setOnClickListener(v -> sample.dismiss());
         sample.<TextView>findViewById(R.id.sample_detail).setText(R.string.custom_detail);
@@ -131,7 +136,7 @@ public class MainActivity extends Activity {
 
     private void showPopup(View anchor, int title) {
         if (popup != null) return;
-        boolean delayed = shouldDelay();
+        boolean delayed = title != 0 && shouldDelay();
         boolean focus = this.<CheckBox>findViewById(R.id.focusable).isChecked();
         ViewGroup row = (ViewGroup) anchor.getParent();
         View content = getLayoutInflater().inflate(R.layout.sample_window, row, false);
@@ -143,10 +148,19 @@ public class MainActivity extends Activity {
         sample.setOutsideTouchable(false);
         sample.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
         content.findViewById(R.id.close).setOnClickListener(v -> sample.dismiss());
+        content.findViewById(R.id.sample_left).setOnClickListener(v -> {
+            left++;
+            refreshCounts();
+        });
         content.findViewById(R.id.add_dialog).setOnClickListener(v -> showDialogSample(R.string.delete));
         content.<TextView>findViewById(R.id.sample_detail).setText(R.string.popup_detail);
         TextView heading = content.findViewById(R.id.sample_title);
-        heading.setText(delayed ? R.string.loading : title);
+        if (title == 0) {
+            heading.setVisibility(View.GONE);
+            content.findViewById(R.id.sample_detail).setVisibility(View.GONE);
+        } else {
+            heading.setText(delayed ? R.string.loading : title);
+        }
         Runnable fill = () -> {
             if (sample.isShowing()) heading.setText(title);
         };

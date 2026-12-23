@@ -22,6 +22,9 @@
     <string name="switch_target">换目标</string>
     <string name="window_next">换窗口</string>
     <string name="whole">整窗</string>
+    <string name="cancel_whole">取消</string>
+    <string name="ignore_text">忽略文字 · 点按改为精确匹配</string>
+    <string name="match_text">精确匹配「%1$s」· 点按忽略文字</string>
     <string name="pick">点选</string>
     <string name="cancel_pick">取消</string>
     <string name="previous">上一个</string>

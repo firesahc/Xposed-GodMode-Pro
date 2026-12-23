@@ -1,14 +1,16 @@
 <resources>
-    <style name="ToolButton" parent="@android:style/Widget.Material.Button.Borderless">
-        <item name="android:layout_width">0dp</item>
+    <style name="ToolButtonBase" parent="@android:style/Widget.Material.Button.Borderless">
         <item name="android:layout_height">wrap_content</item>
         <item name="android:minWidth">0dp</item>
         <item name="android:minHeight">48dp</item>
         <item name="android:paddingHorizontal">2dp</item>
-        <item name="android:layout_weight">1</item>
         <item name="android:textSize">14sp</item>
         <item name="android:textColor">@color/tool_text</item>
         <item name="android:gravity">center</item>
+    </style>
+    <style name="ToolButton" parent="ToolButtonBase">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
     </style>
     <style name="ToolRow">
         <item name="android:layout_width">match_parent</item>

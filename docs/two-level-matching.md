@@ -1,6 +1,6 @@
 # 两级独立匹配架构设计
 
-**状态**　目标设计，待实现和验证。基线为 `godmode-pro@6910ba6d`。本文规定目标行为及职责边界，类型名用于说明概念，不冻结 Java API 或传输格式。实施顺序见[分阶段开发计划](two-level-matching-plan.md)，现行工程边界见[工程约定](README.md)，实测结果见[验证记录](verification.md)。
+**状态**　阶段 2 已接入单目标规则，设备待验收。基线为 `godmode-pro@6910ba6d`。本文规定目标行为及职责边界，类型名用于说明概念，不冻结 Java API 或传输格式。实施顺序见[分阶段开发计划](two-level-matching-plan.md)，现行工程边界见[工程约定](README.md)，实测结果见[验证记录](verification.md)。
 
 ## 1. 决策与适用范围
 
@@ -26,19 +26,26 @@
 | [RuleIndex](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/execution/RuleIndex.java) | 完整窗口键查一个效果集合 | 初筛后验证并汇总同一会话命中的所有规则 |
 | [WindowBinding](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/window/WindowBinding.java) | 延迟关闭前复验，单目标预览，按集合对账 | 保留复验，统一正式与预览求值，区分不完整观察 |
 | [VisibilityLedger](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/execution/VisibilityLedger.java) | 按 View 引用登记隐藏，登记早于写入 | 验证写入成功，区分列表绑定和宿主变更 |
-| [RuleDefinition](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/RuleDefinition.java) 与 [RuleStorageService](../app/src/main/java/com/firesahc/xposed/godmodepro/storage/RuleStorageService.java) | Schema 1 以空元素表示关闭，按窗口和元素判重 | 显式规则类型，按完整行为判重，新格式独立校验 |
+| 旧版 `RuleDefinition`（已移除） 与 [RuleStorageService](../app/src/main/java/com/firesahc/xposed/godmodepro/storage/RuleStorageService.java) | Schema 1 以空元素表示关闭，按窗口和元素判重 | 显式规则类型，按完整行为判重，新格式独立校验 |
 
 ### 阶段 1 符合性与切换决策
 
-在文档基线 `5e0c9ce3` 上新增独立的 [Rule](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/Rule.java)、[RuleCodec](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/RuleCodec.java)、[WindowSnapshot](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/observation/WindowSnapshot.java)、[ReferenceMatcher](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/matching/ReferenceMatcher.java) 和 [ObservationRetry](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/matching/ObservationRetry.java)。当前运行时、存储和编辑器仍使用上表基线，未双写、未替换协议。验证范围见[验证记录](verification.md)。
+在文档基线 `5e0c9ce3` 上新增独立的 [Rule](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/Rule.java)、[RuleCodec](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/RuleCodec.java)、[WindowSnapshot](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/observation/WindowSnapshot.java)、[ReferenceMatcher](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/matching/ReferenceMatcher.java) 和 [ObservationRetry](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/matching/ObservationRetry.java)。阶段 1 提交为 `8f7b89c7`，当时保留原有运行时。验证范围见[验证记录](verification.md)。
 
 | 边界 | 阶段 1 决策 | 阶段 2 接入要求 |
 | --- | --- | --- |
-| 发现协议 | 当前 DISCOVER_V1 和协议号 1 保持运行 | 同时切至 DISCOVER_V2 和协议号 2。新旧进程不互认，拒绝失配的连接和旧授权，存储远程入口也要隔离旧调用 |
+| 发现协议 | 阶段 1 的 DISCOVER_V1 和协议号 1 保持运行 | 同时切至 DISCOVER_V2 和协议号 2。新旧进程不互认，拒绝失配的连接和旧授权，存储远程入口也要隔离旧调用 |
 | 规则编码 | Schema 2，首字节版本，其后动作 1 表示整窗关闭、2 表示元素隐藏。枚举名固定，使用无填充 Base64url，解码后重编码校验 | 只在整包通过后发布。保留 8192 和 64000 字符限制。旧格式、非法值、读取失败、重复 ID 和重复行为分别报告 |
-| SQLite | 当前私库 `rules.db` 版本 4 保持不动 | 新库使用独立文件 `rules-v2.db`，独立版本从 1 开始。规则、启用状态、请求记录与预览一并隔离。不得迁移、清空旧库或将旧库读取失败当成新库空结果 |
+| SQLite | 旧私库 `rules.db` 版本 4 保持不动 | 新库使用独立文件 `rules-v2.db`，独立版本从 1 开始。规则、启用状态、请求记录与预览一并隔离。不得迁移、清空旧库或将旧库读取失败当成新库空结果 |
 
 观察层将空串视作已知为空，null 视作未知。标题只接收明确来源，未读标题不能批准关闭，确认无标题才可仅凭特定内容证据关闭。通用按钮和占位文字的拒绝样例属于最低限度校验，无法证明所有应用中的业务唯一性。路径长度为 1–64，每项为 0–65535。重试以单调时钟计时，首次不完整后最多保留 200 ms，期间重复帧不得续期。到期再评估一次，仍不完整则释放仍有所有权的效果。撤销或卸载立即结束等待，丢失所有权时只清记录。阶段 2 负责实际调度和会话清理。
+
+### 阶段 2 接入情况
+
+- [ActiveRules](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/ActiveRules.java) 在写入、加载和目标编译时限制可执行范围。已切换发现协议、存储授权入口、独立数据库和规则格式。未开放 ALL、ITEM、路径、描述和非精确文本。
+- WindowTree 用同一次遍历关联节点及真实 View。仅采用资源名为 title、alertTitle 或以 _title 结尾的不可点击非按钮文本作为候选标题。多标题、未填充或不可读标题不用于关闭。无标题不限制标题字段，同一宿主和拥有者的其他窗口若满足其余条件也可能命中。选择特有证据时应同时验证相似弹窗。
+- [RuleCapture](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/window/RuleCapture.java) 默认按类和资源定位，无法唯一定位时尝试附加精确文字。用户可切换文字条件。先选特有控件再选整窗可附加内容证据。整窗只高亮。预览及提交前复验均使用 ReferenceMatcher。
+- RuleIndex 按种类与宿主初筛，WindowBinding 统一裁决关闭、正式效果和临时预览，按规则追踪不完整观察期限。关闭前重新检查当前快照与所属会话。列表绑定时序及宿主同值写入仍属阶段 4 验证范围。
 
 ## 3. 数据与职责
 

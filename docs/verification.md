@@ -1,5 +1,17 @@
 # GodMode Pro 验证记录
 
+## 两级独立匹配阶段 2
+
+以第一阶段提交 `8f7b89c7` 加第二阶段工作区改动，在 Windows、JDK 17.0.15、SDK 36 运行 `python -B scripts/verify.py` 通过。版本码 597，版本 `6.13.1-dev-20261223.1152`。脚本核对 Debug、未签名 Release、独立宿主和宿主 AndroidTest APK。4 个版本用例和 65 个 JVM 测试通过，无失败、异常或跳过。主应用 Lint 0 错误、10 条依赖版本及矢量资源警告，宿主无问题。
+
+| 计划编号 | 本地证据 | 设备验收待办 |
+| --- | --- | --- |
+| W01–W03 | RuleCaptureTest、RuleIndexTest 验证加载、标题变化、窗口隔离、关闭与元素意图共存 | 更新与删除对照、延迟标题、无焦点叠窗、排队期间撤销和卸载，核对真实关闭次数与底层可点击性 |
+| E01、P01 | RuleCaptureTest 的 6 个用例覆盖捕获、重复候选、条件变化、预览目标、编码重载与移除后的计划 | 在首页、自定义 Dialog 和 PopupWindow 选择同一 sample_left，核对其他窗口未误隐藏。另测无标题菜单、精确文字切换和进程重启 |
+| P02、P03 | RuleIndexTest、RuleStorageServiceTest、EditHistoryTest 覆盖所有权、重复请求、手动管理状态、非法快照和规则范围校验 | 隔离数据下验证新库首次创建、旧库保留、实际 Binder 断联、撤权、迟到图片及停用重启后再启用 |
+
+本机 `adb devices` 无连接设备，模拟器列表为空。未执行 AndroidTest、真机注入、真实 SQLite 跨进程联调、性能采样或托管 CI。以上本地结果不替代设备验收。
+
 ## 两级独立匹配阶段 1
 
 以 `godmode-pro@5e0c9ce3` 加本次工作区改动运行 `python -B scripts/verify.py`，Windows、JDK 17.0.15、SDK 36。版本码 596，Debug 与未签名 Release 均为 `6.13.1-dev-20261222.2013`。脚本通过，已核对两个主 APK、独立宿主及 AndroidTest APK。4 个版本用例通过。主应用 Lint 0 错误、10 条警告（依赖版本与矢量资源），测试宿主无问题。

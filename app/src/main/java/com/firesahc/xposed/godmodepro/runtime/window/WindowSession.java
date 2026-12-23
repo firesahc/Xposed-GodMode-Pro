@@ -5,6 +5,7 @@ import android.app.Dialog;
 import android.view.View;
 import android.view.Window;
 import android.widget.PopupWindow;
+import com.firesahc.xposed.godmodepro.rule.Rule;
 
 /** Identity lasts for one attachment of a particular root, never persisted. */
 public final class WindowSession {
@@ -25,6 +26,7 @@ public final class WindowSession {
     public long id() { return id; }
     public View root() { return root; }
     public Kind kind() { return kind; }
+    public Rule.Kind ruleKind() { return kind == Kind.UNKNOWN ? null : Rule.Kind.valueOf(kind.name()); }
     public String host() { return host; }
 
     public String label() {
@@ -62,12 +64,13 @@ public final class WindowSession {
         return false;
     }
 
-    void dismiss() {
-        if (!canClose()) return;
+    boolean dismiss() {
+        if (!canClose()) return false;
         // dismiss can synchronously invoke arbitrary host listeners.
         closeAttempted = true;
         if (owner instanceof Dialog dialog) dialog.dismiss();
         else if (owner instanceof PopupWindow popup) popup.dismiss();
+        return true;
     }
 
     String ownerClass() { return owner == null ? "" : owner.getClass().getName(); }

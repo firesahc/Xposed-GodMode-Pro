@@ -18,19 +18,36 @@ public final class VisibilityLedger<T> {
 
     public VisibilityLedger(Access<T> access) { this.access = access; }
 
-    public boolean owns(T item) { return owned.contains(item) && access.hidden(item); }
+    public boolean owns(T item) {
+        try { return owned.contains(item) && access.hidden(item); }
+        catch (RuntimeException ignored) { return false; }
+    }
 
     public void reconcile(Set<T> wanted) {
         for (T item : new ArrayList<>(owned)) {
-            if (wanted.contains(item) && access.hidden(item)) continue;
-            owned.remove(item);
-            if (access.hidden(item)) access.setHidden(item, false);
-        }
-        for (T item : wanted) {
-            if (access.visible(item)) {
-                owned.add(item);
-                access.setHidden(item, true);
+            try {
+                if (!access.hidden(item)) owned.remove(item);
+                else if (!wanted.contains(item)) {
+                    access.setHidden(item, false);
+                    if (!access.hidden(item)) owned.remove(item);
+                }
+            } catch (RuntimeException ignored) {
+                // Retain the recovery obligation until another pass or final teardown.
             }
         }
+        for (T item : wanted) {
+            try {
+                if (!access.visible(item)) continue;
+                access.setHidden(item, true);
+                if (access.hidden(item)) owned.add(item);
+            } catch (RuntimeException ignored) {
+                // An unsuccessful write cannot confer restoration rights.
+            }
+        }
+    }
+
+    public void dispose() {
+        reconcile(Collections.emptySet());
+        owned.clear();
     }
 }

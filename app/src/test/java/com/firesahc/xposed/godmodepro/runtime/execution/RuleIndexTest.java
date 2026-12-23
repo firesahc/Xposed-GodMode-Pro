@@ -1,12 +1,14 @@
 package com.firesahc.xposed.godmodepro.runtime.execution;
 
-import com.firesahc.xposed.godmodepro.rule.RuleDefinition;
-import com.firesahc.xposed.godmodepro.rule.RuleDefinition.Element;
-import com.firesahc.xposed.godmodepro.rule.RuleDefinition.WindowSelector;
+import com.firesahc.xposed.godmodepro.rule.Rule.*;
+import com.firesahc.xposed.godmodepro.rule.RuleCodec;
+import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot;
+import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot.Node;
 
 import org.junit.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -14,44 +16,93 @@ import static org.junit.Assert.*;
 
 public class RuleIndexTest {
     private static final String PKG = "example.app";
-    private static final Element LEFT = new Element("Button", "example.app:id/left", "点击测试");
-    private static final Element RIGHT = new Element("Button", "example.app:id/right", "点击测试");
+    private static final String HOST = PKG + "/.Main";
+    private static final TextCondition UPDATE = new TextCondition(Mode.EXACT, "发现新版本");
+    private static final ElementSelector LEFT = new ElementSelector(
+            "Button", PKG + ":id/left", null, null, null, null);
+    private static final Node ROOT = new Node(-1, -1, "Root", "", "", "", null, false);
+    private static final Node BUTTON = new Node(0, 0, "Button", LEFT.resource(), "点击", "", null, false);
 
-    private static WindowSelector window(String kind, String title) {
-        return new WindowSelector(kind, PKG + "/.Main", "Panel", title, "相似内容");
+    private static WindowSnapshot panel(Kind kind, String title) {
+        return new WindowSnapshot(PKG, kind, HOST, "Panel", title, "", List.of(ROOT, BUTTON), true);
     }
 
-    private static String rule(WindowSelector window, Element target) {
-        return new RuleDefinition(UUID.randomUUID().toString(), PKG, window, target).encode();
+    private static String id() { return UUID.randomUUID().toString(); }
+
+    private static ElementRule hide(WindowSelector window) {
+        return new ElementRule(id(), PKG, window, null, LEFT, Cardinality.UNIQUE, Target.ELEMENT);
     }
 
     @Test public void closeOnlyWhenExpectedTitleAndWindowMatch() {
-        for (String kind : List.of("DIALOG", "POPUP")) {
-            WindowSelector update = window(kind, "发现新版本");
-            String rule = rule(update, null);
-            RuleIndex index = new RuleIndex(PKG, List.of(rule));
-            assertTrue(index.watches(kind));
-            assertNull(index.effects(window(kind, "确认删除")));
-            assertNull(index.effects(window(kind, "正在载入…")));
-            assertNull(index.effects(window("POPUP".equals(kind) ? "DIALOG" : "POPUP", "发现新版本")));
-            assertTrue(index.effects(update).closes());
-            assertThrows(IllegalArgumentException.class, () -> new RuleIndex("example.other", List.of(rule)));
+        for (Kind kind : List.of(Kind.DIALOG, Kind.POPUP)) {
+            WindowSelector update = new WindowSelector(kind, HOST, "Panel", UPDATE, null, null);
+            String row = RuleCodec.encode(new WindowRule(id(), PKG, update));
+            RuleIndex index = new RuleIndex(PKG, List.of(row));
+            assertTrue(index.watches(kind, HOST));
+            assertFalse(index.watches(kind, HOST + "Other"));
+            assertFalse(index.evaluate(panel(kind, "确认删除"), null).closeMatched());
+            assertFalse(index.evaluate(panel(kind, "正在载入…"), null).closeMatched());
+            assertFalse(index.evaluate(panel(Kind.ACTIVITY, UPDATE.value()), null).closeMatched());
+            assertTrue(index.evaluate(panel(kind, UPDATE.value()), null).closeMatched());
+            assertThrows(IllegalArgumentException.class, () -> new RuleIndex("example.other", List.of(row)));
         }
     }
 
-    @Test public void wholeWindowTakesPrecedenceAndRemovingOneOwnerDoesNotRestoreOthers() {
-        WindowSelector panel = window("POPUP", "发现新版本");
-        String a = rule(panel, LEFT);
-        String b = rule(panel, LEFT);
-        String close = rule(panel, null);
-        RuleIndex.Effects both = new RuleIndex(PKG, List.of(a, b, close)).effects(panel);
-        assertTrue(both.closes());
-        assertFalse(both.hides(LEFT));
-        RuleIndex.Effects hidden = new RuleIndex(PKG, List.of(a, b)).effects(panel);
-        assertTrue(hidden.hides(LEFT));
-        assertFalse(hidden.hides(RIGHT));
-        assertTrue(new RuleIndex(PKG, List.of(a)).effects(panel).hides(LEFT));
-        assertNull(new RuleIndex(PKG, List.of()).effects(panel));
+    @Test public void overlappingSelectorsKeepFallbackAndPreviewContributions() {
+        WindowSelector update = new WindowSelector(Kind.POPUP, HOST, "Panel", UPDATE, null, null);
+        ElementRule a = hide(update);
+        ElementRule b = hide(new WindowSelector(Kind.POPUP, HOST, "Panel", null, null, null));
+        RuleIndex index = new RuleIndex(PKG, List.of(RuleCodec.encode(a), RuleCodec.encode(b),
+                RuleCodec.encode(new WindowRule(id(), PKG, update))));
+        RuleIndex.Plan both = index.evaluate(panel(Kind.POPUP, UPDATE.value()), b);
+        assertTrue(both.closeMatched());
+        assertEquals(Map.of(a.id(), 1, b.id(), 1), both.targets());
+        assertEquals(Integer.valueOf(1), both.previewTarget());
+        RuleIndex.Plan changed = index.evaluate(panel(Kind.POPUP, ""), null);
+        assertFalse(changed.closeMatched());
+        assertEquals(Map.of(b.id(), 1), changed.targets());
+        assertNull(changed.previewTarget());
+        RuleIndex.Plan partial = index.evaluate(new WindowSnapshot(PKG, Kind.POPUP, HOST, "Panel",
+                UPDATE.value(), "", List.of(ROOT, BUTTON), false), a);
+        assertFalse(partial.closeMatched());
+        assertTrue(partial.targets().isEmpty());
+        assertEquals(Set.of(a.id(), b.id()), partial.incomplete());
+        assertNull(partial.previewTarget());
+    }
+
+    @Test public void ambiguousOrIncompleteRulesNeverProduceNewEffects() {
+        ElementRule rule = hide(new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null));
+        RuleIndex index = new RuleIndex(PKG, List.of(RuleCodec.encode(rule)));
+        Node duplicate = new Node(0, 1, "Button", LEFT.resource(), "其他", "", null, false);
+        RuleIndex.Plan result = index.evaluate(new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "",
+                List.of(ROOT, BUTTON, duplicate), true), rule);
+        assertTrue(result.targets().isEmpty());
+        assertNull(result.previewTarget());
+        assertTrue(result.incomplete().isEmpty());
+    }
+
+    @Test public void failedWriteNeverAcquiresRestorationRightsOrInterruptsOtherTargets() {
+        class Item { boolean hidden; boolean refuse; boolean throwsError; }
+        VisibilityLedger<Item> ledger = new VisibilityLedger<>(new VisibilityLedger.Access<>() {
+            @Override public boolean visible(Item v) { return !v.hidden; }
+            @Override public boolean hidden(Item v) { return v.hidden; }
+            @Override public void setHidden(Item v, boolean hidden) {
+                if (v.throwsError) throw new IllegalStateException();
+                if (!v.refuse) v.hidden = hidden;
+            }
+        });
+        Item refused = new Item(), failed = new Item(), good = new Item();
+        refused.refuse = true;
+        failed.throwsError = true;
+        ledger.reconcile(Set.of(refused, failed, good));
+        assertTrue(ledger.owns(good));
+        refused.refuse = failed.throwsError = false;
+        refused.hidden = failed.hidden = true;
+        assertFalse(ledger.owns(refused));
+        assertFalse(ledger.owns(failed));
+        ledger.dispose();
+        assertTrue(refused.hidden && failed.hidden);
+        assertFalse(good.hidden);
     }
 
     @Test public void restoringVisibilityOnlyTouchesModuleOwnedValues() {

@@ -21,6 +21,7 @@ import androidx.compose.ui.res.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.firesahc.xposed.godmodepro.R
+import com.firesahc.xposed.godmodepro.rule.Rule
 import com.firesahc.xposed.godmodepro.storage.RuleManager.Entry
 
 private enum class Page(val title: Int) {
@@ -187,8 +188,8 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
 
 @Composable
 internal fun kind(entry: Entry) = stringResource(when (entry.rule().window().kind()) {
-    "DIALOG" -> R.string.dialog_kind
-    "POPUP" -> R.string.popup_kind
+    Rule.Kind.DIALOG -> R.string.dialog_kind
+    Rule.Kind.POPUP -> R.string.popup_kind
     else -> R.string.page_kind
 })
 
@@ -207,13 +208,16 @@ private fun Details(entry: Entry, model: ManagerModel) {
         Section(stringResource(R.string.conditions))
         Preference(stringResource(R.string.window_type), kind(entry))
         Preference(stringResource(R.string.host_page), window.host().substringAfter('/'))
-        Preference(stringResource(R.string.owner_class), window.owner())
-        if (window.title().isNotEmpty()) Preference(stringResource(R.string.title_match), window.title())
-        if (window.detail().isNotEmpty()) Preference(stringResource(R.string.detail_match), window.detail())
-        rule.element()?.let {
-            Preference(stringResource(R.string.element_type), it.type())
-            if (it.resource().isNotEmpty()) Preference(stringResource(R.string.resource_name), it.resource())
-            if (it.text().isNotEmpty()) Preference(stringResource(R.string.element_text), it.text())
+        window.owner()?.let { Preference(stringResource(R.string.owner_class), it) }
+        window.title()?.let { Preference(stringResource(R.string.title_match), it.value()) }
+        window.detail()?.let { Preference(stringResource(R.string.detail_match), it.value()) }
+        window.contains()?.let {
+            Section(stringResource(R.string.window_marker))
+            ElementConditions(it)
+        }
+        if (rule is Rule.ElementRule) {
+            Section(stringResource(R.string.unique_element))
+            ElementConditions(rule.element())
         }
         Divider()
         TextButton(onClick = { confirm = true }, enabled = !model.saving, modifier = Modifier.fillMaxWidth()) {
@@ -221,6 +225,13 @@ private fun Details(entry: Entry, model: ManagerModel) {
         }
     }
     if (confirm) DeleteRuleDialog(entry, model) { confirm = false }
+}
+
+@Composable
+private fun ElementConditions(selector: Rule.ElementSelector) {
+    selector.viewClass()?.let { Preference(stringResource(R.string.element_type), it) }
+    selector.resource()?.let { Preference(stringResource(R.string.resource_name), it) }
+    selector.text()?.let { Preference(stringResource(R.string.element_text), it.value()) }
 }
 
 @Composable

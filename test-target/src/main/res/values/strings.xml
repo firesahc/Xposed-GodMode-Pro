@@ -23,6 +23,7 @@
     <string name="custom_delete">自定义 · 删除</string>
     <string name="custom_detail">自定义对话框。两种提示共用同一份布局。</string>
     <string name="popup">浮窗 · PopupWindow</string>
+    <string name="popup_menu">无标题菜单 · 同名按钮</string>
     <string name="popup_hint">默认不获取焦点。打开浮窗后，可以在浮窗内再打开一个对话框。</string>
     <string name="popup_focus">浮窗获取焦点</string>
     <string name="popup_detail">原生浮窗。可叠加一个删除确认对话框。</string>

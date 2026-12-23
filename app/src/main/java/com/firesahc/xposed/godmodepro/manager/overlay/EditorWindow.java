@@ -79,6 +79,7 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.parentElement.setOnClickListener(v -> service.runCommand("parent"));
         ui.childElement.setOnClickListener(v -> service.runCommand("child"));
         ui.preview.setOnClickListener(v -> service.runCommand("preview"));
+        ui.matchText.setOnClickListener(v -> service.runCommand("matchText"));
         ui.undo.setOnClickListener(v -> service.runCommand("undo"));
         ui.save.setSelected(true);
         ui.save.setOnClickListener(v -> service.runCommand("save"));
@@ -203,7 +204,14 @@ final class EditorWindow implements DisplayManager.DisplayListener {
         ui.preview.setSelected(preview);
         ui.preview.setText(preview ? R.string.revert : R.string.preview);
         ui.whole.setSelected(whole);
-        ui.whole.setEnabled(!whole && !intercepting);
+        ui.whole.setEnabled(!intercepting);
+        ui.whole.setText(whole ? R.string.cancel_whole : R.string.whole);
+        String exact = state.getString("exactText");
+        ui.matchText.setVisibility(!whole && state.getBoolean("canSave") ? View.VISIBLE : View.GONE);
+        ui.matchText.setEnabled(!preview && !intercepting);
+        ui.matchText.setSelected(exact != null);
+        ui.matchText.setText(exact == null ? context.getString(R.string.ignore_text)
+                : context.getString(R.string.match_text, exact));
         ui.preview.setEnabled(!whole && !intercepting && (preview || state.getBoolean("canSave")));
         ui.save.setText(whole ? R.string.save_window : R.string.save);
         ui.save.setEnabled(!intercepting && state.getBoolean("canSave"));

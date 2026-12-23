@@ -41,7 +41,9 @@
     <string name="detail_match">辅助文本</string>
     <string name="element_type">控件类型</string>
     <string name="resource_name">资源名称</string>
-    <string name="element_text">控件文字</string>
+    <string name="element_text">精确文字</string>
+    <string name="window_marker">窗口内必须存在的控件</string>
+    <string name="unique_element">仅隐藏唯一匹配的控件</string>
     <string name="save_previews">保存规则预览图</string>
     <string name="save_previews_summary">新建规则时保存所在窗口截图，详情页可查看屏蔽位置。关闭后保留已有图片。</string>
     <string name="preview_fullscreen">全屏查看</string>

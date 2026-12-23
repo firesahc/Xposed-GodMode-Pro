@@ -61,8 +61,7 @@ public class RuleCodecTest {
         rejects(Reason.READ_FAILED, () -> readSnapshot(PKG, () -> { throw new IOException(); }));
         rejects(Reason.READ_FAILED, () -> readSnapshot(PKG, () -> { throw new IllegalStateException(); }));
         String valid = encode(new WindowRule(id(1), PKG, DIALOG));
-        String old = new RuleDefinition(id(2), PKG, new RuleDefinition.WindowSelector(
-                "DIALOG", HOST, "Dialog", "版本更新", ""), null).encode();
+        String old = Base64.getUrlEncoder().withoutPadding().encodeToString(new byte[]{1, 0, 36});
         rejects(Reason.UNSUPPORTED_VERSION, () -> decodeSnapshot(PKG, List.of(valid, old)));
         rejects(Reason.MALFORMED, () -> decodeSnapshot(PKG, List.of(valid, "!!")));
     }

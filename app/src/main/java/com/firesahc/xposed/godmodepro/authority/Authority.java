@@ -12,7 +12,7 @@ import com.firesahc.xposed.godmodepro.ipc.Discovery;
 import com.firesahc.xposed.godmodepro.ipc.IAuthority;
 import com.firesahc.xposed.godmodepro.ipc.IResult;
 import com.firesahc.xposed.godmodepro.ipc.ITarget;
-import com.firesahc.xposed.godmodepro.rule.RuleDefinition;
+import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -70,7 +70,7 @@ public final class Authority extends IAuthority.Stub {
             targets.put(key, target);
             Snapshot current = snapshots.get(app);
             if (current != null) send(target, current);
-            else worker.execute(() -> load(app, 0));
+            else worker.execute(() -> load(app, 0, null));
         }
     }
 
@@ -81,10 +81,10 @@ public final class Authority extends IAuthority.Stub {
             snapshots.remove(target.app);
     }
 
-    private void load(String app, int attempt) {
+    private void load(String app, int attempt, Snapshot previous) {
         long expected;
         synchronized (this) {
-            if (snapshots.containsKey(app) || targets.values().stream().noneMatch(t -> t.app.equals(app))) return;
+            if (snapshots.get(app) != previous || targets.values().stream().noneMatch(t -> t.app.equals(app))) return;
             expected = epoch;
         }
         try {
@@ -97,7 +97,7 @@ public final class Authority extends IAuthority.Stub {
             }
         } catch (Exception unavailable) {
             if (attempt == 0) Log.w("GodModePro", "Storage not ready", unavailable);
-            worker.schedule(() -> load(app, attempt + 1), Math.min(60, 1L << Math.min(6, attempt)), TimeUnit.SECONDS);
+            worker.schedule(() -> load(app, attempt + 1, previous), Math.min(60, 1L << Math.min(6, attempt)), TimeUnit.SECONDS);
         }
     }
 
@@ -172,11 +172,13 @@ public final class Authority extends IAuthority.Stub {
         if (app == null || ruleId == null) throw new IllegalArgumentException();
         // Queue behind editor commits so an older response cannot replace this reload.
         worker.execute(() -> {
+            Snapshot previous;
             synchronized (this) {
                 if (active != null && active.target.app.equals(app)) active.history.forget(ruleId);
-                snapshots.remove(app);
+                // Keep the last validated snapshot until storage confirms its replacement.
+                previous = snapshots.get(app);
             }
-            load(app, 0);
+            load(app, 0, previous);
         });
     }
 
@@ -187,7 +189,7 @@ public final class Authority extends IAuthority.Stub {
         synchronized (this) {
             Grant grant = active;
             if (grant == null || token != grant.token) throw new SecurityException();
-            if (rule != null && !grant.target.app.equals(RuleDefinition.decode(rule).packageName()))
+            if (rule != null && !grant.target.app.equals(ActiveRules.decode(rule).packageName()))
                 throw new SecurityException();
             worker.execute(() -> commit(grant, request, rule, result));
         }

@@ -8,73 +8,72 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
 
-import com.firesahc.xposed.godmodepro.rule.RuleDefinition.Element;
-import com.firesahc.xposed.godmodepro.rule.RuleDefinition.WindowSelector;
 import com.firesahc.xposed.godmodepro.runtime.execution.VisibilityLedger;
+import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot;
+import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot.State;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
-/** One bounded pass through a window. Discard ambiguous elements and incomplete observations. */
+/** Maps one observation's indices back to local views. Never retained across evaluations. */
 final class WindowTree {
-    private static final int MAX_VIEWS = 2048;
-    private final List<View> elements = new ArrayList<>();
-    private final Map<Element, View> unique = new HashMap<>();
-    private final Map<View, Element> keys = new IdentityHashMap<>();
-    private String title = "";
-    private String detail = "";
-    private boolean complete;
+    private final List<View> views = new ArrayList<>();
+    private final WindowSnapshot snapshot;
 
     WindowTree(WindowSession session, Set<View> excluded, VisibilityLedger<View> visibility) {
-        View root = session.root();
-        ArrayDeque<View> stack = new ArrayDeque<>();
-        stack.push(root);
-        int remaining = MAX_VIEWS;
-        while (!stack.isEmpty()) {
-            View v = stack.pop();
-            if (--remaining < 0) return;
-            if (excluded.contains(v) || !v.isAttachedToWindow()) continue;
-            if (v != root && v.getVisibility() != View.VISIBLE && !visibility.owns(v)) continue;
-            if (v != root) inspect(v);
-            if (v instanceof ViewGroup group) {
-                if (group.getChildCount() > remaining - stack.size()) return;
-                for (int i = group.getChildCount() - 1; i >= 0; i--) {
-                    View child = group.getChildAt(i);
-                    if (child != null) stack.push(child);
+        String host = session.host();
+        int slash = host.indexOf('/');
+        String pkg = slash > 0 ? host.substring(0, slash) : "";
+        snapshot = WindowSnapshot.capture(pkg, session.ruleKind(), host, session.ownerClass(),
+                session.root(), new WindowSnapshot.Source<View>() {
+            private String resource;
+            private String title = "";
+            private boolean headingSeen;
+
+            @Override public State state(View v) {
+                if (excluded.contains(v)) return State.OVERLAY;
+                if (!v.isAttachedToWindow()) return State.DETACHED;
+                if (v instanceof EditText || v.onCheckIsTextEditor()
+                        || v instanceof TextView label && label.getTransformationMethod()
+                        instanceof PasswordTransformationMethod) return State.SENSITIVE;
+                if (v != session.root() && v.getVisibility() != View.VISIBLE) {
+                    return visibility.owns(v) ? State.MODULE_HIDDEN : State.HOST_HIDDEN;
                 }
+                return State.VISIBLE;
             }
-        }
-        complete = true;
-    }
 
-    private void inspect(View v) {
-        elements.add(v);
-        if (v instanceof EditText || v.onCheckIsTextEditor()) return;
-        String text = "";
-        if (v instanceof TextView label) {
-            if (label.getTransformationMethod() instanceof PasswordTransformationMethod) return;
-            text = shortText(label.getText());
-            if (!text.isEmpty() && !(v instanceof Button) && !v.isClickable()) {
-                if (title.isEmpty()) title = text;
-                else if (detail.isEmpty()) detail = text;
+            @Override public String viewClass(View v) {
+                views.add(v);
+                return v.getClass().getName();
             }
-        }
-        if (text.isEmpty()) text = shortText(v.getContentDescription());
-        String resource = resourceName(v);
-        if (resource.isEmpty() && text.isEmpty()) return;
-        Element key = new Element(v.getClass().getName(), resource, text);
-        keys.put(v, key);
-        unique.put(key, unique.containsKey(key) ? null : v);
-    }
 
-    private static String shortText(CharSequence source) {
-        if (source == null || source.length() > 256) return "";
-        return source.toString().trim();
+            @Override public String resource(View v) {
+                resource = resourceName(v);
+                return resource;
+            }
+
+            @Override public String text(View v) {
+                if (!(v instanceof TextView label)) return "";
+                CharSequence value = label.getText();
+                String text = value == null ? "" : value.length() > 256 ? null : value.toString().trim();
+                if (v != session.root() && !(v instanceof Button) && !v.isClickable()
+                        && RuleCapture.heading(resource)) {
+                    // Multiple headings or an unfilled title cannot identify this presentation.
+                    title = headingSeen || text == null || text.isEmpty() ? null : text;
+                    headingSeen = true;
+                }
+                return text;
+            }
+
+            @Override public String title() { return title; }
+            @Override public int childCount(View v) {
+                return v instanceof ViewGroup group ? group.getChildCount() : 0;
+            }
+            @Override public View childAt(View v, int index) {
+                return ((ViewGroup) v).getChildAt(index);
+            }
+        });
     }
 
     private static String resourceName(View v) {
@@ -87,23 +86,13 @@ final class WindowTree {
         }
     }
 
-    List<View> elements() { return elements; }
-
-    Element key(View v) {
-        Element key = keys.get(v);
-        return complete && key != null && unique.get(key) == v ? key : null;
+    WindowSnapshot snapshot() { return snapshot; }
+    View view(int index) { return views.get(index); }
+    int index(View view) {
+        for (int i = 1; i < snapshot.nodes().size(); i++) if (views.get(i) == view) return i;
+        return -1;
     }
-
-    WindowSelector selector(WindowSession session) {
-        if (!complete || session.host().isEmpty() || session.kind() == WindowSession.Kind.UNKNOWN) return null;
-        if (session.kind() == WindowSession.Kind.ACTIVITY) {
-            return new WindowSelector("ACTIVITY", session.host(), session.ownerClass(), "", "");
-        }
-        if (!session.canClose() || title.isEmpty()) return null;
-        String normalized = title.replace("…", "").replace("...", "").trim();
-        if (normalized.isEmpty() || normalized.equalsIgnoreCase("loading")
-                || normalized.equals("正在载入") || normalized.equals("加载中")
-                || normalized.equals("正在加载")) return null;
-        return new WindowSelector(session.kind().name(), session.host(), session.ownerClass(), title, detail);
+    List<View> elements() {
+        return snapshot.complete() ? views.subList(1, views.size()) : List.of();
     }
 }

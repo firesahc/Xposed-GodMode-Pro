@@ -10,12 +10,12 @@ import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
 import com.firesahc.xposed.godmodepro.preview.CapturedPreview;
-import com.firesahc.xposed.godmodepro.rule.RuleDefinition;
+import com.firesahc.xposed.godmodepro.rule.ActiveRules;
+import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowSession;
 
 import java.util.List;
-import java.util.Objects;
 
 /** Active authorization only. No live target object crosses the process boundary. */
 public final class TargetEditor implements View.OnAttachStateChangeListener,
@@ -83,13 +83,32 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         }
         removePicker();
         if ("whole".equals(action)) {
+            boolean cancel = whole;
+            if (!cancel && draft != null && capture() == null) {
+                clearSelection();
+                return state("内容已变化，请重新选择");
+            }
+            View candidate = selected;
             clearSelection();
+            if (cancel) return state("已取消整窗预览");
             if (!session.canClose()) return state("仅支持关闭独立弹窗");
-            draft = runtime.captureWindow(session);
-            if (draft == null) return state("无法确认弹窗内容，请稍后重试");
+            draft = runtime.captureWindow(session, candidate);
+            if (draft == null) return state("缺少可靠标题，请先点选弹窗特有的控件");
             whole = true;
             highlight();
             return state("确认后将关闭匹配的弹窗");
+        }
+        if ("matchText".equals(action)) {
+            if (whole || previewing || selected == null) return state("请先选中可编辑的控件");
+            if (capture() == null) {
+                clearSelection();
+                return state("内容已变化，请重新选择");
+            }
+            boolean exact = ((Rule.ElementRule) ActiveRules.decode(draft)).element().text() == null;
+            String next = runtime.capture(session, selected, exact);
+            if (next == null) return state(exact ? "没有可用的精确文字" : "忽略文字后无法唯一定位");
+            draft = next;
+            return state(exact ? "已启用精确文字" : "已忽略文字");
         }
         if ("preview".equals(action)) {
             if (whole) return state("整窗仅高亮预览");
@@ -99,7 +118,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             }
             if (capture() == null) return state("请重新选择可定位的元素");
             if (captureImage) beforePreview = PreviewCapture.draw(session.root(), selected, false, outline);
-            previewing = runtime.preview(session, selected);
+            previewing = runtime.preview(session, selected, draft);
             if (!previewing) discardImage();
             highlight();
             return state(previewing ? "正在预览屏蔽" : "预览失败");
@@ -145,22 +164,19 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     private Bundle select(View v) {
         clearSelection();
         selected = v;
-        draft = runtime.capture(session, v);
+        v.addOnAttachStateChangeListener(this);
+        draft = runtime.capture(session, v, false);
+        if (draft == null) draft = runtime.capture(session, v, true);
         highlight();
         return state(draft == null ? "此元素没有唯一定位条件" : "");
     }
 
-    /** Re-capture to reject a detached, re-bound or retitled target. Keep the original request ID. */
+    /** Re-evaluate the chosen conditions on this attachment without changing the request ID. */
     public String capture() {
         if (draft == null || session == null || picker != null) return null;
         try {
             if (!session.root().isShown() || session.root().getWindowVisibility() != View.VISIBLE) return null;
-            String current = whole ? runtime.captureWindow(session) : runtime.capture(session, selected);
-            if (current == null) return null;
-            RuleDefinition old = RuleDefinition.decode(draft);
-            RuleDefinition now = RuleDefinition.decode(current);
-            if (!old.window().equals(now.window()) || !Objects.equals(old.element(), now.element())) return null;
-            return draft;
+            return runtime.validate(session, selected, draft) ? draft : null;
         } catch (RuntimeException ignored) {
             return null;
         }
@@ -183,11 +199,20 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
 
     private Bundle state(String message) {
         Bundle out = new Bundle();
-        out.putString("window", session == null ? "" : session.label());
+        String window = session == null ? "" : session.label();
+        if (draft != null) {
+            Rule rule = ActiveRules.decode(draft);
+            if (whole) window += " · " + rule.label();
+            if (rule.window().kind() != Rule.Kind.ACTIVITY && rule.window().title() == null)
+                window += " · 不限定标题";
+        }
+        out.putString("window", window);
         String label = whole ? "整个弹窗" : selected == null ? "" : selected.getClass().getSimpleName();
         if (selected != null && draft != null) {
-            String res = RuleDefinition.decode(draft).element().resource();
-            if (!res.isEmpty()) label += " · " + res.substring(res.lastIndexOf('/') + 1);
+            Rule.ElementSelector element = ((Rule.ElementRule) ActiveRules.decode(draft)).element();
+            String res = element.resource();
+            if (res != null) label += " · " + res.substring(res.lastIndexOf('/') + 1);
+            if (element.text() != null) out.putString("exactText", element.text().value());
         }
         out.putString("element", label);
         out.putString("message", message);
@@ -283,6 +308,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     private void clearSelection() {
+        if (selected != null) selected.removeOnAttachStateChangeListener(this);
         cancelPreview();
         selected = null;
         draft = null;
@@ -314,5 +340,6 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     @Override public void onViewAttachedToWindow(View v) {}
     @Override public void onViewDetachedFromWindow(View v) {
         if (session != null && v == session.root()) reset();
+        else if (v == selected) clearSelection();
     }
 }

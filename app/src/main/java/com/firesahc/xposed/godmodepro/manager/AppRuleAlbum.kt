@@ -84,13 +84,11 @@ private fun AlbumCard(entry: Entry, onClick: () -> Unit, onLongClick: () -> Unit
         if (preview != null) {
             Image(preview, rule.label(), content)
         } else {
-            val label = if (rule.closesWindow()) rule.window().title()
-                else rule.element().text().ifBlank { rule.element().resource().substringAfterLast('/') }
             Column(content.padding(horizontal = 8.dp), verticalArrangement = Arrangement.Center) {
                 Text(if (rule.closesWindow()) kind(entry) else stringResource(R.string.hide_element),
                     style = MaterialTheme.typography.caption, color = tint.copy(alpha = 0.7f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(label, style = MaterialTheme.typography.body2, maxLines = 1,
+                Text(rule.label(), style = MaterialTheme.typography.body2, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }
         }

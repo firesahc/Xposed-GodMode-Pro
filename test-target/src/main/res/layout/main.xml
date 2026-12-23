@@ -70,6 +70,8 @@
                 <Button android:id="@+id/popup_update" style="@style/Action" android:text="@string/update" />
                 <Button android:id="@+id/popup_delete" style="@style/Action.Second" android:text="@string/delete" />
             </LinearLayout>
+            <Button android:id="@+id/popup_menu" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="@string/popup_menu" />
         </LinearLayout>
 
         <LinearLayout style="@style/Panel">

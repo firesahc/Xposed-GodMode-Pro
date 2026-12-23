@@ -11,8 +11,9 @@ import java.util.concurrent.TimeUnit;
 /** Only accept the handshake from the system process. No rule data in broadcasts. */
 public final class Discovery {
     public static final String APP = "com.firesahc.xposed.godmodepro";
-    public static final String ACTION = APP + ".DISCOVER_V1";
-    public static final int VERSION = 1;
+    public static final String ACTION = APP + ".DISCOVER_V2";
+    public static final int VERSION = 2;
+    public static final String STORAGE_ACTION = APP + ".STORAGE_V2";
 
     private Discovery() {}
 
