@@ -214,6 +214,14 @@ def smoke(sdk, apks):
     print("Stock emulator, API", run(adb, "shell", "getprop", "ro.build.version.sdk"))
     for apk in apks:
         print(run(adb, "install", "-r", "-t", apk))
+    result = run(adb, "shell", "am", "instrument", "-w",
+                 APP + ".test/" + APP + ".diagnostics.store.DiagnosticSmoke", timeout=90)
+    reports = Path("app/build/reports")
+    reports.mkdir(parents=True, exist_ok=True)
+    (reports / "diagnostic-smoke.txt").write_text(result, encoding="utf-8")
+    print(result)
+    require("diagnostics=passed" in result and "INSTRUMENTATION_CODE: -1" in result,
+            "Manager diagnostic smoke did not pass")
     for package, activity in ((APP, ".manager.MainActivity"), (HOST, ".MainActivity")):
         component = f"{package}/{activity}"
         print(run(adb, "shell", "am", "start", "-W", "-n", component))
@@ -251,15 +259,16 @@ def main():
         env = dict(os.environ, ANDROID_HOME=str(sdk))
         subprocess.run(["gradlew.bat" if WIN else "./gradlew",
                         ":app:testDebugUnitTest", ":app:lintDebug", ":test-target:lintDebug",
-                        ":app:assembleDebug", ":app:assembleRelease",
+                        ":app:assembleDebug", ":app:assembleRelease", ":app:assembleDebugAndroidTest",
                         ":test-target:assembleDebug", ":test-target:assembleDebugAndroidTest"],
                        env=env, check=True)
     app = artifact(sdk, "app", "debug", APP, version)
     artifact(sdk, "app", "release", APP, version)
+    manager_tests = artifact(sdk, "app", "androidTest/debug", APP + ".test")
     host = artifact(sdk, "test-target", "debug", HOST)
     tests = artifact(sdk, "test-target", "androidTest/debug", HOST + ".test")
     if args.smoke:
-        smoke(sdk, [app, host, tests])
+        smoke(sdk, [app, manager_tests, host, tests])
 
 
 if __name__ == "__main__":

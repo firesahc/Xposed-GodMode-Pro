@@ -33,6 +33,7 @@ android {
         applicationId = namespace
         minSdk = 30
         targetSdk = 36
+        testInstrumentationRunner = "com.firesahc.xposed.godmodepro.diagnostics.store.DiagnosticSmoke"
         versionCode = commitCount
         versionName = buildVersion
     }
