@@ -51,12 +51,21 @@ def check_logging(source, relative, code):
     body = re.sub(r'''//[^\n]*|/\*.*?\*/|""".*?"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' ''',
                   mask, code, flags=re.S | re.X)
     body = re.sub(r'\s*\.\s*', '.', body)
+    if relative not in ('inject/TargetEntry.java', 'authority/DiagnosticRelay.java', 'manager/GodModeApplication.java'):
+        require(not re.search(r'\bDiagnosticRuntime(?:\.|::)install\b', body),
+                f'Unexpected diagnostic installation: {source}')
+    if relative not in ('authority/Authority.java', 'authority/DiagnosticRelay.java',
+                        'inject/TargetDiagnosticClient.java', 'diagnostics/core/RemoteEvents.java',
+                        'diagnostics/store/LogIngestService.java'):
+        require(not re.search(r'\bILog(?:Ingress|Policy)\b', body), f'Unexpected diagnostic IPC: {source}')
     if relative != 'diagnostics/core/DiagnosticRuntime.java':
         output = (r'\bandroid\.util\.(?:Log|Slog)\b|\b(?:Log|Slog)(?:\.|::)(?:v|d|i|w|e|wtf|println)\b'
                   r'|\bXposedBridge(?:\.|::)(?:log\b|\*)|\bSystem\.(?:out|err)\b|\bprintStackTrace\s*\(')
         alias = re.search(r'\bimport\s+de\.robv\.android\.xposed\.XposedBridge\s+as\s+(\w+)', body)
         if alias:
             output += rf'|\b{alias[1]}(?:\.|::)log\b'
+        if relative.endswith('.kt'):
+            output += r'|(?<![\w.])(?:kotlin\.io\.)?print(?:ln)?\s*\('
         require(not re.search(output, body), f'Platform logging belongs in DiagnosticRuntime: {source}')
     if relative.startswith(('authority/', 'inject/', 'runtime/')):
         require(not re.search(r'\bdiagnostics\.store\b', body),
@@ -66,7 +75,7 @@ def check_logging(source, relative, code):
         writes = (r'\b(?:FileOutputStream|FileWriter|RandomAccessFile|openFileOutput|FileChannel\.open|'
                   r'Files\.(?:write\w*|newOutputStream|newBufferedWriter)|writeText|appendText|'
                   r'writeBytes|appendBytes|outputStream|bufferedWriter)\s*\(')
-        owns_files = relative.startswith('diagnostics/') or any(
+        owns_files = relative.startswith(('diagnostics/', 'inject/', 'runtime/', 'authority/')) or any(
             re.search(log_path, text) for text in literals)
         require(not (owns_files and re.search(writes, body)) and not any(
             re.search(r'(?:^|/)diagnostics/v\d+\b|(?:^|/)crash\.pending\b|/data/misc/godmode/', text)
@@ -213,6 +222,7 @@ def main():
     version = versions()
     if not args.skip_build:
         subprocess.run([sys.executable, "-B", "scripts/test_versions.py"], check=True)
+        subprocess.run([sys.executable, "-B", "scripts/test_logging.py"], check=True)
         env = dict(os.environ, ANDROID_HOME=str(sdk))
         subprocess.run(["gradlew.bat" if WIN else "./gradlew",
                         ":app:testDebugUnitTest", ":app:lintDebug", ":test-target:lintDebug",
