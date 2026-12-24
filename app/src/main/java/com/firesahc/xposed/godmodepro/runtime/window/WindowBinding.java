@@ -4,6 +4,7 @@ import android.os.Handler;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 
 import com.firesahc.xposed.godmodepro.rule.Rule.ElementRule;
 import com.firesahc.xposed.godmodepro.runtime.execution.RuleIndex;
@@ -32,6 +33,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         }
     };
     private final WindowSession session;
+    private final WindowDiagnostics diagnostics;
     private final WindowRegistry registry;
     private final Handler main;
     private final VisibilityLedger<View> visibility = new VisibilityLedger<>(access);
@@ -54,6 +56,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
                   java.util.function.Function<View, Integer> itemType) {
         this.itemType = itemType;
         this.session = session;
+        diagnostics = new WindowDiagnostics(session.id());
         this.main = main;
         this.registry = registry;
     }
@@ -63,6 +66,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         try {
             return new WindowTree(session, visibility, itemType);
         } catch (RuntimeException ignored) {
+            diagnostics.failure(WindowDiagnostics.Failure.INSPECTION_FAILED);
             return null;
         }
     }
@@ -75,6 +79,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     void invalidate(View root, java.util.function.Predicate<View> affected, boolean restore, boolean stale) {
         if (observer == null) return;
         effects.invalidate(restore ? affected : v -> v == root, restore);
+        diagnostics.effects(visibility, false);
         if (stale) {
             selected = null;
             previewRule = null;
@@ -86,6 +91,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
 
     void refresh(RuleIndex index) {
         if (rules != index) {
+            diagnostics.resetRules();
             effects.clear();
             main.removeCallbacks(retry);
             main.removeCallbacks(dismiss);
@@ -150,6 +156,18 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         }
     }
 
+    private RuleIndex.Plan match(RuleIndex current, WindowTree tree) {
+        if (tree == null) return null;
+        boolean detailed = DiagnosticRuntime.detailed();
+        long start = System.nanoTime();
+        RuleIndex.Detail detail = detailed ? current.evaluateDetailed(tree.snapshot(), previewRule) : null;
+        RuleIndex.Plan plan = detail == null ? current.evaluate(tree.snapshot(), previewRule) : detail.plan();
+        diagnostics.evaluated(start, detail);
+        return plan;
+    }
+
+    void rebind() { diagnostics.rebind(); }
+
     private boolean evaluate(boolean commitClose) {
         if (!registry.contains(session)) return false;
         dirty = false;
@@ -158,7 +176,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             RuleIndex current = rules;
             WindowTree tree = inspect();
             if (current != rules || !registry.contains(session)) return false;
-            RuleIndex.Plan plan = tree == null ? null : current.evaluate(tree.snapshot(), previewRule);
+            RuleIndex.Plan plan = match(current, tree);
             if (plan != null && plan.closeMatched()) {
                 try {
                     if (commitClose) {
@@ -168,10 +186,11 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
                         if (closing) return true;
                     }
                 } catch (RuntimeException ignored) {
+                    diagnostics.failure(WindowDiagnostics.Failure.CLOSE_FAILED);
                     // A custom owner can throw or synchronously replace content in dismiss().
                     if (!registry.contains(session) || current != rules) return false;
                     tree = inspect();
-                    plan = tree == null ? null : current.evaluate(tree.snapshot(), previewRule);
+                    plan = match(current, tree);
                 }
             }
             if (current != rules || !registry.contains(session)) return false;
@@ -181,6 +200,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             }
             reconcile(tree, plan);
         } catch (RuntimeException ignored) {
+            diagnostics.failure(WindowDiagnostics.Failure.EVALUATION_FAILED);
             // Do not fail a host frame when a custom view refuses an operation.
         }
         return false;
@@ -191,6 +211,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         WindowEffects.Outcome result = effects.reconcile(plan, index -> tree.view(index), selected,
                 view -> view.isAttachedToWindow() && view.getRootView() == session.root(),
                 SystemClock.uptimeMillis());
+        diagnostics.effects(visibility, false);
         if (result.deadline() != Long.MAX_VALUE) main.postAtTime(retry, result.deadline());
         previewApplied = result.previewApplied();
         if (!previewApplied) {
@@ -215,5 +236,8 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         }
         observer = null;
         visibility.dispose();
+        diagnostics.effects(visibility, true);
+        diagnostics.summary();
+        diagnostics.resetRules();
     }
 }

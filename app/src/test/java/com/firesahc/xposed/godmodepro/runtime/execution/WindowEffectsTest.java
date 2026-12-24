@@ -16,8 +16,7 @@ public class WindowEffectsTest {
 
     private final Item a = new Item(), b = new Item(), c = new Item();
     private final List<Item> items = List.of(a, b, c);
-    private final WindowEffects<Item> effects = new WindowEffects<>(
-            new VisibilityLedger<>(new VisibilityLedger.Access<Item>() {
+    private final VisibilityLedger<Item> ledger = new VisibilityLedger<>(new VisibilityLedger.Access<Item>() {
                 @Override public boolean visible(Item item) { return !item.hidden; }
                 @Override public boolean hidden(Item item) { return item.hidden; }
                 @Override public void setHidden(Item item, boolean hidden) {
@@ -25,7 +24,23 @@ public class WindowEffectsTest {
                     item.hidden = hidden;
                     item.writes++;
                 }
-            }));
+            });
+    private final WindowEffects<Item> effects = new WindowEffects<>(ledger);
+
+    @Test public void countOnlyObservedTransitionsAndSeparateHostTakeover() {
+        c.refuse = true;
+        ledger.reconcile(Set.of(a, b, c));
+        ledger.reconcile(Set.of(a, b));
+        assertEquals(2, ledger.drain(VisibilityLedger.Change.HIDDEN));
+        assertEquals(0, ledger.drain(VisibilityLedger.Change.HIDDEN));
+        assertEquals(1, ledger.drain(VisibilityLedger.Change.APPLY_FAILED));
+        ledger.invalidate(item -> item == a, false);
+        ledger.dispose();
+        assertEquals(1, ledger.drain(VisibilityLedger.Change.HOST_WRITE));
+        assertEquals(1, ledger.drain(VisibilityLedger.Change.RESTORED));
+        assertEquals(1, a.writes);
+        assertEquals(2, b.writes);
+    }
 
     private WindowEffects.Outcome apply(RuleIndex.Plan plan, Set<Item> preview, long now) {
         return effects.reconcile(plan, i -> items.get(i - 1), preview, item -> !item.detached, now);

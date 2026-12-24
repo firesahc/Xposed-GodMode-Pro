@@ -5,6 +5,7 @@ import android.app.Dialog;
 import android.view.View;
 import android.view.Window;
 import android.widget.PopupWindow;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 
 /** Identity lasts for one attachment of a particular root, never persisted. */
@@ -58,10 +59,13 @@ public final class WindowSession {
         return false;
     }
 
+    boolean closeAttempted() { return closeAttempted; }
+
     boolean dismiss() {
         if (!canClose()) return false;
         // dismiss can synchronously invoke arbitrary host listeners.
         closeAttempted = true;
+        WindowDiagnostics.lifecycle(Code.WINDOW_CLOSE_REQUESTED, this);
         if (owner instanceof Dialog dialog) dialog.dismiss();
         else if (owner instanceof PopupWindow popup) popup.dismiss();
         return true;

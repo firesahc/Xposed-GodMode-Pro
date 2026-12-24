@@ -5,6 +5,10 @@ import android.os.Handler;
 import android.os.Looper;
 
 import android.view.View;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
+import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.rule.RuleCodec;
@@ -54,6 +58,8 @@ public final class WindowRuntime implements WindowRegistry.Events {
         try {
             rules = new RuleIndex(packageName, encodedRules);
         } catch (IllegalArgumentException malformed) {
+            DiagnosticRuntime.emit(Code.SNAPSHOT_REJECTED, DiagnosticLevel.WARN, DiagnosticRole.TARGET, null,
+                    b -> b.reason("INVALID_SNAPSHOT"));
             return; // Keep the last validated snapshot.
         }
         for (WindowBinding b : new ArrayList<>(bindings.values())) b.refresh(rules);
@@ -106,7 +112,10 @@ public final class WindowRuntime implements WindowRegistry.Events {
             // slider in this process can prove that its old coordinates still identify the row.
             View window = root.isAttachedToWindow() ? root.getRootView() : null;
             for (WindowSession session : bindings.keySet())
-                if (window == null || session.root() == window) session.bindingChanged();
+                if (window == null || session.root() == window) {
+                    session.bindingChanged();
+                    if (window != null) bindings.get(session).rebind();
+                }
         }
         invalidate(root, true);
     }

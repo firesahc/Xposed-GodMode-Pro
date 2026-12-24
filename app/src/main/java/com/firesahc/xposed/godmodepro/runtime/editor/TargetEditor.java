@@ -5,6 +5,10 @@ import android.os.Bundle;
 import android.view.Display;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
+import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 
 import com.firesahc.xposed.godmodepro.preview.CapturedPreview;
 import com.firesahc.xposed.godmodepro.rule.ActiveRules;
@@ -51,10 +55,29 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         return command(action, false);
     }
 
+    private enum Edit { COMMAND_FAILED, STALE_SELECTION, PREVIEW_APPLIED, PREVIEW_FAILED,
+        PREVIEW_CANCELLED, CAPTURE_READY, CAPTURE_REJECTED, IMAGE_UNAVAILABLE }
+    private final long[] lastEdit = new long[Edit.values().length];
+
+    private void report(Edit event) {
+        long now = System.nanoTime();
+        int index = event.ordinal();
+        if (lastEdit[index] != 0 && now - lastEdit[index] < 10_000_000_000L) return;
+        lastEdit[index] = now;
+        Long seq = session == null ? null : session.id();
+        DiagnosticLevel level = switch (event) {
+            case COMMAND_FAILED, PREVIEW_FAILED, IMAGE_UNAVAILABLE -> DiagnosticLevel.WARN;
+            default -> DiagnosticLevel.INFO;
+        };
+        DiagnosticRuntime.emit(Code.EDIT_COMMAND, level, DiagnosticRole.TARGET, null,
+                b -> b.windowSeq(seq).outcome(event.name()));
+    }
+
     public Bundle command(String action, boolean captureImage) {
         try {
             return perform(action, captureImage);
         } catch (RuntimeException error) {
+            report(Edit.COMMAND_FAILED);
             reset();
             return state("窗口已改变，请重新选择");
         }
@@ -181,11 +204,13 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if ("preview".equals(action)) {
             if (previewing) {
                 cancelPreview();
+                report(Edit.PREVIEW_CANCELLED);
                 return state("已取消预览");
             }
             if (!valid()) return stale("范围已变化，请重新选择并预览");
             if (captureImage) beforePreview = PreviewCapture.draw(session.root(), selected, false, outline);
             previewing = runtime.preview(session, selected, draft);
+            report(previewing ? Edit.PREVIEW_APPLIED : Edit.PREVIEW_FAILED);
             if (!previewing) discardImage();
             return state(previewing ? "预览中 · " + selection.targetCount()
                     + (options.itemRoot() ? " 个列表项" : " 个控件") : "预览失败");
@@ -219,6 +244,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     private Bundle stale(String message) {
+        report(Edit.STALE_SELECTION);
         releaseEvidence();
         clearSelection();
         resetSequence();
@@ -377,7 +403,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     /** Even UNIQUE can affect multiple rows when applied per item. */
     public String capture() {
         if (page == Page.WINDOWS || browsing || choosingEvidence || needsPreview() && !previewing) return null;
-        return valid() ? draft : null;
+        boolean ready = valid();
+        report(ready ? Edit.CAPTURE_READY : Edit.CAPTURE_REJECTED);
+        return ready ? draft : null;
     }
 
     private boolean valid() {
@@ -398,7 +426,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         View target = whole ? root : selected;
         CapturedPreview image = previewing ? beforePreview : PreviewCapture.draw(root, target, whole, outline);
         beforePreview = null;
-        return PreviewCapture.validated(root, target, image);
+        CapturedPreview result = PreviewCapture.validated(root, target, image);
+        if (result == null) report(Edit.IMAGE_UNAVAILABLE);
+        return result;
     }
 
     private void discardImage() {

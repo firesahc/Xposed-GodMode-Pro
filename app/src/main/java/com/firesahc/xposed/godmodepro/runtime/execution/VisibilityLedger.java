@@ -15,6 +15,16 @@ public final class VisibilityLedger<T> {
     }
 
     private final Access<T> access;
+    public enum Change { HIDDEN, SKIPPED, APPLY_FAILED, RESTORED, RESTORE_REQUESTED, RESTORE_FAILED, HOST_WRITE }
+    private final long[] changes = new long[Change.values().length];
+
+    public long drain(Change change) {
+        long count = changes[change.ordinal()];
+        changes[change.ordinal()] = 0;
+        return count;
+    }
+
+    private void record(Change change) { changes[change.ordinal()]++; }
     private final Set<T> owned = Collections.newSetFromMap(new IdentityHashMap<>());
 
     public VisibilityLedger(Access<T> access) { this.access = access; }
@@ -27,21 +37,35 @@ public final class VisibilityLedger<T> {
     public void reconcile(Set<T> wanted) {
         for (T item : new ArrayList<>(owned)) {
             try {
-                if (!access.hidden(item)) owned.remove(item);
+                if (!access.hidden(item)) {
+                    owned.remove(item);
+                    record(Change.HOST_WRITE);
+                }
                 else if (!wanted.contains(item)) {
                     access.setHidden(item, false);
-                    if (!access.hidden(item)) owned.remove(item);
+                    if (!access.hidden(item)) {
+                        owned.remove(item);
+                        record(Change.RESTORED);
+                    } else record(Change.RESTORE_FAILED);
                 }
             } catch (RuntimeException ignored) {
+                record(Change.RESTORE_FAILED);
                 // Retain the recovery obligation until another pass or final teardown.
             }
         }
         for (T item : wanted) {
             try {
-                if (!access.visible(item)) continue;
+                if (!access.visible(item)) {
+                    if (!owned.contains(item)) record(Change.SKIPPED);
+                    continue;
+                }
                 access.setHidden(item, true);
-                if (access.hidden(item)) owned.add(item);
+                if (access.hidden(item)) {
+                    owned.add(item);
+                    record(Change.HIDDEN);
+                } else record(Change.APPLY_FAILED);
             } catch (RuntimeException ignored) {
+                record(Change.APPLY_FAILED);
                 // An unsuccessful write cannot confer restoration rights.
             }
         }
@@ -51,10 +75,17 @@ public final class VisibilityLedger<T> {
         for (T item : new ArrayList<>(owned)) {
             if (!affected.test(item)) continue;
             owned.remove(item);
-            if (!restore) continue;
+            if (!restore) {
+                record(Change.HOST_WRITE);
+                continue;
+            }
             try {
-                if (access.hidden(item)) access.setHidden(item, false);
+                if (access.hidden(item)) {
+                    access.setHidden(item, false);
+                    record(Change.RESTORE_REQUESTED);
+                } else record(Change.HOST_WRITE);
             } catch (RuntimeException ignored) {
+                record(Change.RESTORE_FAILED);
                 // Never retry a write against a replacement binding.
             }
         }

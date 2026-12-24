@@ -38,12 +38,52 @@ def sdk_path():
     return Path(os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT") or ".")
 
 
+def check_logging(source, relative, code):
+    # Keep file literals separate from executable code: examples in comments are not calls.
+    literals = []
+
+    def mask(match):
+        token = match[0]
+        if token.startswith('"'):
+            literals.append(token.strip('"'))
+        return ' '
+
+    body = re.sub(r'''//[^\n]*|/\*.*?\*/|""".*?"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' ''',
+                  mask, code, flags=re.S | re.X)
+    body = re.sub(r'\s*\.\s*', '.', body)
+    if relative != 'diagnostics/core/DiagnosticRuntime.java':
+        output = (r'\bandroid\.util\.(?:Log|Slog)\b|\b(?:Log|Slog)(?:\.|::)(?:v|d|i|w|e|wtf|println)\b'
+                  r'|\bXposedBridge(?:\.|::)(?:log\b|\*)|\bSystem\.(?:out|err)\b|\bprintStackTrace\s*\(')
+        alias = re.search(r'\bimport\s+de\.robv\.android\.xposed\.XposedBridge\s+as\s+(\w+)', body)
+        if alias:
+            output += rf'|\b{alias[1]}(?:\.|::)log\b'
+        require(not re.search(output, body), f'Platform logging belongs in DiagnosticRuntime: {source}')
+    if relative.startswith(('authority/', 'inject/', 'runtime/')):
+        require(not re.search(r'\bdiagnostics\.store\b', body),
+                f'Manager diagnostic storage is off limits: {source}')
+    if not relative.startswith('diagnostics/store/'):
+        log_path = r'(?:^|/)diagnostics(?:/|$)|(?:^|/)crash\.pending\b|\.(?:jsonl|log)(?:\.|$)'
+        writes = (r'\b(?:FileOutputStream|FileWriter|RandomAccessFile|openFileOutput|FileChannel\.open|'
+                  r'Files\.(?:write\w*|newOutputStream|newBufferedWriter)|writeText|appendText|'
+                  r'writeBytes|appendBytes|outputStream|bufferedWriter)\s*\(')
+        owns_files = relative.startswith('diagnostics/') or any(
+            re.search(log_path, text) for text in literals)
+        require(not (owns_files and re.search(writes, body)) and not any(
+            re.search(r'(?:^|/)diagnostics/v\d+\b|(?:^|/)crash\.pending\b|/data/misc/godmode/', text)
+            for text in literals), f'Log files belong in diagnostics/store/: {source}')
+
+
 def check_imports():
-    base = Path("app/src/main/java")
+    for base in (Path("app/src/main/java"), Path("app/src/main/kotlin")):
+        check_source_tree(base)
+
+
+def check_source_tree(base):
     for source in (*base.rglob("*.java"), *base.rglob("*.kt")):
         code = source.read_text("utf-8")
         path = source.relative_to(base).as_posix()
         relative = path.removeprefix(APP.replace(".", "/") + "/")
+        check_logging(source, relative, code)
         if not relative.startswith(("inject/", "platform/xposed/")):
             require(not re.search(r"^\s*import\s+(?:static\s+)?de\.robv\.android\.xposed\.", code, re.M),
                     f"Xposed imports must stay inside inject/ or platform/xposed/: {source}")

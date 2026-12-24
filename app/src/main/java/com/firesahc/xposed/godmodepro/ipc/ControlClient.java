@@ -7,7 +7,12 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.system.ErrnoException;
 
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
+import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 import com.firesahc.xposed.godmodepro.rule.ActiveRules;
+import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.storage.RuleManager;
 
 import java.io.ByteArrayOutputStream;
@@ -132,28 +137,62 @@ public final class ControlClient implements AutoCloseable {
             }
         }
         Answer reply = new Answer();
-        connect().change(token, UUID.randomUUID().toString(), rule, reply);
-        Bundle result = reply.await();
+        IAuthority current = connect();
+        String request = UUID.randomUUID().toString();
+        EditRef edit = EditRef.of(request, rule);
+        edit.report(Code.EDIT_COMMAND, DiagnosticLevel.INFO, "REQUESTED");
+        Bundle result;
+        try {
+            current.change(token, request, rule, reply);
+            result = reply.await();
+        } catch (Exception failure) {
+            edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, "UNCONFIRMED");
+            throw failure;
+        }
         if (result.containsKey("error")) {
+            edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, "ERROR");
             state = send("status");
             state.putString("message", result.getString("error"));
         } else {
+            edit.report(Code.EDIT_REPLY, DiagnosticLevel.INFO, "CONFIRMED");
             canUndo = result.getBoolean("canUndo");
-            if (rule != null && supportsPreviews && RuleManager.previewsEnabled(context)) storePreview(capture, rule);
+            if (rule != null && supportsPreviews && RuleManager.previewsEnabled(context)) {
+                String outcome = storePreview(capture, rule);
+                edit.report(Code.PREVIEW_RESULT, "ATTACHED".equals(outcome) ? DiagnosticLevel.INFO
+                        : DiagnosticLevel.WARN, outcome);
+            }
             state = send("reset");
             state.putString("message", result.getString("message"));
         }
         return state;
     }
 
+    private record EditRef(String request, String phase, String app, String id) {
+        static EditRef of(String request, String encoded) {
+            if (encoded == null) return new EditRef(request, "UNDO", null, null);
+            try {
+                Rule rule = ActiveRules.decode(encoded);
+                return new EditRef(request, "SAVE", rule.packageName(), rule.id());
+            } catch (RuntimeException | OutOfMemoryError ignored) {
+                // Only the authority decides whether to accept the command.
+                return new EditRef(request, "SAVE", null, null);
+            }
+        }
+
+        void report(Code code, DiagnosticLevel level, String outcome) {
+            DiagnosticRuntime.emit(code, level, DiagnosticRole.MANAGER, app,
+                    b -> b.traceRef(request).ruleRef(id).phase(phase).outcome(outcome));
+        }
+    }
+
     // Runs on the controller worker, only after the authority confirms the save.
-    private void storePreview(Bundle capture, String encoded) {
+    private String storePreview(Bundle capture, String encoded) {
         Bitmap image = null;
         try {
             image = PreviewPixels.copy(capture);
-            if (image == null) return;
+            if (image == null) return "NO_IMAGE";
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            if (!image.compress(Bitmap.CompressFormat.WEBP_LOSSY, 85, bytes)) return;
+            if (!image.compress(Bitmap.CompressFormat.WEBP_LOSSY, 85, bytes)) return "ENCODE_FAILED";
             if (bytes.size() > RuleManager.MAX_PREVIEW_BYTES) {
                 // Noisy screenshots can exceed the per-rule budget. Retry once at half size.
                 Bitmap smaller = Bitmap.createScaledBitmap(image, Math.max(1, image.getWidth() / 2),
@@ -161,13 +200,14 @@ public final class ControlClient implements AutoCloseable {
                 if (smaller != image) image.recycle();
                 image = smaller;
                 bytes.reset();
-                if (!image.compress(Bitmap.CompressFormat.WEBP_LOSSY, 80, bytes)) return;
+                if (!image.compress(Bitmap.CompressFormat.WEBP_LOSSY, 80, bytes)) return "ENCODE_FAILED";
             }
-            if (bytes.size() <= RuleManager.MAX_PREVIEW_BYTES)
-                new RuleManager(context).attachPreview(ActiveRules.decode(encoded), bytes.toByteArray(),
-                        PreviewPixels.region(capture));
+            if (bytes.size() > RuleManager.MAX_PREVIEW_BYTES) return "TOO_LARGE";
+            return new RuleManager(context).attachPreview(ActiveRules.decode(encoded), bytes.toByteArray(),
+                    PreviewPixels.region(capture)) ? "ATTACHED" : "REJECTED";
         } catch (ErrnoException | RuntimeException | OutOfMemoryError ignored) {
             // The committed rule must not be retried on an optional image failure.
+            return "FAILED";
         } finally {
             if (image != null) image.recycle();
         }

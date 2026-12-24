@@ -11,6 +11,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.inspector.WindowInspector;
 import android.widget.PopupWindow;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
 
 import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
@@ -73,7 +74,7 @@ final class WindowRegistry implements Application.ActivityLifecycleCallbacks,
     private void reconcile() {
         if (!started) return;
         for (View root : new ArrayList<>(attached.keySet())) {
-            if (!root.isAttachedToWindow()) remove(root);
+            if (!root.isAttachedToWindow()) onViewDetachedFromWindow(root);
         }
         try {
             for (View root : WindowInspector.getGlobalWindowViews()) {
@@ -133,12 +134,15 @@ final class WindowRegistry implements Application.ActivityLifecycleCallbacks,
         if (host == null && owner instanceof PopupWindow popup && popup.getContentView() != null)
             host = activityOf(popup.getContentView().getContext());
         String component = host == null ? "" : host.getComponentName().flattenToString();
-        if (session.identify(kind, owner, component) || first) events.changed(session);
+        boolean identified = session.identify(kind, owner, component);
+        if (first) WindowDiagnostics.lifecycle(Code.WINDOW_ATTACH, session);
+        if (identified || first) events.changed(session);
     }
 
     private void remove(View root) {
         WindowSession session = attached.remove(root);
         if (session == null) return;
+        WindowDiagnostics.lifecycle(Code.WINDOW_DETACH, session);
         root.removeOnAttachStateChangeListener(this);
         session.release();
         events.detached(session);
@@ -171,7 +175,12 @@ final class WindowRegistry implements Application.ActivityLifecycleCallbacks,
         if (owner != null) observe(view, candidate.kind(), owner);
     }
 
-    @Override public void onViewDetachedFromWindow(View view) { remove(view); }
+    @Override public void onViewDetachedFromWindow(View view) {
+        WindowSession session = attached.get(view);
+        if (session != null && session.closeAttempted())
+            WindowDiagnostics.lifecycle(Code.WINDOW_CLOSE_OBSERVED, session);
+        remove(view);
+    }
     @Override public void onActivityCreated(Activity activity, Bundle state) {}
     @Override public void onActivityStarted(Activity activity) {}
     @Override public void onActivityPaused(Activity activity) {}

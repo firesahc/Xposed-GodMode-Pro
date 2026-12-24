@@ -29,6 +29,23 @@ public class RuleIndexTest {
 
     private static String id() { return UUID.randomUUID().toString(); }
 
+    @Test public void detailPreservesPlanAndSeparatesWindowFromElementEvidence() {
+        ElementRule rule = hide(new WindowSelector(Kind.DIALOG, HOST, "Panel", UPDATE, null, null));
+        RuleIndex index = new RuleIndex(PKG, List.of(RuleCodec.encode(rule)));
+        WindowSnapshot duplicate = new WindowSnapshot(PKG, Kind.DIALOG, HOST, "Panel", UPDATE.value(), "",
+                List.of(ROOT, BUTTON, BUTTON), true);
+        var detail = index.evaluateDetailed(duplicate, null);
+        assertEquals(index.evaluate(duplicate, null), detail.plan());
+        var match = detail.matches().get(0);
+        assertEquals(rule.id(), match.id());
+        assertEquals("MATCHED", match.window().name());
+        assertEquals("AMBIGUOUS", match.element().name());
+        assertEquals(2, match.candidates());
+        var pending = index.evaluateDetailed(panel(Kind.DIALOG, null), null).matches().get(0);
+        assertEquals("TITLE_PENDING", pending.reason().name());
+        assertNull(pending.element());
+    }
+
     private static ElementRule hide(WindowSelector window) {
         return new ElementRule(id(), PKG, window, null, LEFT, Cardinality.UNIQUE, Target.ELEMENT);
     }

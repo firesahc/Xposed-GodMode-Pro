@@ -2,6 +2,10 @@ package com.firesahc.xposed.godmodepro.storage;
 
 import android.content.Context;
 
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
+import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 import com.firesahc.xposed.godmodepro.ipc.Discovery;
 import com.firesahc.xposed.godmodepro.preview.PreviewRegion;
 import com.firesahc.xposed.godmodepro.rule.ActiveRules;
@@ -70,15 +74,32 @@ public final class RuleManager {
 
     // A false result means saved locally but notification of the running authority failed.
     private boolean change(Entry entry, Boolean enabled) {
-        RuleStorageService.store(context).change(entry, enabled);
+        String phase = enabled == null ? "DELETE" : enabled ? "ENABLE" : "DISABLE";
+        try {
+            RuleStorageService.store(context).change(entry, enabled);
+        } catch (RuntimeException failure) {
+            report(entry, Code.MANAGER_CHANGE, phase, "FAILED", DiagnosticLevel.ERROR);
+            throw failure;
+        }
+        report(entry, Code.MANAGER_CHANGE, phase, "COMMITTED", DiagnosticLevel.INFO);
         try {
             Discovery.connect(context).refreshRules(entry.rule.packageName(), entry.rule.id());
-            return true;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
+            report(entry, Code.REFRESH_REQUESTED, phase, "INTERRUPTED", DiagnosticLevel.WARN);
             return false;
         } catch (Exception unavailable) {
+            report(entry, Code.REFRESH_REQUESTED, phase, "UNAVAILABLE", DiagnosticLevel.WARN);
             return false;
         }
+        report(entry, Code.REFRESH_REQUESTED, phase, "SENT", DiagnosticLevel.INFO);
+        return true;
+    }
+
+    private static void report(Entry entry, Code code, String phase, String outcome, DiagnosticLevel level) {
+        Rule rule = entry == null ? null : entry.rule();
+        String id = rule == null ? null : rule.id();
+        DiagnosticRuntime.emit(code, level, DiagnosticRole.MANAGER, rule == null ? null : rule.packageName(),
+                b -> b.ruleRef(id).phase(phase).outcome(outcome));
     }
 }

@@ -11,6 +11,10 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Process;
 
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
+import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 import com.firesahc.xposed.godmodepro.ipc.Discovery;
 import com.firesahc.xposed.godmodepro.ipc.IStorageV2;
 import com.firesahc.xposed.godmodepro.preview.PreviewRegion;
@@ -276,6 +280,22 @@ public final class RuleStorageService extends Service {
         }
 
         Bundle transact(Request request) {
+            try {
+                return execute(request);
+            } catch (RuntimeException failure) {
+                String trace = request.id();
+                String rule = request.remove();
+                DiagnosticRuntime.emit(Code.STORAGE_FAILED, DiagnosticLevel.ERROR, DiagnosticRole.MANAGER,
+                        request.app(), b -> b.traceRef(trace).ruleRef(rule)
+                                .phase(trace == null ? "LOAD" : rule == null ? "SAVE" : "UNDO"));
+                throw failure;
+            }
+        }
+
+        private Bundle execute(Request request) {
+            Bundle response;
+            String affected;
+            boolean replay;
             SQLiteDatabase db = getWritableDatabase();
             db.beginTransaction();
             try {
@@ -290,8 +310,9 @@ public final class RuleStorageService extends Service {
                         if (cursor.moveToFirst()) previous = cursor.getBlob(0);
                     }
                 }
-                String affected = request.apply(rules, previous);
-                if (request.id() != null && previous == null) {
+                replay = previous != null;
+                affected = request.apply(rules, previous);
+                if (request.id() != null && !replay) {
                     write(db, request.app(), rules);
                     if (request.remove() != null) deletePreview(db, request.app(), request.remove());
                     db.execSQL("INSERT INTO receipts VALUES (?, ?)",
@@ -300,16 +321,23 @@ public final class RuleStorageService extends Service {
                             "(SELECT rowid FROM receipts ORDER BY rowid DESC LIMIT -1 OFFSET 512)");
                 }
                 // On replay, report the original affected ID but always return the latest snapshot.
-                Bundle response = new Bundle();
+                response = new Bundle();
                 if (!states.isEmpty())
                     rules.removeIf(encoded -> !RuleManager.Entry.read(request.app(), encoded, states).enabled());
                 response.putStringArrayList("rules", rules);
                 response.putString("affected", affected);
                 db.setTransactionSuccessful();
-                return response;
             } finally {
                 db.endTransaction();
             }
+            String trace = request.id();
+            if (trace != null) {
+                String phase = request.add() == null ? "UNDO" : "SAVE";
+                DiagnosticRuntime.emit(replay ? Code.STORAGE_REPLAYED : Code.STORAGE_COMMITTED,
+                        DiagnosticLevel.INFO, DiagnosticRole.MANAGER, request.app(),
+                        b -> b.traceRef(trace).ruleRef(affected).phase(phase));
+            }
+            return response;
         }
     }
 }
