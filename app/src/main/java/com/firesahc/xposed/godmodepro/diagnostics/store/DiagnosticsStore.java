@@ -89,18 +89,23 @@ public final class DiagnosticsStore implements AutoCloseable {
     public int mode() { return sink.policy.mode() == 3 && remainingMs() == 0 ? 2 : sink.policy.mode(); }
     public String detailPackage() { return mode() == 3 ? sink.policy.target() : ""; }
     public long remainingMs() { return Math.max(0, sink.policy.until() - SystemClock.elapsedRealtime()); }
-    public String health() {
+    public record Health(String policy, int confirmed, int targets, long observedMs,
+                         long syncMs, long remoteMs, long dropped, long errors, boolean lowSpace,
+                         String checkpoint, long invalidBatches, long staleBatches, long disabledBatches,
+                         java.util.Map<String, java.util.Map<String, Long>> lanes) {}
+
+    public Health snapshot() {
         var writer = sink.writer();
         var ack = receipt;
-        String status = ack != null && ack.policy == sink.policy
-                ? "applied targets=" + ack.confirmed + "/" + ack.total + " observedMs=" + ack.time
-                : fetched == sink.policy ? "read" : "pending";
-        return "sync=" + writer.lastSyncMs() + " dropped=" + sink.losses() + " errors=" + writer.failures()
-                + " remote=" + lastRemote + " policy=" + status
-                + " lowSpace=" + writer.lowSpace() + " checkpoint=" + sink.lastCheckpoint
-                + " invalidBatches=" + invalidBatches + " staleBatches=" + staleBatches + " disabledBatches=" + disabledBatches
-                + "\n" + sink.health(LogPartition.MANAGER) + "\n" + sink.health(LogPartition.SYSTEM)
-                + "\n" + sink.health(LogPartition.TARGET);
+        var policy = sink.policy;
+        boolean applied = ack != null && ack.policy == policy;
+        var lanes = new java.util.LinkedHashMap<String, java.util.Map<String, Long>>();
+        for (var lane : LogPartition.values()) lanes.put(lane.name(), sink.health(lane));
+        return new Health(applied ? "applied" : fetched == policy ? "read" : "pending",
+                applied ? ack.confirmed : 0, applied ? ack.total : 0, applied ? ack.time : 0,
+                writer.lastSyncMs(), lastRemote, sink.losses(), writer.failures(), writer.lowSpace(),
+                sink.lastCheckpoint, invalidBatches.get(), staleBatches.get(), disabledBatches.get(),
+                java.util.Collections.unmodifiableMap(lanes));
     }
 
     public synchronized void configure(int mode, String pkg) throws IOException {

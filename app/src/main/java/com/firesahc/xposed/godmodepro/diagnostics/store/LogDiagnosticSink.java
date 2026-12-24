@@ -104,9 +104,8 @@ public final class LogDiagnosticSink implements DiagnosticSink, AutoCloseable {
         return count;
     }
 
-    synchronized String health(LogPartition lane) {
-        return queue.health(lane) + " writerDropped=" + writer.droppedCount(lane)
-                + " appended=" + writer.appendedCount(lane) + " synced=" + writer.syncedCount(lane);
+    synchronized java.util.Map<String, Long> health(LogPartition lane) {
+        return queue.health(lane, writer, clock.getAsLong());
     }
 
     private void consume() {

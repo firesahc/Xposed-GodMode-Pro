@@ -114,6 +114,11 @@ public class AdmissionQueueTest {
             assertTrue(sink.checkpoint(policy.generation(), 4).get(5, TimeUnit.SECONDS));
             for (var lane : LogPartition.values()) {
                 assertEquals(1, sink.writer().syncedCount(lane));
+                var health = sink.health(lane);
+                assertEquals(Long.valueOf(1), health.get("accepted"));
+                assertEquals(Long.valueOf(0), health.get("queued"));
+                assertEquals(Long.valueOf(1), health.get("synced"));
+                assertThrows(UnsupportedOperationException.class, () -> health.put("queued", 100L));
                 try (var paths = Files.list(root.resolve(lane.directory()))) {
                     var row = new String(Files.readAllBytes(paths.findFirst().orElseThrow()),
                             java.nio.charset.StandardCharsets.UTF_8);

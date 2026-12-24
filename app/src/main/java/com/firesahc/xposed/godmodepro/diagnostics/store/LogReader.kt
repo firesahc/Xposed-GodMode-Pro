@@ -17,12 +17,16 @@ internal data class LogPage(val rows: List<JSONObject>, val more: Boolean, val g
 
 /** Snapshot only the segment boundaries. Never hold the writer lock across a read or SAF operation. */
 internal class LogReader(root: File, private val filter: LogFilter, private val current: () -> Long,
-                         private val health: () -> String, private val mode: () -> Int) {
+                         health: () -> String, mode: () -> Int, val stats: DiagnosticsStore.Health? = null) {
     constructor(store: DiagnosticsStore, filter: LogFilter) : this(store.root(), filter,
-        { if (store.clearing()) throw IOException("Clear incomplete") else store.generation() }, store::health, store::mode)
+        { if (store.clearing()) throw IOException("Clear incomplete") else store.generation() },
+        { "" }, store::mode, store.snapshot())
     private val generation = current()
     private val snapshotMode = mode()
-    private val snapshotHealth = health()
+    private val snapshotHealth = stats?.let {
+        "sync=${it.syncMs()} dropped=${it.dropped()} errors=${it.errors()} remote=${it.remoteMs()} " +
+            "policy=${it.policy()} lowSpace=${it.lowSpace()} checkpoint=${it.checkpoint()}"
+    } ?: health()
     private val end = System.currentTimeMillis()
     private val start = if (filter.minutes == 0) 0L else end - filter.minutes * 60000L
     private val partitions = LogPartition.values().associate { role ->
@@ -171,7 +175,17 @@ internal class LogReader(root: File, private val filter: LogFilter, private val 
                 zip.closeEntry()
             }
             zip.putNextEntry(ZipEntry("health.json"))
-            write(JSONObject().put("state", snapshotHealth).put("usage", usage).put("gaps", scan.gaps).put("sequenceJumps", scan.jumps))
+            val report = JSONObject().put("state", snapshotHealth).put("usage", usage)
+                .put("gaps", scan.gaps).put("sequenceJumps", scan.jumps)
+            stats?.let {
+                report.put("lanes", JSONObject(it.lanes())).put("checkpoint", it.checkpoint())
+                    .put("policy", it.policy()).put("confirmed", it.confirmed()).put("targets", it.targets())
+                    .put("observedMs", it.observedMs()).put("invalidBatches", it.invalidBatches())
+                    .put("staleBatches", it.staleBatches()).put("disabledBatches", it.disabledBatches())
+                    .put("syncMs", it.syncMs()).put("dropped", it.dropped()).put("errors", it.errors())
+                    .put("lowSpace", it.lowSpace()).put("remoteMs", it.remoteMs())
+            }
+            write(report)
             zip.closeEntry()
             checkCurrent()
             zip.putNextEntry(ZipEntry("manifest.json"))

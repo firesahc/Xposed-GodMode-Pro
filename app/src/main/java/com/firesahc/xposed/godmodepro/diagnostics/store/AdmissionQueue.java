@@ -90,10 +90,21 @@ final class AdmissionQueue {
         return total;
     }
 
-    String health(LogPartition lane) {
+    java.util.Map<String, Long> health(LogPartition lane, LogWriter writer, long now) {
         var q = lanes.get(lane);
-        return lane + " queued=" + q.count + " bytes=" + q.bytes + " accepted=" + q.accepted
-                + " processed=" + q.completed + " busy=" + q.busy + " expired=" + q.expired
-                + " stale=" + q.stale + " failed=" + q.failed;
+        var stats = new java.util.LinkedHashMap<String, Long>();
+        stats.put("queued", (long) q.count);
+        stats.put("bytes", (long) q.bytes);
+        stats.put("oldestWaitingMs", q.batches.isEmpty() ? 0L : Math.max(0, now - q.batches.peek().admittedMs));
+        stats.put("accepted", q.accepted);
+        stats.put("processed", q.completed);
+        stats.put("busy", q.busy);
+        stats.put("expired", q.expired);
+        stats.put("stale", q.stale);
+        stats.put("failed", q.failed);
+        stats.put("writerDropped", writer.droppedCount(lane));
+        stats.put("appended", writer.appendedCount(lane));
+        stats.put("synced", writer.syncedCount(lane));
+        return java.util.Collections.unmodifiableMap(stats);
     }
 }

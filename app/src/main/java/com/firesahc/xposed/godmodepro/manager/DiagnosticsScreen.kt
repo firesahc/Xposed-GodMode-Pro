@@ -133,7 +133,27 @@ private class IncompleteExport : java.io.IOException()
                 IconButton({ dialog = "clear" }, enabled = !busy && store != null) { Icon(Icons.Default.Delete, "清空日志") }
             }
             if (mode == 3) Preference(store?.detailPackage().orEmpty(), "剩余 ${remaining / 1000} 秒")
-            reader?.let { Preference(it.usage, store?.health()) }
+            reader?.let { snapshot ->
+                snapshot.stats?.let { health ->
+                    val state = when (health.policy()) {
+                        "applied" -> "系统已应用，目标确认 ${health.confirmed()}/${health.targets()} · " +
+                            dates.format(Date(health.observedMs()))
+                        "read" -> "系统已读取，等待确认"
+                        else -> "策略待同步"
+                    }
+                    val summary = buildString {
+                        appendLine(state)
+                        if (health.lowSpace()) appendLine("存储空间不足，写入暂停")
+                        for ((lane, values) in health.lanes()) {
+                            val name = when (lane) { "SYSTEM" -> "系统"; "TARGET" -> "目标"; else -> "管理" }
+                            appendLine("$name · 待处理 ${values["queued"]} · 已追加 ${values["appended"]} · 已同步 ${values["synced"]}")
+                        }
+                        append("本次运行丢弃 ${health.dropped()} · 写入异常 ${health.errors()}")
+                        if (health.syncMs() > 0) append("\n最近同步 ${dates.format(Date(health.syncMs()))}")
+                    }
+                    Preference(snapshot.usage, summary)
+                }
+            }
             if (notice.isNotEmpty()) Preference(notice, onClick = { notice = "" })
             Divider()
             Row(Modifier.horizontalScroll(rememberScrollState())) {
