@@ -2,6 +2,10 @@
 
 本页是重构分支的设计入口。[旧项目文档](history/README.md) 仅用于追踪历史合同。实际验证结果单独记在 [验证记录](verification.md)。
 
+## 三进程诊断日志（提案，未实现）
+
+[日志系统设计](logging.md) 定义管理进程、系统 Authority 和多个目标进程的采集、中转、分区存储、诊断导出及验收条件；[实施计划](logging-implementation-plan.md) 定义具体文件边界、阶段顺序、接口迁移和验证门槛。现有运行时仍使用 Android Log 和 XposedBridge 输出。
+
 ## 两级独立匹配（阶段 4 已接入独立测试宿主，设备待验收）
 
 - [架构设计](two-level-matching.md) 定义窗口与元素匹配、规则模型、执行和恢复语义，并列出当前实现与目标的差异。
