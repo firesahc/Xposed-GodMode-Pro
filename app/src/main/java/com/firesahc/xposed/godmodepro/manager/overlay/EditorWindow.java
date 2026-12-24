@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.drawable.Drawable;
@@ -56,6 +57,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     private String application;
     private Drawable applicationIcon;
     private final int touchSlop;
+    private final int night;
+    private final float fontScale;
     private boolean closed;
     private String editing;
     private boolean returningFocus;
@@ -72,6 +75,9 @@ final class EditorWindow implements DisplayManager.DisplayListener,
                 .createWindowContext(TYPE_APPLICATION_OVERLAY, null);
         context = new ContextThemeWrapper(window, R.style.Theme_GodModePro_Editor);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        Configuration config = context.getResources().getConfiguration();
+        night = config.uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        fontScale = config.fontScale;
         wm = window.getSystemService(WindowManager.class);
         params = new WindowManager.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT,
                 TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -609,6 +615,40 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         ui.preview.setEnabled(!browsing && (preview || state.getBoolean("canPreview")));
         ui.save.setEnabled(!browsing && state.getBoolean("canSave"));
         ui.undo.setEnabled(!browsing && state.getBoolean("canUndo"));
+    }
+
+    boolean needsNewTheme(Configuration config) {
+        return night != (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) || fontScale != config.fontScale;
+    }
+
+    // The service owns the connection. Reinflate only the manager views on theme/font changes.
+    void replace(EditorWindow old) {
+        old.navigator.finish();
+        int scroll = old.ui.body.savedScroll();
+        String text = old.editing == null ? null : old.ui.conditionEditor.conditionInput.getText().toString();
+        old.close();
+        if (old.latest != null) {
+            render(old.target, old.latest);
+            pages = old.pages;
+            editing = old.editing;
+            if (editing != null) {
+                ui.conditionEditor.conditionInput.setHint("text".equals(editing) ? R.string.element_text : R.string.element_description);
+                ui.conditionEditor.conditionInput.setText(text);
+                ui.conditionEditor.conditionInput.setSelection(text.length());
+            }
+            drawPage();
+        } else if (old.ui.targets.getVisibility() == View.VISIBLE && old.options != null) {
+            showTargets(old.options);
+        } else waiting();
+        if (old.folded) fold(true);
+        returningFocus = old.returningFocus;
+        if (old.busy) busy();
+        measureDisplay();
+        params.x = old.params.x;
+        params.y = old.params.y;
+        attach();
+        ui.body.restoreScroll(scroll);
+        if (editing()) ui.getRoot().post(() -> { if (!closed && editing()) focusInput(); });
     }
 
     void close() {

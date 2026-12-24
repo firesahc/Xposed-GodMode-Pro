@@ -12,6 +12,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -352,6 +353,24 @@ public final class EditorService extends Service {
         commands.invalidate();
         if (reason != 0) Toast.makeText(this, reason, Toast.LENGTH_SHORT).show();
         stopSelf();
+    }
+
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        if (ending || window == null || !window.needsNewTheme(config)) return;
+        EditorWindow old = window;
+        try {
+            EditorWindow next = new EditorWindow(this);
+            try {
+                next.replace(old);
+                window = next;
+            } catch (RuntimeException failed) {
+                next.close();
+                throw failed;
+            }
+        } catch (RuntimeException lost) {
+            finish(R.string.safety_stop);
+        }
     }
 
     @Override public void onDestroy() {
