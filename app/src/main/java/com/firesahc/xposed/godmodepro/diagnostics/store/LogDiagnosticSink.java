@@ -11,7 +11,9 @@ import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.Base64;
-import java.util.concurrent.*;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.LongSupplier;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import javax.crypto.Mac;
@@ -24,13 +26,32 @@ public final class LogDiagnosticSink implements DiagnosticSink, AutoCloseable {
     private volatile SecretKeySpec key;
     volatile LogPolicy policy = LogPolicy.UNKNOWN;
     final AtomicLong lost = new AtomicLong();
-    private final ThreadPoolExecutor prepare = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(256), r -> new Thread(r, "GodModePro-redact"));
+    private final AdmissionQueue queue = new AdmissionQueue();
+    private final Thread prepare;
+    private final LongSupplier clock;
+    private boolean closed;
+    private Checkpoint barrier;
+    private long accountedLosses;
+    volatile String lastCheckpoint = "none";
+
+    private record Checkpoint(LogPolicy policy, long[] prefix, CompletableFuture<Boolean> result) {}
 
     LogDiagnosticSink(Path root) throws IOException {
+        this(root, SystemClock::elapsedRealtime);
+    }
+
+    LogDiagnosticSink(Path root, LongSupplier clock) throws IOException {
         this.root = root;
+        this.clock = clock;
         writer = new LogWriter(root, LogWriterConfig.builder().build());
-        rotateKey();
+        prepare = new Thread(this::consume, "GodModePro-redact");
+        try {
+            rotateKey();
+            prepare.start();
+        } catch (IOException | RuntimeException failure) {
+            writer.close();
+            throw failure;
+        }
     }
 
     void rotateKey() throws IOException {
@@ -54,31 +75,120 @@ public final class LogDiagnosticSink implements DiagnosticSink, AutoCloseable {
                 mac.doFinal((domain + ":" + raw).getBytes(StandardCharsets.UTF_8))).substring(0, 16);
     }
 
-    boolean append(DiagnosticEvent event, LogPolicy expected) {
-        if (expected != policy || !expected.allows(event.level(), event.appRef(), SystemClock.elapsedRealtime())) return false;
-        try {
-            prepare.execute(() -> {
-                if (policy != expected) return;
+    synchronized void update(LogPolicy next) {
+        policy = next;
+        if (next.mode() == 0) writer.discardWaiting();
+        notifyAll();
+    }
+
+    synchronized int offer(List<DiagnosticEvent> batch, LogPolicy expected, int bytes) {
+        if (expected != policy || expected.generation() != writer.generation()) return LogPolicy.STALE;
+        if (closed) return LogPolicy.DISABLED;
+        int result = queue.offer(batch, policy, bytes, clock.getAsLong());
+        if (result == LogPolicy.ACCEPTED) notifyAll();
+        return result;
+    }
+
+    synchronized CompletableFuture<Boolean> checkpoint(long generation, long version) {
+        if (closed || policy.generation() != generation || policy.version() != version || barrier != null)
+            return CompletableFuture.completedFuture(false);
+        barrier = new Checkpoint(policy, queue.prefix(), new CompletableFuture<>());
+        lastCheckpoint = "pending";
+        notifyAll();
+        return barrier.result;
+    }
+
+    synchronized long losses() {
+        long count = queue.lost() + lost.get();
+        for (var lane : LogPartition.values()) count += writer.droppedCount(lane);
+        return count;
+    }
+
+    synchronized String health(LogPartition lane) {
+        return queue.health(lane) + " writerDropped=" + writer.droppedCount(lane)
+                + " appended=" + writer.appendedCount(lane) + " synced=" + writer.syncedCount(lane);
+    }
+
+    private void consume() {
+        while (true) {
+            AdmissionQueue.Batch batch;
+            Checkpoint pending;
+            synchronized (this) {
+                if (closed) return;
+                pending = barrier != null && queue.complete(barrier.prefix) ? barrier : null;
+                batch = pending == null ? queue.poll() : null;
+                if (pending == null && batch == null) {
+                    try { wait(); } catch (InterruptedException stop) { return; }
+                    continue;
+                }
+            }
+            if (pending != null) {
+                boolean ok = false;
                 try {
-                    var safe = event.toBuilder().appRef(alias("app", event.appRef()))
-                            .ruleRef(alias("rule", event.ruleRef())).traceRef(alias("trace", event.traceRef())).build();
-                    var row = com.firesahc.xposed.godmodepro.diagnostics.store.DiagnosticEvent.fromApi(safe, expected.generation());
-                    if (policy == expected && writer.append(LogPartition.valueOf(safe.role().name()), row)
-                            != LogAppendResult.ACCEPTED) lost.incrementAndGet();
-                } catch (Exception failure) { lost.incrementAndGet(); }
-            });
-            return true;
-        } catch (RejectedExecutionException full) { lost.incrementAndGet(); return false; }
+                    writer.flush();
+                    long loss = losses();
+                    ok = pending.policy == policy && accountedLosses == loss;
+                    accountedLosses = loss;
+                } catch (IOException | RuntimeException ignored) { /* Report a failed barrier. */ }
+                synchronized (this) {
+                    barrier = null;
+                    lastCheckpoint = ok ? "synced" : "incomplete";
+                }
+                pending.result.complete(ok);
+            } else process(batch);
+        }
+    }
+
+    private void process(AdmissionQueue.Batch batch) {
+        int stale = 0, expired = 0, failed = 0;
+        for (var event : batch.events()) {
+            long now = clock.getAsLong();
+            if (now - batch.admittedMs() >= 300_000) { expired++; continue; }
+            if (batch.policy() != policy || !batch.policy().allows(event.level(), event.appRef(), now)) {
+                stale++; continue;
+            }
+            try {
+                var safe = event.toBuilder().appRef(alias("app", event.appRef()))
+                        .ruleRef(alias("rule", event.ruleRef())).traceRef(alias("trace", event.traceRef())).build();
+                var row = com.firesahc.xposed.godmodepro.diagnostics.store.DiagnosticEvent.fromApi(safe, batch.policy().generation());
+                LogAppendResult outcome;
+                synchronized (this) {
+                    if (batch.policy() != policy) { stale++; continue; }
+                    outcome = writer.append(batch.lane(), row);
+                }
+                // The writer already counts queue drops and priority evictions.
+                if (outcome != LogAppendResult.ACCEPTED && outcome != LogAppendResult.DROPPED) failed++;
+            } catch (Exception failure) { failed++; }
+        }
+        synchronized (this) { queue.finish(batch, stale, expired, failed); }
+    }
+
+    private boolean append(DiagnosticEvent event, LogPolicy expected) {
+        if (!expected.allows(event.level(), event.appRef(), clock.getAsLong())) return false;
+        int result = offer(List.of(event), expected, 2048);
+        if (result != LogPolicy.ACCEPTED) lost.incrementAndGet();
+        return result == LogPolicy.ACCEPTED;
     }
 
     @Override public boolean tryEmit(DiagnosticEvent event) { return append(event, policy); }
     @Override public boolean tryEmit(EventSpec spec) {
         var expected = policy;
-        return expected.allows(spec.level(), spec.appRef(), SystemClock.elapsedRealtime())
+        return expected.allows(spec.level(), spec.appRef(), clock.getAsLong())
                 && append(spec.factory().get(), expected);
     }
     @Override public boolean tryEmit(Supplier<DiagnosticEvent> factory) { return tryEmit(factory.get()); }
     @Override public boolean tryEmitImmediate(CrashSpec crash) { return false; }
     public LogWriter writer() { return writer; }
-    @Override public void close() throws IOException { prepare.shutdownNow(); writer.close(); }
+    @Override public void close() throws IOException {
+        Checkpoint pending;
+        synchronized (this) {
+            closed = true;
+            pending = barrier;
+            notifyAll();
+        }
+        if (pending != null) pending.result.complete(false);
+        try { prepare.join(5000); }
+        catch (InterruptedException stop) { Thread.currentThread().interrupt(); }
+        writer.close();
+    }
 }
