@@ -39,6 +39,39 @@ class LogReaderTest {
         assertTrue(reader().page().rows.isEmpty())
     }
 
+    @Test fun crashRetriesCollapseAcrossFormatsButSeparateBootsSurvive() = runBlocking {
+        fun crash(boot: String, suffix: String = "") = JSONObject(line(0))
+            .put("event", "manager.uncaught").put("sourceId", "manager-v1-0123456789abcdef$suffix")
+            .put("bootScope", boot).put("elapsedNs", 123).toString() + "\n"
+        File(root, "manager/segment-1.open").writeText(crash("a") + crash("b") + crash("a", "-a"))
+        val page = reader().page()
+        assertEquals(listOf("a", "b"), page.rows.map { it.getString("bootScope") })
+        assertEquals(0, page.jumps)
+    }
+
+    @Test fun exportReportsMissingSegmentAndCompleteLineBoundary() = runBlocking {
+        val sealedFile = File(root, "manager/segment-1.jsonl").apply { writeText(line(1)) }
+        val complete = line(2) + line(5)
+        val active = File(root, "manager/segment-2.open").apply { writeText(complete + "tail") }
+        val view = reader("MANAGER")
+        assertTrue(sealedFile.delete())
+        active.appendText("\n" + line(6))
+        val bytes = ByteArrayOutputStream()
+        view.export(bytes)
+        val files = ZipInputStream(bytes.toByteArray().inputStream()).use { zip ->
+            generateSequence { zip.nextEntry }.associate { it.name to String(zip.readBytes()) }
+        }
+        val manifest = JSONObject(files.getValue("manifest.json"))
+        val mark = manifest.getJSONArray("watermarks").getJSONObject(0)
+        assertEquals(complete.toByteArray().size, mark.getInt("endOffsetExclusive"))
+        assertEquals(4, mark.getInt("partialTailBytes"))
+        assertEquals(1, manifest.getJSONArray("missingSegments").getJSONObject(0).getInt("segment"))
+        assertEquals(2, manifest.getInt("readGaps"))
+        assertEquals(1, manifest.getInt("sequenceJumps"))
+        assertFalse(manifest.getBoolean("readComplete"))
+        assertEquals(2, files.getValue("manager.jsonl").trim().lines().size)
+    }
+
     @Test fun filteredExportUsesFreshAliasesAndOmitsUnknownFields() = runBlocking {
         File(root, "manager/segment-1.open").writeText(line(1))
         File(root, "target/segment-1.open").writeText(line(2, "TARGET") + "bad\n")

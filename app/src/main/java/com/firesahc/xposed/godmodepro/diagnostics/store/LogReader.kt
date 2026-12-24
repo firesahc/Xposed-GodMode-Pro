@@ -4,6 +4,7 @@ import com.firesahc.xposed.godmodepro.BuildConfig
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -12,7 +13,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 internal data class LogFilter(val domain: String, val level: String, val query: String, val minutes: Int)
-internal data class LogPage(val rows: List<JSONObject>, val more: Boolean, val gaps: Int)
+internal data class LogPage(val rows: List<JSONObject>, val more: Boolean, val gaps: Int, val jumps: Int = 0)
 
 /** Snapshot only the segment boundaries. Never hold the writer lock across a read or SAF operation. */
 internal class LogReader(root: File, private val filter: LogFilter, private val current: () -> Long,
@@ -20,6 +21,8 @@ internal class LogReader(root: File, private val filter: LogFilter, private val 
     constructor(store: DiagnosticsStore, filter: LogFilter) : this(store.root(), filter,
         { if (store.clearing()) throw IOException("Clear incomplete") else store.generation() }, store::health, store::mode)
     private val generation = current()
+    private val snapshotMode = mode()
+    private val snapshotHealth = health()
     private val end = System.currentTimeMillis()
     private val start = if (filter.minutes == 0) 0L else end - filter.minutes * 60000L
     private val partitions = LogPartition.values().associate { role ->
@@ -39,6 +42,8 @@ internal class LogReader(root: File, private val filter: LogFilter, private val 
         var job: kotlinx.coroutines.Job? = null
         var gaps = 0
         var jumps = 0
+        val watermarks = JSONArray()
+        val missing = JSONArray()
     }
     private val paging = Scan()
 
@@ -68,7 +73,15 @@ internal class LogReader(root: File, private val filter: LogFilter, private val 
         val previous = LinkedHashMap<String, Long>()
         for ((file, size) in partitions.getValue(domain)) {
             checkCurrent()
-            if (size !in 0..524288L) { gaps++; continue }
+            val mark = JSONObject().put("source", domain)
+                .put("segment", file.nameWithoutExtension.substringAfter('-').toLong())
+                .put("snapshotBytes", size).put("startOffset", 0)
+            watermarks.put(mark)
+            if (size !in 0..524288L) {
+                gaps++
+                mark.put("error", "INVALID_SIZE")
+                continue
+            }
             val data = ByteArray(size.toInt())
             try {
                 val stream = try { file.inputStream() } catch (missing: java.io.FileNotFoundException) {
@@ -77,28 +90,46 @@ internal class LogReader(root: File, private val filter: LogFilter, private val 
                 }
                 stream.use { java.io.DataInputStream(it).readFully(data) }
             }
-            catch (_: IOException) { gaps++; continue }
-            var last = -1
-            for (i in data.lastIndex downTo -1) {
+            catch (failure: IOException) {
+                gaps++
+                if (failure is java.io.FileNotFoundException) {
+                    missing.put(mark.put("error", "MISSING"))
+                } else mark.put("error", "READ_FAILED")
+                continue
+            }
+            var last = data.lastIndexOf(10.toByte())
+            mark.put("endOffsetExclusive", last + 1)
+            if (last != data.lastIndex) {
+                mark.put("partialTailBytes", data.lastIndex - last)
+                gaps++
+            }
+            val before = gaps
+            for (i in last - 1 downTo -1) {
                 if (i and 8191 == 0) job?.ensureActive()
                 if (i >= 0 && data[i] != 10.toByte()) continue
                 val length = last - i - 1
                 last = i
-                if (length < 0) continue
                 if (length !in 1..4095) { gaps++; continue }
                 val row = try { decode(String(data, i + 1, length, Charsets.UTF_8), domain) }
                     catch (_: Exception) { gaps++; null } ?: continue
-                val key = row.optString("sourceId") + ":" + row.optLong("sequence")
+                val source = row.getString("sourceId")
+                val seq = row.getLong("sequence")
+                // Older C1 archives reused the thread alias and sequence across boots.
+                val crash = domain == "MANAGER" && row.getString("event") == "manager.uncaught"
+                val boot = row.optString("bootScope")
+                val key = if (crash) {
+                    "crash:${source.removeSuffix("-$boot")}:$boot:${row.getLong("timestamp")}:${row.optLong("elapsedNs")}"
+                } else "$source:$seq"
                 if (!recent.add(key)) continue
                 if (recent.size > 1024) recent.remove(recent.first())
-                val seq = row.getLong("sequence")
-                val newer = previous.put(row.getString("sourceId"), seq)
+                val newer = if (crash) null else previous.put(source, seq)
                 if (previous.size > 256) previous.remove(previous.keys.first())
                 if (newer != null && newer > seq && newer - seq > 1) jumps++
                 if (filter.level.isNotEmpty() && filter.level != row.getString("level")) continue
                 if (filter.query.isNotBlank() && !row.toString().contains(filter.query.trim(), true)) continue
                 yield(row)
             }
+            mark.put("invalidRows", gaps - before)
         }
     }
 
@@ -116,7 +147,7 @@ internal class LogReader(root: File, private val filter: LogFilter, private val 
             heads[index] = if (cursor.hasNext()) cursor.next() else null
         }
         checkCurrent()
-        return LogPage(result, heads.any { it != null }, paging.gaps + paging.jumps)
+        return LogPage(result, heads.any { it != null }, paging.gaps, paging.jumps)
     }
 
     suspend fun export(out: OutputStream) {
@@ -140,11 +171,13 @@ internal class LogReader(root: File, private val filter: LogFilter, private val 
                 zip.closeEntry()
             }
             zip.putNextEntry(ZipEntry("health.json"))
-            write(JSONObject().put("state", health()).put("usage", usage).put("gaps", scan.gaps).put("sequenceJumps", scan.jumps))
+            write(JSONObject().put("state", snapshotHealth).put("usage", usage).put("gaps", scan.gaps).put("sequenceJumps", scan.jumps))
             zip.closeEntry()
             checkCurrent()
             zip.putNextEntry(ZipEntry("manifest.json"))
-            write(JSONObject().put("schema", 1).put("version", BuildConfig.VERSION_NAME).put("mode", mode())
+            write(JSONObject().put("schema", 1).put("version", BuildConfig.VERSION_NAME).put("mode", snapshotMode)
+                .put("watermarks", scan.watermarks).put("missingSegments", scan.missing)
+                .put("healthAtSnapshot", snapshotHealth)
                 .put("from", start).put("to", end).put("source", filter.domain).put("level", filter.level)
                 .put("filtered", filter.query.isNotBlank()).put("readGaps", scan.gaps).put("sequenceJumps", scan.jumps)
                 .put("readComplete", scan.gaps == 0).put("delivery", "best-effort"))

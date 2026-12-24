@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.*
@@ -118,7 +119,8 @@ private class IncompleteExport : java.io.IOException()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { notice = "无法读取日志，请刷新" }
     }
-    LazyColumn(Modifier.fillMaxWidth()) {
+    val listState = rememberLazyListState()
+    LazyColumn(Modifier.fillMaxWidth(), state = listState) {
         item {
             Section("采集与存储")
             Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -143,14 +145,17 @@ private class IncompleteExport : java.io.IOException()
                 singleLine = true, label = { Text("事件、应用别名、规则、请求或版本") })
             if (busy || page == null && notice.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (page?.rows?.isEmpty() == true) Preference(if (mode == 0) "采集已关闭，未找到历史记录" else "没有符合条件的记录")
-            if ((page?.gaps ?: 0) > 0) Preference("日志存在缺口：${page?.gaps}")
+            if ((page?.gaps ?: 0) > 0) Preference("读取缺口：${page?.gaps}", "部分分段或记录无法完整读取，请刷新后核对。")
+            if ((page?.jumps ?: 0) > 0) Preference("序号跳变：${page?.jumps}", "可能发生乱序或丢失，不能据此判断业务失败。")
         }
         items(page?.rows.orEmpty()) { row ->
-            val title = "${row.optString("level")} · ${row.optString("event")}"
+            val explanation = explainDiagnostic(row)
+            val title = "${row.optString("level")} · ${explanation?.summary ?: row.optString("event")}"
             val info = listOf("source", "status", "outcome", "reason", "errorCode", "phase", "appRef", "ruleRef",
                 "traceRef", "revision", "windowSeq", "count", "durationUs", "sourceId", "sequence")
                 .filter(row::has).joinToString("  ") { "$it=${row.optString(it)}" }
-            SelectionContainer { Preference(title, "接收 " + dates.format(Date(row.optLong("receivedMs"))) +
+            val advice = explanation?.let { "${it.action}\n${row.optString("event")} · " }.orEmpty()
+            SelectionContainer { Preference(title, advice + "接收 " + dates.format(Date(row.optLong("receivedMs"))) +
                 " · 发生 " + dates.format(Date(row.optLong("timestamp"))) + "\n" + info) }
             Divider()
         }
@@ -161,11 +166,15 @@ private class IncompleteExport : java.io.IOException()
                 scope.launch {
                     try {
                         val next = withContext(Dispatchers.IO) { cursor.page() }
-                        if (cursor === reader) page = next.copy(rows = page?.rows.orEmpty() + next.rows)
-                    } catch (_: Exception) { notice = "列表已变化，请刷新" }
+                        if (cursor === reader) {
+                            page = next
+                            listState.scrollToItem(0)
+                        }
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { if (cursor === reader) notice = "列表已变化，请刷新" }
                     finally { busy = false }
                 }
-            }) { Text("加载更多") }
+            }) { Text("下一页（刷新返回首页）") }
         }
     }
     if (dialog.isNotEmpty()) AlertDialog(onDismissRequest = { dialog = "" }, title = {
