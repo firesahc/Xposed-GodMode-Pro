@@ -24,6 +24,45 @@ public class CrashJournalTest {
         return new CrashJournal(temp.getRoot(), writer::generation, () -> 2, null);
     }
 
+    @Test public void legacySlotKeepsIdentityOnRetryButNotAcrossBoots() throws Exception {
+        try (LogWriter writer = writer()) {
+            String source = "manager-v617-0123456789abcdef";
+            for (String boot : new String[]{"abc", "abc", "def"}) {
+                String slot = "C1\n" + writer.generation() + "\n" + System.currentTimeMillis()
+                        + "\n123\n" + boot + "\n" + source + "\nIllegalStateException\n";
+                Files.write(pending(), slot.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                journal(writer).archive(writer);
+                assertFalse(Files.exists(pending()));
+            }
+            var rows = Files.readAllLines(temp.getRoot().toPath().resolve("manager/segment-000001.open"));
+            assertEquals(3, rows.size());
+            assertTrue(rows.get(0).contains(source + "-abc"));
+            assertTrue(rows.get(1).contains(source + "-abc"));
+            assertTrue(rows.get(2).contains(source + "-def"));
+        }
+    }
+
+    @Test public void earlyAndUnknownGenerationDelegateWithoutTouchingPreviousSlot() throws Exception {
+        Thread thread = Thread.currentThread();
+        Throwable failure = new Error("not recorded");
+        AtomicInteger calls = new AtomicInteger();
+        Thread.UncaughtExceptionHandler previous = (t, e) -> {
+            assertSame(thread, t);
+            assertSame(failure, e);
+            calls.incrementAndGet();
+        };
+        new CrashJournal.Startup(previous).uncaughtException(thread, failure);
+        try (LogWriter writer = writer()) {
+            journal(writer).uncaughtException(thread, new IllegalStateException());
+            byte[] original = Files.readAllBytes(pending());
+            CrashJournal unknown = new CrashJournal(temp.getRoot(), () -> 0, () -> 2, previous);
+            unknown.uncaughtException(thread, failure);
+            unknown.archive(writer);
+            assertArrayEquals(original, Files.readAllBytes(pending()));
+            assertEquals(2, calls.get());
+        }
+    }
+
     @Test public void restartArchivesOnlyLatestSanitizedCrashOnce() throws Exception {
         Thread thread = new Thread("private-thread");
         Throwable failure = new IllegalStateException("private-message", new Exception("private-cause"));

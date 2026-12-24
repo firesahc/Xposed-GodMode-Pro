@@ -12,12 +12,12 @@ import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.Deque;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -37,6 +37,13 @@ public final class LogWriter implements AutoCloseable {
     private Request request;
 
     public LogWriter(Path root, LogWriterConfig config) throws IOException {
+        this(root, config, () -> root.toFile().getUsableSpace());
+    }
+
+    private final LongSupplier usableSpace;
+
+    LogWriter(Path root, LogWriterConfig config, LongSupplier usableSpace) throws IOException {
+        this.usableSpace = usableSpace;
         this.root = root;
         this.config = config;
         Files.createDirectories(root);
@@ -60,26 +67,30 @@ public final class LogWriter implements AutoCloseable {
     private boolean spaceAvailable() {
         long now = System.nanoTime();
         if (nextSpaceCheck == 0 || now >= nextSpaceCheck) {
-            nextSpaceCheck = now + TimeUnit.SECONDS.toNanos(lowSpace ? 30 : 5);
-            long free = root.toFile().getUsableSpace();
+            long free = usableSpace.getAsLong();
             lowSpace = free < (lowSpace ? 64L : 32L) * 1024 * 1024;
+            nextSpaceCheck = now + TimeUnit.SECONDS.toNanos(lowSpace ? 30 : 5);
         }
         return !lowSpace;
     }
     public long lastSyncMs() { return lastSyncMs; }
+    public long appendedCount(LogPartition partition) { return partitions.get(partition).appended; }
+    public long syncedCount(LogPartition partition) { return partitions.get(partition).synced; }
     public long droppedCount(LogPartition partition) { return partitions.get(partition).queue.dropped(); }
 
     public LogAppendResult append(LogPartition partition, DiagnosticEvent event) {
         if (partition == null || event == null) return LogAppendResult.CLOSED;
         if (event.generation() != generation) return LogAppendResult.STALE_GENERATION;
         if (!event.level().isAtLeast(config.minimumLevel())) return LogAppendResult.DROPPED;
-        if (event.toJsonLine().getBytes(StandardCharsets.UTF_8).length >
+        byte[] line = event.toJsonLine().getBytes(StandardCharsets.UTF_8);
+        if (line.length >
                 Math.min(config.segmentBytes(), config.maxEventBytes())) return LogAppendResult.TOO_LARGE;
         synchronized (monitor) {
             if (event.generation() != generation) return LogAppendResult.STALE_GENERATION;
             if (closed || clearing) return LogAppendResult.CLOSED;
-            if (!partitions.get(partition).queue.offer(event)) return LogAppendResult.DROPPED;
-            monitor.notifyAll();
+            BoundedPartitionQueue queue = partitions.get(partition).queue;
+            if (!queue.offer(event.level(), line, null)) return LogAppendResult.DROPPED;
+            if (queue.size() == 1) monitor.notifyAll();
             return LogAppendResult.ACCEPTED;
         }
     }
@@ -91,6 +102,9 @@ public final class LogWriter implements AutoCloseable {
     }
 
     public void flush() throws IOException { submit(false); }
+    void discardWaiting() {
+        for (Partition p : partitions.values()) p.queue.discardWaiting();
+    }
     public long clear() throws IOException { return submit(true); }
 
     // Freeze the exact prefix here, so subsequent offers cannot evict it or starve flush.
@@ -99,7 +113,7 @@ public final class LogWriter implements AutoCloseable {
         synchronized (monitor) {
             if (closed || request != null) throw new IOException("Writer unavailable");
             clearing = clear;
-            for (Partition p : partitions.values()) next.prefix.put(p.role, p.queue.drain());
+            for (Partition p : partitions.values()) p.queue.freeze();
             request = next;
             monitor.notifyAll();
         }
@@ -132,26 +146,42 @@ public final class LogWriter implements AutoCloseable {
             long nextSweep = System.nanoTime() + TimeUnit.MINUTES.toNanos(1);
             while (true) {
                 Request current;
+                boolean closing;
                 synchronized (monitor) {
                     current = request;
-                    if (current == null && !hasEvents()) {
-                        if (closed) break;
+                    closing = current == null && closed;
+                    if (closing) {
+                        for (Partition p : partitions.values()) p.queue.freeze();
+                        current = new Request(false);
+                    }
+                    if (current == null) {
                         long now = System.nanoTime();
                         long delay = Math.min(nextSync - now, nextSweep - now);
+                        for (Partition p : partitions.values()) {
+                            if (p.queue.size() == 0) continue;
+                            long retry = p.retryAfter == 0 ? 0 : p.retryAfter - now;
+                            if (lowSpace) retry = Math.max(retry, nextSpaceCheck - now);
+                            delay = Math.min(delay, retry);
+                        }
                         if (delay > 0) {
                             TimeUnit.NANOSECONDS.timedWait(monitor, delay);
                             continue;
                         }
                     }
                 }
-                if (current != null) execute(current);
-                else for (Partition p : partitions.values()) {
-                    DiagnosticEvent event;
-                    synchronized (monitor) {
-                        if (request != null) break;
-                        event = p.queue.poll();
+                if (current != null) {
+                    execute(current);
+                    if (closing) {
+                        terminalFailure = current.error;
+                        break;
                     }
-                    if (event != null) p.write(event);
+                } else for (Partition p : partitions.values()) {
+                    synchronized (monitor) {
+                        if (request != null || closed) break;
+                        if (p.queue.size() == 0 || p.retryAfter != 0 && System.nanoTime() < p.retryAfter) continue;
+                    }
+                    if (!spaceAvailable()) break;
+                    p.writeHead(false);
                 }
                 long now = System.nanoTime();
                 if (now - nextSync >= 0) {
@@ -183,14 +213,13 @@ public final class LogWriter implements AutoCloseable {
         }
     }
 
-    private boolean hasEvents() {
-        for (Partition p : partitions.values()) if (p.queue.size() > 0) return true;
-        return false;
-    }
-
     private void execute(Request current) {
         if (current.clear) {
             try {
+                for (Partition p : partitions.values()) {
+                    p.queue.drain();
+                    p.retryAfter = 0;
+                }
                 long next = randomGeneration();
                 persist(next, true);
                 generation = next;
@@ -205,13 +234,20 @@ public final class LogWriter implements AutoCloseable {
                 synchronized (monitor) { closed = true; }
             }
         } else {
+            // One immediate probe per barrier. A failed head stays charged to the queue.
+            nextSpaceCheck = 0;
             for (Partition p : partitions.values()) {
-                for (DiagnosticEvent event : current.prefix.get(p.role)) p.write(event);
+                while (p.queue.hasFrozen()) {
+                    if (!spaceAvailable()) {
+                        current.error = new IOException("Low disk space");
+                        break;
+                    }
+                    if (!p.writeHead(true)) break;
+                }
+                p.queue.thaw();
             }
             syncAll();
-            current.error = pendingFailure;
-            // A completed explicit barrier lets callers repair and retry without waiting for automatic backoff.
-            if (pendingFailure != null) for (Partition p : partitions.values()) p.retryAfter = 0;
+            if (pendingFailure != null) current.error = pendingFailure;
             pendingFailure = null;
         }
         synchronized (monitor) {
@@ -231,7 +267,6 @@ public final class LogWriter implements AutoCloseable {
     private static final class Request {
         final boolean clear;
         final CountDownLatch done = new CountDownLatch(1);
-        final EnumMap<LogPartition, Deque<DiagnosticEvent>> prefix = new EnumMap<>(LogPartition.class);
         IOException error;
         Request(boolean clear) { this.clear = clear; }
     }
@@ -239,7 +274,9 @@ public final class LogWriter implements AutoCloseable {
     private final class Partition {
         final LogPartition role;
         final Path directory;
-        final BoundedPartitionQueue queue = new BoundedPartitionQueue(config.queueCapacity());
+        final BoundedPartitionQueue queue;
+        volatile long appended, synced;
+        long unforced;
         FileChannel channel;
         Path active;
         long sequence, bytes, started, sealedBytes, retryAfter;
@@ -247,13 +284,18 @@ public final class LogWriter implements AutoCloseable {
 
         Partition(LogPartition role) {
             this.role = role;
+            queue = new BoundedPartitionQueue(config.queueCapacity(role), config.queueBytes(role));
             directory = root.resolve(role.directory());
         }
 
         void failed(Exception failure) {
+            failed(failure, true);
+        }
+
+        void failed(Exception failure, boolean report) {
             retryAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             failures++;
-            if (pendingFailure == null) pendingFailure = new IOException(role.name(), failure);
+            if (report && pendingFailure == null) pendingFailure = new IOException(role.name(), failure);
             release();
         }
 
@@ -268,27 +310,24 @@ public final class LogWriter implements AutoCloseable {
             channel = null;
             active = null;
             ready = dirty = false;
+            unforced = 0;
         }
 
         void sync() throws IOException {
             if (!dirty) return;
             channel.force(true);
+            synced += unforced;
+            unforced = 0;
             lastSyncMs = System.currentTimeMillis();
             dirty = false;
         }
 
-        void write(DiagnosticEvent event) {
-            if (event.generation() != generation) return;
+        boolean writeHead(boolean barrier) {
+            byte[] line = queue.beginWrite();
+            if (line == null) return false;
+            boolean success = false;
             try {
-                if (!spaceAvailable() || retryAfter != 0 && System.nanoTime() < retryAfter) {
-                    failures++;
-                    if (pendingFailure == null) pendingFailure = new IOException("Log partition paused");
-                    return;
-                }
                 retryAfter = 0;
-                byte[] line = event.toJsonLine().getBytes(StandardCharsets.UTF_8);
-                if (line.length > Math.min(config.segmentBytes(), config.maxEventBytes()))
-                    throw new IOException("Oversize line");
                 if (!ready) recover();
                 long now = System.currentTimeMillis();
                 if (active != null && (bytes + line.length > config.segmentBytes() || newDay(now))) seal();
@@ -306,7 +345,17 @@ public final class LogWriter implements AutoCloseable {
                 writeFully(channel, line);
                 bytes += line.length;
                 dirty = true;
-            } catch (IOException | RuntimeException e) { failed(e); }
+                appended++;
+                unforced++;
+                success = true;
+                return true;
+            } catch (IOException | RuntimeException e) {
+                // A retained head can be retried, but releasing a dirty channel loses its force guarantee.
+                failed(e, barrier || dirty);
+                return false;
+            } finally {
+                queue.finishWrite(success);
+            }
         }
 
         boolean newDay(long now) {
@@ -468,7 +517,7 @@ public final class LogWriter implements AutoCloseable {
         syncDirectory(root);
     }
 
-    private static void syncDirectory(Path path) throws IOException {
+    static void syncDirectory(Path path) throws IOException {
         // Windows does not support opening directory handles through FileChannel.
         if (java.io.File.separatorChar == '\\') return;
         try (FileChannel directory = FileChannel.open(path, StandardOpenOption.READ)) {

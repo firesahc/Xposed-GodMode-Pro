@@ -13,14 +13,15 @@ import com.firesahc.xposed.godmodepro.diagnostics.store.DiagnosticsStore;
 public final class GodModeApplication extends Application {
     @Override public void onCreate() {
         super.onCreate();
-        new Thread(this::initializeDiagnostics, "manager-diagnostics").start();
+        CrashJournal.Startup startup = CrashJournal.installEarly();
+        new Thread(() -> initializeDiagnostics(startup), "manager-diagnostics").start();
     }
 
-    private void initializeDiagnostics() {
+    private void initializeDiagnostics(CrashJournal.Startup startup) {
         try {
             DiagnosticsStore store = DiagnosticsStore.install(this);
             DiagnosticRuntime.install(store.sink());
-            CrashJournal.install(store);
+            startup.attach(store);
             DiagnosticRuntime.emit(DiagnosticCodes.Code.MODULE_INIT, DiagnosticLevel.INFO,
                     DiagnosticRole.MANAGER, getPackageName(), b -> b.phase("manager"));
         } catch (Exception ignored) {

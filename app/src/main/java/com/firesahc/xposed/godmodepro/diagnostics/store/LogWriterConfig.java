@@ -6,6 +6,7 @@ import java.util.Objects;
 public final class LogWriterConfig {
     final int syncIntervalMs;
     private final int queueCapacity;
+    private final int queueBytes;
     private final int segmentBytes;
     private final int maxEventBytes;
     private final EnumMap<LogPartition, Long> quotas;
@@ -14,6 +15,7 @@ public final class LogWriterConfig {
     private LogWriterConfig(Builder builder) {
         syncIntervalMs = builder.syncIntervalMs;
         queueCapacity = builder.queueCapacity;
+        queueBytes = builder.queueBytes;
         segmentBytes = builder.segmentBytes;
         maxEventBytes = builder.maxEventBytes;
         quotas = new EnumMap<>(builder.quotas);
@@ -21,7 +23,13 @@ public final class LogWriterConfig {
     }
 
     public static Builder builder() { return new Builder(); }
-    int queueCapacity() { return queueCapacity; }
+    int queueCapacity() { return queueCapacity(LogPartition.MANAGER); }
+    int queueCapacity(LogPartition role) {
+        return queueCapacity != 0 ? queueCapacity : role == LogPartition.TARGET ? 512 : 256;
+    }
+    int queueBytes(LogPartition role) {
+        return queueBytes != 0 ? queueBytes : role == LogPartition.TARGET ? 256 * 1024 : 128 * 1024;
+    }
     int segmentBytes() { return segmentBytes; }
     int maxEventBytes() { return maxEventBytes; }
     long quota(LogPartition partition) { return quotas.get(partition); }
@@ -33,7 +41,8 @@ public final class LogWriterConfig {
             syncIntervalMs = positive(value, "syncIntervalMs");
             return this;
         }
-        private int queueCapacity = 128;
+        private int queueCapacity;
+        private int queueBytes;
         private int segmentBytes = 512 * 1024;
         private int maxEventBytes = 4 * 1024;
         private final EnumMap<LogPartition, Long> quotas = new EnumMap<>(LogPartition.class);
@@ -46,6 +55,8 @@ public final class LogWriterConfig {
         }
 
         public Builder queueCapacity(int value) { queueCapacity = positive(value, "queueCapacity"); return this; }
+        /** Override the UTF-8 byte budget of each partition, including pending flushes. */
+        public Builder queueBytes(int value) { queueBytes = positive(value, "queueBytes"); return this; }
         public Builder segmentBytes(int value) { segmentBytes = positive(value, "segmentBytes"); return this; }
         public Builder maxEventBytes(int value) { maxEventBytes = positive(value, "maxEventBytes"); return this; }
         public Builder quota(LogPartition partition, long value) {

@@ -31,7 +31,7 @@ public final class CrashJournal implements Thread.UncaughtExceptionHandler {
     private final LongSupplier generation;
     private final IntSupplier mode;
     private final Thread.UncaughtExceptionHandler previous;
-    private final String boot = Long.toHexString(System.nanoTime());
+    private final String boot = Long.toHexString(java.util.UUID.randomUUID().getLeastSignificantBits());
 
     CrashJournal(File root, LongSupplier generation, IntSupplier mode,
                  Thread.UncaughtExceptionHandler previous) {
@@ -41,18 +41,38 @@ public final class CrashJournal implements Thread.UncaughtExceptionHandler {
         this.previous = previous;
     }
 
-    public static void install(DiagnosticsStore store) {
-        synchronized (store) {
-            Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
-            if (previous instanceof CrashJournal) return;
-            CrashJournal journal = new CrashJournal(store.root(), store::generation, store::mode, previous);
-            Thread.setDefaultUncaughtExceptionHandler(journal);
-            try {
-                journal.archive(store.sink().writer());
-            } catch (IOException | RuntimeException ignored) {
-                // Keep the committed slot for the next process start.
+    /** Installed before async storage startup. Never buffer a failure without a known generation. */
+    public static final class Startup implements Thread.UncaughtExceptionHandler {
+        private final Thread.UncaughtExceptionHandler previous;
+        private volatile CrashJournal active;
+
+        Startup(Thread.UncaughtExceptionHandler previous) { this.previous = previous; }
+
+        @Override public void uncaughtException(Thread thread, Throwable failure) {
+            CrashJournal journal = active;
+            if (journal != null) journal.uncaughtException(thread, failure);
+            else if (previous != null) previous.uncaughtException(thread, failure);
+        }
+
+        public void attach(DiagnosticsStore store) {
+            synchronized (store) {
+                if (active != null) return;
+                active = new CrashJournal(store.root(), store::generation, store::mode, previous);
+                try {
+                    active.archive(store.sink().writer());
+                } catch (IOException | RuntimeException ignored) {
+                    // Keep the committed slot for the next process start.
+                }
             }
         }
+    }
+
+    public static synchronized Startup installEarly() {
+        Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        if (previous instanceof Startup startup) return startup;
+        Startup startup = new Startup(previous);
+        Thread.setDefaultUncaughtExceptionHandler(startup);
+        return startup;
     }
 
     @Override public void uncaughtException(Thread thread, Throwable failure) {
@@ -73,6 +93,7 @@ public final class CrashJournal implements Thread.UncaughtExceptionHandler {
 
     private void recordImmediateCrash(Thread thread, Throwable failure) throws Exception {
         long current = generation.getAsLong();
+        if (current <= 0) return;
         String name = thread.getName();
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(
                 name.substring(0, Math.min(128, name.length())).getBytes(StandardCharsets.UTF_8));
@@ -123,14 +144,17 @@ public final class CrashJournal implements Thread.UncaughtExceptionHandler {
             if (!text.endsWith("\n") || fields.length < 8 || fields.length > 8 + DiagnosticEvent.MAX_FRAMES
                     || !fields[0].equals("C1") || !fields[4].matches("[0-9a-f]{1,16}")
                     || !fields[5].matches("manager-v[0-9]{1,10}-[0-9a-f]{16}") || !validType(fields[6])) return;
-            if (!fields[1].equals(Long.toString(generation.getAsLong()))) {
+            long current = generation.getAsLong();
+            if (current <= 0) return;
+            if (!fields[1].equals(Long.toString(current))) {
                 Files.delete(file);
                 return;
             }
             DiagnosticEvent event;
             try {
                 DiagnosticEvent.Builder builder = DiagnosticEvent.builder(DiagnosticCodes.Code.MANAGER_UNCAUGHT,
-                        DiagnosticLevel.ERROR, DiagnosticRole.MANAGER, fields[5])
+                        // Use the recorded boot, not the reader's, so C1 retries keep their identity.
+                        DiagnosticLevel.ERROR, DiagnosticRole.MANAGER, fields[5] + "-" + fields[4])
                         .wallTimeMs(Long.parseLong(fields[2])).elapsedNanos(Long.parseLong(fields[3]))
                         .bootScope(fields[4]).errorCode(fields[6]);
                 for (int i = 7; i < fields.length - 1; i++) {

@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
@@ -139,7 +140,55 @@ public class LogWriterTest {
             Files.delete(target);
             writer.append(LogPartition.TARGET, event(writer.generation(), 3).build());
             writer.flush();
-            assertTrue(Files.size(target.resolve("segment-000001.open")) > 0);
+            assertEquals(2, Files.readAllLines(target.resolve("segment-000001.open")).size());
+            assertEquals(2, writer.appendedCount(LogPartition.TARGET));
+            assertEquals(2, writer.syncedCount(LogPartition.TARGET));
+        }
+    }
+
+    @Test(timeout = 5000) public void lowSpaceRetainsBoundedPrefixUntilRecovery() throws Exception {
+        Path root = temp.newFolder().toPath();
+        AtomicLong free = new AtomicLong(1);
+        LogPartition role = LogPartition.SYSTEM;
+        try (LogWriter writer = new LogWriter(root, LogWriterConfig.builder().queueBytes(256).build(), free::get)) {
+            DiagnosticEvent line = event(writer.generation(), 1).field("payload", "界".repeat(20)).build();
+            assertEquals(LogAppendResult.ACCEPTED, writer.append(role, line));
+            assertThrows(IOException.class, writer::flush);
+            assertTrue(writer.lowSpace());
+            assertEquals(LogAppendResult.DROPPED, writer.append(role, line));
+            assertEquals(1, writer.droppedCount(role));
+            free.set(48L << 20);
+            assertThrows(IOException.class, writer::flush);
+            assertEquals(0, writer.appendedCount(role));
+            free.set(64L << 20);
+            writer.flush();
+            assertEquals(1, writer.appendedCount(role));
+            assertEquals(1, writer.syncedCount(role));
+            assertEquals(line.toJsonLine(), readUtf8(root.resolve("system/segment-000001.open")));
+        }
+    }
+
+    @Test(timeout = 5000) public void closeReportsPausedQueueWithoutWaitingForSpace() throws Exception {
+        LogWriter writer = new LogWriter(temp.newFolder().toPath(), LogWriterConfig.builder().build(), () -> 0);
+        writer.append(LogPartition.SYSTEM, event(writer.generation(), 1).build());
+        assertThrows(IOException.class, writer::close);
+        assertEquals(0, writer.syncedCount(LogPartition.SYSTEM));
+    }
+
+    @Test(timeout = 5000) public void reopenedChannelCannotClaimDiscardedWrites() throws Exception {
+        LogPartition role = LogPartition.SYSTEM;
+        try (LogWriter writer = new LogWriter(temp.newFolder().toPath(),
+                LogWriterConfig.builder().syncIntervalMs(60000).build())) {
+            writer.append(role, event(writer.generation(), 1).build());
+            for (int i = 0; i < 200 && writer.appendedCount(role) == 0; i++) Thread.sleep(10);
+            assertEquals(1, writer.appendedCount(role));
+            assertEquals(0, writer.syncedCount(role));
+            writer.clear();
+            writer.append(role, event(writer.generation(), 2).build());
+            writer.flush();
+            writer.flush();
+            assertEquals(2, writer.appendedCount(role));
+            assertEquals(1, writer.syncedCount(role));
         }
     }
 
