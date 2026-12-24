@@ -2,9 +2,9 @@ name: GodMode Pro
 
 on:
   push:
-    branches: [main]
+    branches: [main, godmode-pro]
   pull_request:
-    branches: [main]
+    branches: [main, godmode-pro]
   workflow_dispatch:
 
 permissions:

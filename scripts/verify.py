@@ -50,32 +50,56 @@ def check_logging(source, relative, code):
 
     body = re.sub(r'''//[^\n]*|/\*.*?\*/|""".*?"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' ''',
                   mask, code, flags=re.S | re.X)
-    body = re.sub(r'\s*\.\s*', '.', body)
+    body = re.sub(r'\s*(::|\??\.)\s*', lambda m: m[1].lstrip('?'), body)
+    if relative.endswith('.aidl'):
+        if relative not in ('ipc/IAuthority.aidl', 'ipc/ILogIngress.aidl', 'ipc/ILogPolicy.aidl', 'ipc/ILogCheckpoint.aidl'):
+            require(not re.search(r'\bILog(?:Ingress|Policy|Checkpoint)\b', body), f'Unexpected diagnostic IPC: {source}')
+        return
+    if relative.endswith('.kt'):
+        body = body.replace('`', '')
+        for name, alias in re.findall(r'\bimport\s+([\w.]+)\s+as\s+(\w+)', body):
+            body = re.sub(rf'\b{re.escape(alias)}\b', lambda _: name, body)
+    if relative not in ('diagnostics/store/LogDiagnosticSink.java', 'diagnostics/store/LogWriter.java'):
+        require(not re.search(r'\bLogWriter\s*\(|\bLogWriter::new\b|::LogWriter\b', body),
+                f'Unexpected log writer: {source}')
+    if relative.startswith('diagnostics/') or relative in (
+            'authority/DiagnosticRelay.java', 'inject/TargetDiagnosticClient.java'):
+        unbounded = (r'\b(?:ConcurrentLinked(?:Queue|Deque)|PriorityBlockingQueue|LinkedTransferQueue)\b'
+                     r'|\bLinkedBlocking(?:Queue|Deque)\s*(?:<[^;()]*>)?\s*\(\s*\)'
+                     r'|\bExecutors\.(?:newSingleThreadExecutor|newFixedThreadPool|newCachedThreadPool)\b')
+        require(not re.search(unbounded, body), f'Unbounded diagnostic queue: {source}')
+        require(not re.search(r'\b(?:ruleWorker|rulesWorker|ruleExecutor|rulesExecutor)\b', body),
+                f'Diagnostics must not use the rule worker: {source}')
+        require(not re.search(r'\.(?:getMessage|getLocalizedMessage|getText|getContentDescription|'
+                              r'stackTraceToString)\s*\(|\.(?:message|localizedMessage)\b', body),
+                f'Raw diagnostic content: {source}')
+        sensitive = {'text', 'viewtext', 'contentdescription', 'password', 'token', 'authorization',
+                     'exceptionmessage', 'message', 'stacktrace', 'screenshot'}
+        require(not any(text.lower().replace('_', '') in sensitive for text in literals),
+                f'Sensitive diagnostic field: {source}')
     if relative not in ('inject/TargetEntry.java', 'authority/DiagnosticRelay.java', 'manager/GodModeApplication.java'):
         require(not re.search(r'\bDiagnosticRuntime(?:\.|::)install\b', body),
                 f'Unexpected diagnostic installation: {source}')
     if relative not in ('authority/Authority.java', 'authority/DiagnosticRelay.java',
                         'inject/TargetDiagnosticClient.java', 'diagnostics/core/RemoteEvents.java',
                         'diagnostics/store/LogIngestService.java'):
-        require(not re.search(r'\bILog(?:Ingress|Policy)\b', body), f'Unexpected diagnostic IPC: {source}')
+        require(not re.search(r'\bILog(?:Ingress|Policy|Checkpoint)\b', body), f'Unexpected diagnostic IPC: {source}')
     if relative != 'diagnostics/core/DiagnosticRuntime.java':
         output = (r'\bandroid\.util\.(?:Log|Slog)\b|\b(?:Log|Slog)(?:\.|::)(?:v|d|i|w|e|wtf|println)\b'
-                  r'|\bXposedBridge(?:\.|::)(?:log\b|\*)|\bSystem\.(?:out|err)\b|\bprintStackTrace\s*\(')
-        alias = re.search(r'\bimport\s+de\.robv\.android\.xposed\.XposedBridge\s+as\s+(\w+)', body)
-        if alias:
-            output += rf'|\b{alias[1]}(?:\.|::)log\b'
+                  r'|\bXposedBridge(?:\.|::)(?:log\b|\*)|\bSystem\.(?:out|err)\b'
+                  r'|\bprintStackTrace\s*\(|::printStackTrace\b')
         if relative.endswith('.kt'):
-            output += r'|(?<![\w.])(?:kotlin\.io\.)?print(?:ln)?\s*\('
+            output += r'|(?<![\w.])(?:kotlin\.io\.)?print(?:ln)?\s*\(|::print(?:ln)?\b'
         require(not re.search(output, body), f'Platform logging belongs in DiagnosticRuntime: {source}')
-    if relative.startswith(('authority/', 'inject/', 'runtime/')):
+    if relative.startswith(('authority/', 'inject/', 'runtime/', 'platform/', 'rule/', 'diagnostics/core/')):
         require(not re.search(r'\bdiagnostics\.store\b', body),
                 f'Manager diagnostic storage is off limits: {source}')
     if not relative.startswith('diagnostics/store/'):
         log_path = r'(?:^|/)diagnostics(?:/|$)|(?:^|/)crash\.pending\b|\.(?:jsonl|log)(?:\.|$)'
         writes = (r'\b(?:FileOutputStream|FileWriter|RandomAccessFile|openFileOutput|FileChannel\.open|'
                   r'Files\.(?:write\w*|newOutputStream|newBufferedWriter)|writeText|appendText|'
-                  r'writeBytes|appendBytes|outputStream|bufferedWriter)\s*\(')
-        owns_files = relative.startswith(('diagnostics/', 'inject/', 'runtime/', 'authority/')) or any(
+                  r'writeBytes|appendBytes|outputStream|bufferedWriter|printWriter|File\.createTempFile)\s*\(')
+        owns_files = relative.startswith(('diagnostics/', 'inject/', 'runtime/', 'authority/', 'platform/')) or any(
             re.search(log_path, text) for text in literals)
         require(not (owns_files and re.search(writes, body)) and not any(
             re.search(r'(?:^|/)diagnostics/v\d+\b|(?:^|/)crash\.pending\b|/data/misc/godmode/', text)
@@ -83,12 +107,13 @@ def check_logging(source, relative, code):
 
 
 def check_imports():
-    for base in (Path("app/src/main/java"), Path("app/src/main/kotlin")):
-        check_source_tree(base)
+    for variant in ("main", "debug", "release"):
+        for language in ("java", "kotlin", "aidl"):
+            check_source_tree(Path("app/src", variant, language))
 
 
 def check_source_tree(base):
-    for source in (*base.rglob("*.java"), *base.rglob("*.kt")):
+    for source in (*base.rglob("*.java"), *base.rglob("*.kt"), *base.rglob("*.aidl")):
         code = source.read_text("utf-8")
         path = source.relative_to(base).as_posix()
         relative = path.removeprefix(APP.replace(".", "/") + "/")
