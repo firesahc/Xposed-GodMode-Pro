@@ -20,6 +20,17 @@ public class AdmissionQueueTest {
     private final LogPolicy basic = new LogPolicy(2, 3, 2, "", 0);
     private final AdmissionQueue queue = new AdmissionQueue();
 
+    @Test public void writerJsonEscapesQuotesAndRemainsOneLine() throws Exception {
+        var event = event(DiagnosticRole.SYSTEM).toBuilder().appRef("app\"1\nx").build();
+        var stored = com.firesahc.xposed.godmodepro.diagnostics.store.DiagnosticEvent.fromApi(event, 123);
+        String line = stored.toJsonLine();
+        assertEquals(line.length() - 1, line.indexOf('\n'));
+        var json = new org.json.JSONObject(line);
+        assertEquals("app\"1\nx", json.getString("appRef"));
+        assertEquals("module.init", json.getString("event"));
+        assertEquals(1, json.getInt("schema"));
+    }
+
     @Test public void interruptedPolicyRestoreStaysClosedAndCanResumeAfterRestart() throws Exception {
         var root = temp.getRoot().toPath();
         var pending = root.resolve("clear.pending");

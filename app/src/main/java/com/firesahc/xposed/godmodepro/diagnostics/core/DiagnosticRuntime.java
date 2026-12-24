@@ -72,21 +72,6 @@ public final class DiagnosticRuntime {
         });
     }
 
-    public static boolean immediateCrash(String sourceId, String errorCode, Throwable failure) {
-        try {
-            return SINK.get().tryEmitImmediate(new DiagnosticSink.CrashSpec(
-                    sourceId, errorCode == null ? className(failure) : errorCode,
-                    System.currentTimeMillis(), System.nanoTime()));
-        } catch (Throwable ignored) {
-            fallback("diagnostic crash path failed", failure);
-            return false;
-        }
-    }
-
-    private static String className(Throwable failure) {
-        return failure == null ? "unknown" : failure.getClass().getSimpleName();
-    }
-
     private static void fallback(String message, Throwable failure) {
         long now = System.currentTimeMillis(), last = lastFallback.get();
         if (now - last < 60_000 || !lastFallback.compareAndSet(last, now)) return;
@@ -115,9 +100,5 @@ public final class DiagnosticRuntime {
             catch (Throwable failure) { fallback("diagnostic event rejected", failure); return false; }
         }
 
-        @Override public boolean tryEmitImmediate(DiagnosticSink.CrashSpec crash) {
-            fallback(crash == null ? "unknown crash" : crash.errorCode(), null);
-            return false;
-        }
     }
 }

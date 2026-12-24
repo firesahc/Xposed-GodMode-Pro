@@ -3,6 +3,9 @@ package com.firesahc.xposed.godmodepro.diagnostics.store;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import android.os.SystemClock;
 import com.firesahc.xposed.godmodepro.diagnostics.core.LogPolicy;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
@@ -29,9 +32,22 @@ public final class DiagnosticsStore implements AutoCloseable {
     private final android.app.Application context;
     private final File root;
     private volatile LogPolicy fetched;
+    private record Receipt(LogPolicy policy, int confirmed, int total, long time) {}
+    private volatile Receipt receipt;
+
+    void applied(long generation, long version, int confirmed, int total) {
+        var current = sink.policy;
+        if (generation == current.generation() && version == current.version() && generation > 0
+                && confirmed >= 0 && confirmed <= total && total <= 64)
+            receipt = new Receipt(current, confirmed, total, System.currentTimeMillis());
+    }
     private final AtomicLong invalidBatches = new AtomicLong();
     private final AtomicLong staleBatches = new AtomicLong();
     private final AtomicLong disabledBatches = new AtomicLong();
+    // Notifications are hints, never part of the local settings or clear transaction.
+    private final ThreadPoolExecutor hints = new ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(1), r -> new Thread(r, "GodModePro-log-policy"),
+            new ThreadPoolExecutor.DiscardPolicy());
     private final Path pending;
     private int resumeMode;
     private volatile boolean clearing;
@@ -75,8 +91,12 @@ public final class DiagnosticsStore implements AutoCloseable {
     public long remainingMs() { return Math.max(0, sink.policy.until() - SystemClock.elapsedRealtime()); }
     public String health() {
         var writer = sink.writer();
+        var ack = receipt;
+        String status = ack != null && ack.policy == sink.policy
+                ? "applied targets=" + ack.confirmed + "/" + ack.total + " observedMs=" + ack.time
+                : fetched == sink.policy ? "read" : "pending";
         return "sync=" + writer.lastSyncMs() + " dropped=" + sink.losses() + " errors=" + writer.failures()
-                + " remote=" + lastRemote + " policy=" + (fetched == sink.policy ? "read" : "pending")
+                + " remote=" + lastRemote + " policy=" + status
                 + " lowSpace=" + writer.lowSpace() + " checkpoint=" + sink.lastCheckpoint
                 + " invalidBatches=" + invalidBatches + " staleBatches=" + staleBatches + " disabledBatches=" + disabledBatches
                 + "\n" + sink.health(LogPartition.MANAGER) + "\n" + sink.health(LogPartition.SYSTEM)
@@ -100,8 +120,10 @@ public final class DiagnosticsStore implements AutoCloseable {
     }
 
     private void refresh() {
-        try { Discovery.connect(context).refreshDiagnostics(); }
-        catch (Exception ignored) { /* Next handshake reads the saved policy. */ }
+        hints.execute(() -> {
+            try { Discovery.connect(context).refreshDiagnostics(); }
+            catch (Exception | LinkageError ignored) { /* Next handshake reads the saved policy. */ }
+        });
     }
 
     String[] policy() {
@@ -169,5 +191,8 @@ public final class DiagnosticsStore implements AutoCloseable {
         sink.update(next);
     }
 
-    @Override public void close() throws IOException { sink.close(); }
+    @Override public void close() throws IOException {
+        hints.shutdownNow();
+        sink.close();
+    }
 }

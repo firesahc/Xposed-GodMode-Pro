@@ -122,7 +122,8 @@ public final class DiagnosticCodes {
         allow(MODULE_INIT, MANAGER, APP_REF).labels(PHASE, "manager");
         allow(MODULE_INIT, SYSTEM, APP_REF).labels(ERROR_CODE, "SYSTEM_ENDPOINT_UNAVAILABLE", "UNSUPPORTED_RUNTIME");
         allow(MODULE_INIT, TARGET).labels(ERROR_CODE, "TARGET_DISABLED", "UNSUPPORTED_RUNTIME");
-        allow(HOOK_INSTALL, TARGET).labels(ERROR_CODE, "WINDOW_HOOK_FAILED", "LIST_HOOK_UNAVAILABLE");
+        allow(HOOK_INSTALL, TARGET, COUNT, FIRST_NS, LAST_NS)
+                .labels(ERROR_CODE, "WINDOW_HOOK_FAILED", "LIST_HOOK_UNAVAILABLE");
         allow(TARGET_REGISTER, SYSTEM, APP_REF).labels(PHASE, "authority");
         allow(TARGET_REGISTER, TARGET).labels(PHASE, "READY", "target");
         allow(LINK_LOST, SYSTEM, APP_REF).labels(ERROR_CODE, "TARGET_UNAVAILABLE");

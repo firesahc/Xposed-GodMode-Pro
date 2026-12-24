@@ -10,6 +10,23 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 
 public class BoundedEventBufferTest {
+    @Test public void expirationFreesBudgetAtDeadlineBeforeAdmissionAndDrain() {
+        long[] now = {10};
+        int[] expired = {0};
+        var buffer = new BoundedEventBuffer(1, 4096, 60, () -> now[0],
+                n -> expired[0] += n, n -> org.junit.Assert.fail());
+        var event = event(DiagnosticCodes.Code.LINK_LOST, DiagnosticLevel.WARN);
+        buffer.offer(event);
+        now[0] = 69;
+        assertEquals(1, buffer.size());
+        now[0]++;
+        assertEquals(BoundedEventBuffer.OfferResult.ACCEPTED, buffer.offer(event));
+        now[0] += 60;
+        assertEquals(0, buffer.drain(1).size());
+        assertEquals(0, buffer.bytes());
+        assertEquals(2, expired[0]);
+    }
+
     @Test public void severeEventCanEvictOlderLowPriorityEventButCapacityStaysBounded() {
         BoundedEventBuffer buffer = new BoundedEventBuffer(1, 4096);
         assertEquals(BoundedEventBuffer.OfferResult.ACCEPTED, buffer.offer(event(DiagnosticCodes.Code.MATCH_WINDOW, DiagnosticLevel.DEBUG)));

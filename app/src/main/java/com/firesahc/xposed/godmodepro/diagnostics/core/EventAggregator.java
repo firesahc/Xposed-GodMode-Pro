@@ -81,9 +81,11 @@ public final class EventAggregator {
         }
     }
 
-    private record Key(String code, String appRef, String ruleRef, String reason, String outcome, String status) {
+    private record Key(String code, String appRef, String ruleRef, String reason, String outcome, String status,
+                       String errorCode, Long revision, Long windowSeq) {
         private Key(DiagnosticEvent event) {
-            this(event.code().wireName(), event.appRef(), event.ruleRef(), event.reason(), event.outcome(), event.status());
+            this(event.code().wireName(), event.appRef(), event.ruleRef(), event.reason(), event.outcome(),
+                    event.status(), event.errorCode(), event.revision(), event.windowSeq());
         }
     }
 }

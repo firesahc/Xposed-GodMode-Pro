@@ -7,10 +7,28 @@ import android.os.IBinder;
 import android.os.Process;
 
 import com.firesahc.xposed.godmodepro.ipc.ILogIngress;
+import com.firesahc.xposed.godmodepro.ipc.ILogCheckpoint;
 
 /** System-only ingress; all file work stays on the manager-owned writer thread. */
 public final class LogIngestService extends Service {
     private final ILogIngress.Stub binder = new ILogIngress.Stub() {
+        @Override public int capabilities() {
+            return Binder.getCallingUid() == Process.SYSTEM_UID ? 7 : 0;
+        }
+        @Override public void applied(long generation, long version, int confirmed, int total) {
+            if (Binder.getCallingUid() != Process.SYSTEM_UID) return;
+            var store = DiagnosticsStore.get();
+            if (store != null) store.applied(generation, version, confirmed, total);
+        }
+        @Override public void checkpoint(long generation, long version, ILogCheckpoint callback) {
+            if (Binder.getCallingUid() != Process.SYSTEM_UID || callback == null) return;
+            var store = DiagnosticsStore.get();
+            if (store == null) return;
+            store.sink().checkpoint(generation, version).thenAccept(ok -> {
+                try { callback.finished(ok); }
+                catch (android.os.RemoteException ignored) { /* The caller may have timed out. */ }
+            });
+        }
         @Override public String[] policy() {
             if (Binder.getCallingUid() != Process.SYSTEM_UID) throw new SecurityException();
             var store = DiagnosticsStore.get();

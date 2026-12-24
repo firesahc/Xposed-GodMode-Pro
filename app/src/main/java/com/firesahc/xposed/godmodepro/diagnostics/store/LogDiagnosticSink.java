@@ -177,7 +177,6 @@ public final class LogDiagnosticSink implements DiagnosticSink, AutoCloseable {
                 && append(spec.factory().get(), expected);
     }
     @Override public boolean tryEmit(Supplier<DiagnosticEvent> factory) { return tryEmit(factory.get()); }
-    @Override public boolean tryEmitImmediate(CrashSpec crash) { return false; }
     public LogWriter writer() { return writer; }
     @Override public void close() throws IOException {
         Checkpoint pending;

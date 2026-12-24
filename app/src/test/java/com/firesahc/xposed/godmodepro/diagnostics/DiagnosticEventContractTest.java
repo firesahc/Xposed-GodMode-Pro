@@ -4,7 +4,6 @@ import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticEvent;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
-import com.firesahc.xposed.godmodepro.diagnostics.core.EventJsonCodec;
 import org.junit.Test;
 
 import static org.junit.Assert.assertTrue;
@@ -40,18 +39,11 @@ public class DiagnosticEventContractTest {
             assertThrows(IllegalArgumentException.class, () -> DiagnosticCodes.validate(invalid));
     }
 
-    @Test public void eventIsImmutableAndJsonIsStableAndEscaped() {
-        DiagnosticEvent event = DiagnosticEvent.builder(
-                        DiagnosticCodes.Code.MATCH_WINDOW, DiagnosticLevel.DEBUG,
-                        DiagnosticRole.TARGET, "target-1")
-                .sequence(7).wallTimeMs(10).elapsedNanos(20)
-                .appRef("app\"1").reason("TITLE_PENDING").outcome("INCOMPLETE")
-                .count(2L).frame("ReferenceMatcher#match").build();
-
-        String json = EventJsonCodec.encode(event);
-        assertTrue(json.startsWith("{\"schema\":1,\"event\":\"match.window\""));
-        assertTrue(json.contains("app\\\"1"));
-        assertTrue(json.contains("\"frames\":[\"ReferenceMatcher#match\"]"));
+    @Test public void runtimeRevisionAndTransportReasonAreSupported() {
+        DiagnosticCodes.validate(event(WINDOW_ATTACH, TARGET).revision(17L).status("DIALOG").build());
+        DiagnosticCodes.validate(event(PIPELINE_DROP, SYSTEM).count(8L).reason("UNKNOWN_DELIVERY").build());
+        assertThrows(IllegalArgumentException.class, () -> DiagnosticCodes.validate(
+                event(PIPELINE_DROP, SYSTEM).count(8L).reason("free text").build()));
     }
 
     @Test public void rejectsUnknownCodeAndInvalidEventBounds() {
