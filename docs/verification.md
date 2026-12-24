@@ -2,6 +2,17 @@
 
 ## 三进程诊断日志
 
+### 可靠性收敛
+
+2026-12-24，`71d3f04b` 加随后提交为 `ff3f7763` 的健康快照修改，Windows、SDK 36。运行 `python -B scripts/verify.py --sdk D:/D/Android/Sdk` 通过，版本码 625，版本 `6.13.1-dev-20261224.1600`。Python 版本 4 项、日志门禁 7 项通过。Debug JVM 168 项中 167 通过、0 失败、0 异常，1 项 Release 专用测试跳过。主应用 Lint 0 错误、13 警告。Debug、R8 未签名 Release、管理端 AndroidTest、测试宿主和宿主 AndroidTest 共 5 个 APK 校验通过。
+
+- LOG-L01、L02、L06、L07、L12：覆盖分域整批接收、字节不足拒绝、在途预算、暂停恢复、跨启动崩溃身份、应急记录重放、策略保存失败后续清、真实脱敏线程和 Writer 排空、分段查询与导出。
+- LOG-L09 至 L14：验证事件字段合同、关闭策略不构造事件、重复 Hook 故障聚合、部分原因投影、BUSY 能力判定与一次重试、未知交付计数、超时和旧代次拒收。未验证所有原因的显示效果、全部线程时序或跨版本真实 Binder 行为。
+- `adb devices` 和 `emulator -list-avds` 均为空。管理端测试仅构建，未在设备执行。普通模拟器可用 `python -B scripts/verify.py --skip-build --smoke`（需先为当前提交构建）。LOG-L03 至 L05、L08 仍需注入设备验证，特别是系统服务切换、管理进程被回收、同步 Binder 卡住、混合版本及业务回归。SAF、真机低空间和实际崩溃委托待测。未观察到托管 CI。
+- 性能采样入口 `python -B scripts/sample_logging.py --help`。手动切换档位并预热；帧时间和 PSS 不能替代规则提交延迟、IPC、唤醒次数等专项测量。未证明 5% 性能目标。
+
+### 初次接入（历史基线）
+
 2026-12-24，`godmode-pro@ede717d6` 加本次门禁变更，Windows、Android SDK 36。运行 `python -B scripts/verify.py --sdk D:/D/Android/Sdk` 通过，版本 `6.13.1-dev-20261224.1354`，版本码 617。已核对主应用 Debug、R8 未签名 Release、测试宿主和宿主 AndroidTest 四个 APK。Python 版本测试 4 项及日志门禁测试 3 项通过；Debug JVM 共 145 项，144 通过、0 失败、0 异常，跳过 Release 专用 `ItemExecutionTest.releaseRejectsItemRulesEvenInLabPackage`。主应用 Lint 0 错误、13 警告，涉及依赖、矢量资源和剩余空间检查。
 
 以下 LOG 编号对应[设计验收表](logging.md)，与列表规则编号分开。
