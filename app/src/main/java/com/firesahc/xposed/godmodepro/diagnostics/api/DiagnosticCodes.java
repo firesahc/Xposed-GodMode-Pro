@@ -1,9 +1,16 @@
 package com.firesahc.xposed.godmodepro.diagnostics.api;
 
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import static com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code.*;
+import static com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticField.*;
+import static com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole.*;
 
 public final class DiagnosticCodes {
     public enum Category { LIFECYCLE, CONNECTION, STORAGE, SNAPSHOT, EDIT, MATCHING, EFFECT, RECOVERY, PIPELINE }
@@ -77,8 +84,135 @@ public final class DiagnosticCodes {
         return code;
     }
 
+    private static final Map<Code, Map<DiagnosticRole, Contract>> CONTRACTS = new EnumMap<>(Code.class);
+    private static final Pattern FRAME = Pattern.compile(
+            "com[.]firesahc[.]xposed[.]godmodepro[.][A-Za-z0-9_$.]+#([A-Za-z0-9_$]+|<init>|<clinit>)");
+
+    private static final class Contract {
+        final EnumSet<DiagnosticField> fields = EnumSet.noneOf(DiagnosticField.class);
+        final Map<DiagnosticField, Set<String>> labels = new EnumMap<>(DiagnosticField.class);
+
+        Contract labels(DiagnosticField field, String... values) {
+            fields.add(field);
+            labels.put(field, Set.of(values));
+            return this;
+        }
+
+        void check(DiagnosticField field, Object value) {
+            if (value == null) return;
+            if (!fields.contains(field) || (labels.containsKey(field) && !labels.get(field).contains(value)))
+                throw new IllegalArgumentException("invalid diagnostic field " + field);
+        }
+    }
+
+    private static Contract allow(Code code, DiagnosticRole role, DiagnosticField... fields) {
+        Contract contract = new Contract();
+        Collections.addAll(contract.fields, fields);
+        // Authority stamps every remote record and supplies the registered target package.
+        if (role != MANAGER) contract.fields.add(AUTHORITY_ID);
+        if (role == TARGET) {
+            contract.fields.add(APP_REF);
+            contract.fields.add(REVISION); // Stamped by DiagnosticRuntime after snapshot installation.
+        }
+        CONTRACTS.computeIfAbsent(code, ignored -> new EnumMap<>(DiagnosticRole.class)).put(role, contract);
+        return contract;
+    }
+
+    static {
+        allow(MODULE_INIT, MANAGER, APP_REF).labels(PHASE, "manager");
+        allow(MODULE_INIT, SYSTEM, APP_REF).labels(ERROR_CODE, "SYSTEM_ENDPOINT_UNAVAILABLE", "UNSUPPORTED_RUNTIME");
+        allow(MODULE_INIT, TARGET).labels(ERROR_CODE, "TARGET_DISABLED", "UNSUPPORTED_RUNTIME");
+        allow(HOOK_INSTALL, TARGET).labels(ERROR_CODE, "WINDOW_HOOK_FAILED", "LIST_HOOK_UNAVAILABLE");
+        allow(TARGET_REGISTER, SYSTEM, APP_REF).labels(PHASE, "authority");
+        allow(TARGET_REGISTER, TARGET).labels(PHASE, "READY", "target");
+        allow(LINK_LOST, SYSTEM, APP_REF).labels(ERROR_CODE, "TARGET_UNAVAILABLE");
+        allow(LINK_LOST, TARGET).labels(ERROR_CODE, "AUTHORITY_UNAVAILABLE");
+        allow(LINK_RECOVERED, SYSTEM, APP_REF);
+        allow(LINK_RECOVERED, TARGET);
+        allow(SNAPSHOT_LOAD, SYSTEM, APP_REF, REVISION, COUNT);
+        allow(SNAPSHOT_PUBLISHED, SYSTEM, APP_REF, TRACE_REF, REVISION);
+        allow(SNAPSHOT_APPLIED, TARGET, REVISION, COUNT).labels(OUTCOME, "applied");
+        allow(SNAPSHOT_REJECTED, TARGET, REVISION).labels(REASON, "INVALID_SNAPSHOT")
+                .labels(ERROR_CODE, "SNAPSHOT_IGNORED");
+        for (Code code : new Code[]{STORAGE_COMMITTED, STORAGE_REPLAYED})
+            allow(code, MANAGER, APP_REF, RULE_REF, TRACE_REF).labels(PHASE, "SAVE", "UNDO");
+        allow(STORAGE_FAILED, MANAGER, APP_REF, RULE_REF, TRACE_REF).labels(PHASE, "SAVE", "UNDO", "LOAD");
+        allow(STORAGE_FAILED, SYSTEM, APP_REF).labels(ERROR_CODE, "STORAGE_NOT_READY");
+        for (Code code : new Code[]{COMMIT_BEGIN, COMMIT_CONFIRMED, COMMIT_UNCONFIRMED})
+            allow(code, SYSTEM, APP_REF, TRACE_REF);
+        allow(GRANT_OPEN, SYSTEM, APP_REF);
+        allow(GRANT_REVOKE, SYSTEM, APP_REF);
+        allow(EDIT_COMMAND, TARGET, WINDOW_SEQ).labels(OUTCOME, "COMMAND_FAILED", "STALE_SELECTION",
+                "PREVIEW_APPLIED", "PREVIEW_FAILED", "PREVIEW_CANCELLED", "CAPTURE_READY",
+                "CAPTURE_REJECTED", "IMAGE_UNAVAILABLE");
+        allow(EDIT_COMMAND, MANAGER, APP_REF, RULE_REF, TRACE_REF)
+                .labels(PHASE, "SAVE", "UNDO").labels(OUTCOME, "REQUESTED");
+        allow(EDIT_REPLY, MANAGER, APP_REF, RULE_REF, TRACE_REF)
+                .labels(PHASE, "SAVE", "UNDO").labels(OUTCOME, "CONFIRMED", "UNCONFIRMED", "ERROR");
+        allow(PREVIEW_RESULT, MANAGER, APP_REF, RULE_REF, TRACE_REF).labels(PHASE, "SAVE")
+                .labels(OUTCOME, "NO_IMAGE", "ENCODE_FAILED", "TOO_LARGE", "ATTACHED", "REJECTED", "FAILED");
+        allow(MANAGER_CHANGE, MANAGER, APP_REF, RULE_REF).labels(PHASE, "DELETE", "ENABLE", "DISABLE")
+                .labels(OUTCOME, "FAILED", "COMMITTED");
+        allow(REFRESH_REQUESTED, MANAGER, APP_REF, RULE_REF).labels(PHASE, "DELETE", "ENABLE", "DISABLE")
+                .labels(OUTCOME, "INTERRUPTED", "UNAVAILABLE", "SENT");
+        String[] statuses = {"MATCHED", "NOT_MATCHED", "INCOMPLETE", "AMBIGUOUS", "UNAVAILABLE"};
+        allow(MATCH_WINDOW, TARGET, WINDOW_SEQ, RULE_REF, COUNT, DURATION_US, FIRST_NS, LAST_NS)
+                .labels(STATUS, statuses).labels(PHASE, "EVALUATION")
+                .labels(REASON, "WINDOW_SELECTOR", "TREE_INCOMPLETE", "TITLE_PENDING", "KIND_UNKNOWN",
+                        "INSPECTION_FAILED", "CLOSE_FAILED", "EVALUATION_FAILED");
+        allow(MATCH_ELEMENT, TARGET, WINDOW_SEQ, RULE_REF, COUNT, FIRST_NS, LAST_NS)
+                .labels(STATUS, statuses).labels(REASON, "ELEMENT_SELECTOR");
+        for (Code code : new Code[]{WINDOW_ATTACH, WINDOW_DETACH, WINDOW_CLOSE_REQUESTED, WINDOW_CLOSE_OBSERVED})
+            allow(code, TARGET, WINDOW_SEQ).labels(STATUS, "ACTIVITY", "DIALOG", "POPUP", "UNKNOWN");
+        allow(ITEM_REBIND, TARGET, WINDOW_SEQ, COUNT);
+        allow(EFFECT_APPLY, TARGET, WINDOW_SEQ, COUNT).labels(OUTCOME, "HIDDEN", "SKIPPED", "APPLY_FAILED");
+        allow(EFFECT_RESTORE, TARGET, WINDOW_SEQ, COUNT).labels(ERROR_CODE, "SELECTION_CLEAR_FAILED")
+                .labels(OUTCOME, "RESTORED", "RESTORE_REQUESTED", "RESTORE_FAILED");
+        allow(OWNERSHIP_LOST, TARGET, WINDOW_SEQ, COUNT).labels(OUTCOME, "HOST_WRITE");
+        for (DiagnosticRole role : DiagnosticRole.values()) allow(PIPELINE_DROP, role, COUNT)
+                .labels(REASON, "UNKNOWN_GENERATION", "EXPIRED", "FULL", "EVICTED", "TOO_LARGE", "BUSY",
+                        "STALE", "INVALID", "DISABLED", "UNKNOWN_DELIVERY", "UNAVAILABLE", "CHECKPOINT_FAILED");
+        allow(PIPELINE_RECOVER, SYSTEM);
+        allow(STORE_REPAIR, MANAGER, APP_REF).labels(ERROR_CODE, "STORE_INIT_FAILED");
+        allow(MANAGER_UNCAUGHT, MANAGER, ERROR_CODE, FRAMES);
+    }
+
     public static EnumSet<DiagnosticField> allowedFields(Code code) {
         if (code == null) throw new IllegalArgumentException("code is required");
-        return EnumSet.allOf(DiagnosticField.class);
+        EnumSet<DiagnosticField> result = EnumSet.noneOf(DiagnosticField.class);
+        for (Contract contract : CONTRACTS.get(code).values()) result.addAll(contract.fields);
+        return result;
+    }
+
+    public static void validate(DiagnosticEvent event) {
+        if (event == null) throw new IllegalArgumentException("event is required");
+        Contract contract = CONTRACTS.get(event.code()).get(event.role());
+        if (contract == null) throw new IllegalArgumentException("invalid diagnostic role");
+        contract.check(APP_REF, event.appRef());
+        contract.check(RULE_REF, event.ruleRef());
+        contract.check(TRACE_REF, event.traceRef());
+        contract.check(REASON, event.reason());
+        contract.check(OUTCOME, event.outcome());
+        contract.check(AUTHORITY_ID, event.authorityId());
+        contract.check(REVISION, event.revision());
+        contract.check(WINDOW_SEQ, event.windowSeq());
+        contract.check(EDIT_SEQ, event.editSeq());
+        contract.check(COUNT, event.count());
+        contract.check(DURATION_US, event.durationUs());
+        contract.check(FIRST_NS, event.firstNs());
+        contract.check(LAST_NS, event.lastNs());
+        contract.check(ERROR_CODE, event.errorCode());
+        contract.check(PHASE, event.phase());
+        contract.check(STATUS, event.status());
+        if ((event.firstNs() == null) != (event.lastNs() == null)
+                || (event.firstNs() != null && event.firstNs() > event.lastNs()))
+            throw new IllegalArgumentException("invalid diagnostic interval");
+        if (event.code() == MANAGER_UNCAUGHT && event.errorCode() != null
+                && !event.errorCode().matches("[A-Za-z_$][A-Za-z0-9_$]*"))
+            throw new IllegalArgumentException("invalid crash type");
+        for (String frame : event.frames()) {
+            contract.check(FRAMES, frame);
+            if (!FRAME.matcher(frame).matches()) throw new IllegalArgumentException("invalid crash frame");
+        }
     }
 }

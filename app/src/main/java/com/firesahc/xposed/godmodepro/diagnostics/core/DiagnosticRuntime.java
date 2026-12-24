@@ -53,7 +53,9 @@ public final class DiagnosticRuntime {
             long revision = currentRevision;
             if (role == DiagnosticRole.TARGET && revision >= 0) builder.revision(revision);
             if (fields != null) fields.accept(builder);
-            return builder.build();
+            var event = builder.build();
+            DiagnosticCodes.validate(event);
+            return event;
         };
         try { return SINK.get().tryEmit(new DiagnosticSink.EventSpec(code, level, role, appRef, factory)); }
         catch (Throwable failure) {
