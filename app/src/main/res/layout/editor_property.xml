@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/ToolStack" android:gravity="center_vertical" android:minHeight="36dp"
+    android:paddingVertical="3dp">
+    <LinearLayout style="@style/ToolRow" android:paddingHorizontal="8dp">
+        <TextView android:id="@+id/propertyName" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:textColor="@color/tool_text" android:textSize="14sp"/>
+        <TextView android:id="@+id/propertyState" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:textSize="13sp" android:textColor="@color/tool_secondary"/>
+    </LinearLayout>
+    <TextView android:id="@+id/propertyValue" style="@style/ToolValue" android:visibility="gone"/>
+</LinearLayout>

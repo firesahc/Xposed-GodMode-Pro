@@ -1,0 +1,9 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/ToolStack" android:id="@+id/details" android:visibility="gone">
+    <include android:id="@+id/detailPosition" layout="@layout/editor_property"/>
+    <View style="@style/ToolSubDivider"/>
+    <include android:id="@+id/detailType" layout="@layout/editor_property"/>
+    <include android:id="@+id/detailResource" layout="@layout/editor_property"/>
+    <include android:id="@+id/detailText" layout="@layout/editor_property"/>
+    <include android:id="@+id/detailDescription" layout="@layout/editor_property"/>
+</LinearLayout>

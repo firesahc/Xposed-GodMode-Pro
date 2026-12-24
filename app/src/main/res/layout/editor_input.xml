@@ -1,0 +1,24 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/conditionEditor" style="@style/ToolStack" android:visibility="gone">
+    <EditText android:id="@+id/conditionInput" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingHorizontal="8dp" android:minHeight="48dp" android:hint="@string/condition_value" android:inputType="textNoSuggestions"
+        android:imeOptions="flagNoPersonalizedLearning" android:importantForAutofill="no"
+        android:maxLength="256" android:textColor="@color/tool_on_surface" android:textColorHint="@color/tool_secondary"/>
+    <TextView android:id="@+id/modeHint" style="@style/ToolNote"/>
+    <com.firesahc.xposed.godmodepro.manager.overlay.EditorInput
+        style="@style/ToolRow" android:background="@drawable/bg_input_modes" android:padding="2dp">
+        <LinearLayout style="@style/ToolRow" android:layout_width="0dp" android:layout_weight="1">
+            <Button style="@style/ToolButton" android:id="@+id/exact" android:text="@string/mode_exact"/>
+            <Button style="@style/ToolButton" android:id="@+id/contains" android:text="@string/mode_contains"/>
+        </LinearLayout>
+        <LinearLayout style="@style/ToolRow" android:layout_width="0dp" android:layout_weight="1">
+            <Button style="@style/ToolButton" android:id="@+id/prefix" android:text="@string/mode_prefix"/>
+            <Button style="@style/ToolButton" android:id="@+id/suffix" android:text="@string/mode_suffix"/>
+        </LinearLayout>
+    </com.firesahc.xposed.godmodepro.manager.overlay.EditorInput>
+    <View style="@style/ToolSubDivider"/>
+    <LinearLayout style="@style/ToolRow">
+        <Button style="@style/ToolButton" android:id="@+id/ignore" android:text="@string/ignore_condition"/>
+        <Button style="@style/ToolButton" android:id="@+id/cancelCondition" android:text="@string/cancel"/>
+    </LinearLayout>
+</LinearLayout>

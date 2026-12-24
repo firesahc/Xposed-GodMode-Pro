@@ -1,0 +1,13 @@
+<resources>
+    <!-- Keep the manager's blue hue, with stronger contrast for compact labels. -->
+    <color name="tool_primary">#006B9C</color>
+    <color name="tool_on_primary">#FFFFFF</color>
+    <color name="tool_on_surface">#212121</color>
+    <color name="tool_secondary">#55585D</color>
+    <color name="tool_disabled">#797C80</color>
+    <color name="tool_warning">#9B4300</color>
+    <color name="tool_divider">#21000000</color>
+    <color name="tool_outline">#42000000</color>
+    <color name="tool_selected">#1A03A9F4</color>
+    <color name="tool_ripple">#26006B9C</color>
+</resources>

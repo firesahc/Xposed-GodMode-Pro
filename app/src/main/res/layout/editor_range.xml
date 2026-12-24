@@ -1,0 +1,20 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/ToolStack" android:id="@+id/rangePanel" android:visibility="gone">
+    <RadioGroup android:id="@+id/cardinality" style="@style/ToolRow"
+        android:layout_marginTop="8dp" android:layout_marginHorizontal="6dp"
+        android:background="@drawable/bg_input_modes" android:padding="2dp">
+        <RadioButton style="@style/ToolRangeSegment" android:id="@+id/matchUnique" android:text="@string/match_unique"/>
+        <RadioButton style="@style/ToolRangeSegment" android:id="@+id/matchAll" android:text="@string/match_all"/>
+    </RadioGroup>
+    <TextView style="@style/ToolNote" android:id="@+id/rangeHint" android:layout_marginVertical="4dp"/>
+    <LinearLayout style="@style/ToolStack" android:id="@+id/itemOptions" android:visibility="gone">
+        <View style="@style/ToolSubDivider"/>
+        <Switch style="@style/ToolSwitch" android:id="@+id/byItem" android:text="@string/by_item"/>
+        <LinearLayout style="@style/ToolStack" android:id="@+id/itemSettings"
+            android:visibility="gone">
+            <Switch style="@style/ToolSwitch" android:id="@+id/matchType"/>
+            <Switch style="@style/ToolSwitch" android:id="@+id/itemRoot" android:text="@string/whole_item"/>
+            <TextView style="@style/ToolNote" android:id="@+id/itemEvidence"/>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

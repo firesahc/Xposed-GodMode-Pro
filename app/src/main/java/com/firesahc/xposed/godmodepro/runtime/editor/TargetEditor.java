@@ -425,13 +425,11 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         var entry = sequence == null ? null : sequence.at(position);
         out.putBoolean("canConfirmEvidence", choosingEvidence && !browsing && entry != null && entry.marker() != null);
         Rule active = (editing || whole) && draft != null ? ActiveRules.decode(draft) : null;
-        if ((editing || whole) && session != null) {
-            out.putString("host", session.host());
-            if (active != null) {
-                var selector = active.window();
-                if (selector.title() != null) out.putString("matchedTitle", selector.title().value());
-                if (whole) out.putString("windowTitle", selector.title() == null ? "" : selector.title().value());
-            }
+        if (session != null && !browsing) out.putString("host", session.host());
+        if (active != null) {
+            var selector = active.window();
+            if (selector.title() != null) out.putString("matchedTitle", selector.title().value());
+            if (whole) out.putString("windowTitle", selector.title() == null ? "" : selector.title().value());
         }
         if (sequence != null && !sequence.complete()) message = "窗口结构过大或正在变化，无法完整读取元素";
         // A rule may ignore a field or match just a substring. Always show the actual cursor node.
@@ -444,7 +442,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if (active instanceof Rule.ElementRule rule) {
             out.putString("ruleClass", rule.element().viewClass());
             out.putString("ruleResource", rule.element().resource());
-            out.putString("ruleStructure", structuralConditions(rule));
+            out.putString("ruleParent", rule.element().parentClass());
+            if (rule.element().path() != null) out.putString("rulePath", rule.element().path().toString());
+            if (rule.item() != null) out.putString("ruleList", listConditions(rule.item()));
         }
         out.putBoolean("evidence", evidence != null);
         if (editing && selection != null) {
@@ -459,6 +459,10 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             if (selection.viewType() != null) out.putInt("viewType", selection.viewType());
             putCondition(out, "text", observed.text(), options.text());
             putCondition(out, "description", observed.description(), options.description());
+            out.putInt("candidateCount", selection.count());
+            out.putInt("targetCount", selection.targetCount());
+            out.putInt("ambiguousGroups", selection.ambiguousGroups());
+            // Older toolbars display this field directly. New clients also use it for range details.
             String scope;
             if (options.item()) {
                 scope = (options.all() ? "逐项全部" : "逐项唯一") + " · 证据 " + selection.count()
@@ -478,26 +482,20 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         out.putString("message", message);
         out.putBoolean("whole", whole);
         out.putBoolean("previewing", previewing);
+        out.putBoolean("needsPreview", editing && needsPreview());
         out.putBoolean("canPreview", editing && draft != null && selection != null);
         out.putBoolean("canSave", (whole || editing) && draft != null && (!needsPreview() || previewing));
         return out;
     }
 
-    private static String structuralConditions(Rule.ElementRule rule) {
-        String details = "";
-        Rule.ItemScope item = rule.item();
-        if (item != null) {
-            Rule.ElementSelector container = item.container();
-            details += "\n列表 · " + container.viewClass();
-            if (container.resource() != null) details += " · " + container.resource();
-            if (container.path() != null) details += " · 路径 " + container.path();
-            if (item.rootClass() != null) details += "\n项根 · " + item.rootClass();
-            if (item.viewType() != null) details += " · 类型 " + item.viewType();
-        }
-        Rule.ElementSelector element = rule.element();
-        if (element.parentClass() != null) details += "\n父类 · " + element.parentClass();
-        if (element.path() != null) details += (item == null ? "\n路径 · " : "\n项内路径 · ") + element.path();
-        return details.trim();
+    private static String listConditions(Rule.ItemScope item) {
+        Rule.ElementSelector container = item.container();
+        String details = "列表 · " + container.viewClass();
+        if (container.resource() != null) details += " · " + container.resource();
+        if (container.path() != null) details += " · 路径 " + container.path();
+        if (item.rootClass() != null) details += "\n项根 · " + item.rootClass();
+        if (item.viewType() != null) details += " · 类型 " + item.viewType();
+        return details;
     }
 
     private static String describe(Rule.ElementSelector marker) {

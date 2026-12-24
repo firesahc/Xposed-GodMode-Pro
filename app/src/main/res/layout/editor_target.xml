@@ -1,0 +1,16 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/ToolRow" android:background="@drawable/bg_editor_button"
+    android:clickable="true" android:focusable="true" android:minHeight="56dp"
+    android:paddingHorizontal="8dp" android:paddingVertical="6dp">
+    <ImageView android:id="@+id/targetIcon" android:layout_width="24dp" android:layout_height="24dp"
+        android:layout_marginEnd="8dp" android:importantForAccessibility="no"/>
+    <LinearLayout style="@style/ToolStack" android:layout_width="0dp" android:layout_weight="1">
+        <TextView android:id="@+id/targetName" style="@style/ToolAttribute"
+            android:paddingHorizontal="0dp" android:textSize="14sp" android:fontFamily="sans-serif-medium"
+            android:textColor="@color/tool_on_surface"/>
+        <TextView android:id="@+id/targetPackage" android:visibility="gone" style="@style/ToolAttribute"
+            android:paddingHorizontal="0dp" android:ellipsize="middle" android:textSize="12sp"/>
+    </LinearLayout>
+    <TextView android:id="@+id/targetPid" style="@style/ToolAttribute" android:layout_width="wrap_content"
+        android:paddingStart="8dp" android:paddingEnd="0dp" android:textSize="12sp"/>
+</LinearLayout>

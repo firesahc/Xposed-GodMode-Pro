@@ -1,0 +1,15 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/ToolStack" android:id="@+id/filters" android:visibility="gone">
+    <TextView style="@style/ToolSection" android:text="@string/editor_element_filters"/>
+    <TextView style="@style/ToolNote" android:id="@+id/noRule" android:text="@string/no_element_rule"/>
+    <include android:id="@+id/autoClass" layout="@layout/editor_property"/>
+    <include android:id="@+id/autoResource" layout="@layout/editor_property"/>
+    <TextView style="@style/ToolNote" android:id="@+id/listStructure"/>
+    <include android:id="@+id/matchText" layout="@layout/editor_property"/>
+    <include android:id="@+id/matchDescription" layout="@layout/editor_property"/>
+    <Switch style="@style/ToolSwitch" android:id="@+id/matchParentType" android:text="@string/editor_parent"/>
+    <TextView style="@style/ToolValue" android:id="@+id/parentValue"/>
+    <Switch style="@style/ToolSwitch" android:id="@+id/matchPath" android:text="@string/absolute_path"/>
+    <TextView style="@style/ToolValue" android:id="@+id/pathValue"/>
+    <View style="@style/ToolSubDivider"/>
+</LinearLayout>

@@ -1,0 +1,12 @@
+<resources>
+    <color name="tool_primary">#79D0FF</color>
+    <color name="tool_on_primary">#002D43</color>
+    <color name="tool_on_surface">#FFFFFF</color>
+    <color name="tool_secondary">#C1C4C9</color>
+    <color name="tool_disabled">#999DA2</color>
+    <color name="tool_warning">#FFBE85</color>
+    <color name="tool_divider">#29FFFFFF</color>
+    <color name="tool_outline">#52FFFFFF</color>
+    <color name="tool_selected">#2079D0FF</color>
+    <color name="tool_ripple">#3079D0FF</color>
+</resources>

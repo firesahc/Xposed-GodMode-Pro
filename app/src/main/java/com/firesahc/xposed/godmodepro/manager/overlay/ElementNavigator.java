@@ -3,17 +3,17 @@ package com.firesahc.xposed.godmodepro.manager.overlay;
 import android.annotation.SuppressLint;
 import android.os.Bundle;
 import android.view.MotionEvent;
-import android.widget.Button;
+import android.widget.ImageButton;
 import android.widget.SeekBar;
 
 import com.firesahc.xposed.godmodepro.R;
-import com.firesahc.xposed.godmodepro.databinding.EditorToolbarBinding;
+import com.firesahc.xposed.godmodepro.databinding.EditorNavigatorBinding;
 
 import java.util.function.Consumer;
 
 /** Keeps one candidate version for a gesture. Only the final position requests a full draft. */
 final class ElementNavigator implements SeekBar.OnSeekBarChangeListener {
-    private final EditorToolbarBinding ui;
+    private final EditorNavigatorBinding ui;
     private final Consumer<String> command;
     private final Runnable repeat = this::step;
     private final Runnable seek = this::sendSeek;
@@ -23,7 +23,7 @@ final class ElementNavigator implements SeekBar.OnSeekBarChangeListener {
     private boolean tracking;
     private boolean queued;
 
-    ElementNavigator(EditorToolbarBinding ui, Consumer<String> command) {
+    ElementNavigator(EditorNavigatorBinding ui, Consumer<String> command) {
         this.ui = ui;
         this.command = command;
         ui.slider.setOnSeekBarChangeListener(this);
@@ -32,7 +32,7 @@ final class ElementNavigator implements SeekBar.OnSeekBarChangeListener {
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private void bind(Button button, int delta) {
+    private void bind(ImageButton button, int delta) {
         button.setOnClickListener(v -> command.accept(delta > 0 ? "next" : "prev"));
         button.setOnLongClickListener(v -> {
             if (!tracking && v.isPressed()) {

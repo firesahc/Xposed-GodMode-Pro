@@ -1,0 +1,28 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/navigator" style="@style/ToolStack" android:visibility="gone">
+    <LinearLayout style="@style/ToolRow" android:id="@+id/summary"
+        android:background="@drawable/bg_editor_button" android:minHeight="48dp"
+        android:focusable="true" android:clickable="true">
+        <LinearLayout style="@style/ToolStack" android:layout_width="0dp" android:layout_weight="1">
+            <TextView style="@style/ToolAttribute" android:id="@+id/elementLabel"
+                android:textColor="@color/tool_on_surface" android:fontFamily="sans-serif-medium"/>
+            <TextView style="@style/ToolAttribute" android:id="@+id/elementContent"/>
+        </LinearLayout>
+        <TextView style="@style/ToolAttribute" android:id="@+id/position"
+            android:layout_width="wrap_content" android:textColor="@color/tool_primary"/>
+        <ImageView android:id="@+id/detailArrow" android:layout_width="20dp" android:layout_height="20dp"
+            android:layout_marginEnd="4dp" android:src="@drawable/ic_tool_next"
+            android:tint="@color/tool_secondary" android:importantForAccessibility="no"/>
+    </LinearLayout>
+    <LinearLayout style="@style/ToolRow">
+        <ImageButton style="@style/ToolIcon" android:id="@+id/prev"
+            android:src="@drawable/ic_tool_prev" android:contentDescription="@string/previous"/>
+        <SeekBar android:id="@+id/slider" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="48dp" android:thumbTint="@color/tool_primary"
+            android:progressTint="@color/tool_primary" android:progressBackgroundTint="@color/tool_outline"
+            android:contentDescription="@string/slider_description"/>
+        <ImageButton style="@style/ToolIcon" android:id="@+id/next"
+            android:src="@drawable/ic_tool_next" android:contentDescription="@string/next"/>
+    </LinearLayout>
+    <View style="@style/ToolSubDivider"/>
+</LinearLayout>

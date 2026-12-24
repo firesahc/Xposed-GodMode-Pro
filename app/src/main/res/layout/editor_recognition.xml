@@ -1,0 +1,10 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/ToolStack" android:id="@+id/recognition" android:visibility="gone">
+    <TextView style="@style/ToolSection" android:id="@+id/heading" android:text="@string/editor_recognition"/>
+    <include android:id="@+id/kind" layout="@layout/editor_property"/>
+    <include android:id="@+id/host" layout="@layout/editor_property"/>
+    <include android:id="@+id/title" layout="@layout/editor_property"/>
+    <include android:id="@+id/beginEvidence" layout="@layout/editor_property"/>
+    <Button style="@style/ToolSecondaryAction" android:id="@+id/clearEvidence" android:text="@string/unset_evidence"/>
+    <View android:id="@+id/hintDivider" style="@style/ToolSubDivider"/>
+</LinearLayout>
