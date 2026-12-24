@@ -5,10 +5,6 @@ import android.os.Handler;
 import android.os.Looper;
 
 import android.view.View;
-import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
-import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
-import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
-import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.rule.RuleCodec;
@@ -54,15 +50,14 @@ public final class WindowRuntime implements WindowRegistry.Events {
     public List<WindowSession> windows() { return registry.windows(); }
     public void onWindowShown(Object owner) { registry.shown(owner); }
 
-    public void setRules(List<String> encodedRules) {
+    public boolean setRules(List<String> encodedRules) {
         try {
             rules = new RuleIndex(packageName, encodedRules);
         } catch (IllegalArgumentException malformed) {
-            DiagnosticRuntime.emit(Code.SNAPSHOT_REJECTED, DiagnosticLevel.WARN, DiagnosticRole.TARGET, null,
-                    b -> b.reason("INVALID_SNAPSHOT"));
-            return; // Keep the last validated snapshot.
+            return false; // Keep the last validated snapshot.
         }
         for (WindowBinding b : new ArrayList<>(bindings.values())) b.refresh(rules);
+        return true;
     }
 
     public String title(WindowSession session) {

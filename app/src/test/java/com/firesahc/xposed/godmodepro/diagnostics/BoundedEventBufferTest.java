@@ -26,6 +26,15 @@ public class BoundedEventBufferTest {
                 buffer.offer(event(DiagnosticCodes.Code.MATCH_WINDOW, DiagnosticLevel.DEBUG)));
     }
 
+    @Test public void doesNotStopAtSevereHeadWhenThereIsAnEvictableRecord() {
+        var buffer = new BoundedEventBuffer(2, 4096);
+        buffer.offer(event(DiagnosticCodes.Code.LINK_LOST, DiagnosticLevel.ERROR));
+        buffer.offer(event(DiagnosticCodes.Code.MATCH_WINDOW, DiagnosticLevel.DEBUG));
+        assertEquals(BoundedEventBuffer.OfferResult.EVICTED_LOWER_PRIORITY,
+                buffer.offer(event(DiagnosticCodes.Code.LINK_LOST, DiagnosticLevel.WARN)));
+        assertEquals(DiagnosticLevel.ERROR, buffer.drain(1).get(0).level());
+    }
+
     private static DiagnosticEvent event(DiagnosticCodes.Code code, DiagnosticLevel level) {
         return DiagnosticEvent.builder(code, level, DiagnosticRole.TARGET, "target").build();
     }

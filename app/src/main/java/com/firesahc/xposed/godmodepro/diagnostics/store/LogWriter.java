@@ -53,6 +53,19 @@ public final class LogWriter implements AutoCloseable {
 
     public long generation() { return generation; }
     public long failures() { return failures; }
+    private volatile boolean lowSpace;
+    private long nextSpaceCheck;
+    public boolean lowSpace() { return lowSpace; }
+
+    private boolean spaceAvailable() {
+        long now = System.nanoTime();
+        if (nextSpaceCheck == 0 || now >= nextSpaceCheck) {
+            nextSpaceCheck = now + TimeUnit.SECONDS.toNanos(lowSpace ? 30 : 5);
+            long free = root.toFile().getUsableSpace();
+            lowSpace = free < (lowSpace ? 64L : 32L) * 1024 * 1024;
+        }
+        return !lowSpace;
+    }
     public long lastSyncMs() { return lastSyncMs; }
     public long droppedCount(LogPartition partition) { return partitions.get(partition).queue.dropped(); }
 
@@ -197,6 +210,8 @@ public final class LogWriter implements AutoCloseable {
             }
             syncAll();
             current.error = pendingFailure;
+            // A completed explicit barrier lets callers repair and retry without waiting for automatic backoff.
+            if (pendingFailure != null) for (Partition p : partitions.values()) p.retryAfter = 0;
             pendingFailure = null;
         }
         synchronized (monitor) {
@@ -227,7 +242,7 @@ public final class LogWriter implements AutoCloseable {
         final BoundedPartitionQueue queue = new BoundedPartitionQueue(config.queueCapacity());
         FileChannel channel;
         Path active;
-        long sequence, bytes, started, sealedBytes;
+        long sequence, bytes, started, sealedBytes, retryAfter;
         boolean dirty, ready;
 
         Partition(LogPartition role) {
@@ -236,6 +251,7 @@ public final class LogWriter implements AutoCloseable {
         }
 
         void failed(Exception failure) {
+            retryAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             failures++;
             if (pendingFailure == null) pendingFailure = new IOException(role.name(), failure);
             release();
@@ -264,6 +280,12 @@ public final class LogWriter implements AutoCloseable {
         void write(DiagnosticEvent event) {
             if (event.generation() != generation) return;
             try {
+                if (!spaceAvailable() || retryAfter != 0 && System.nanoTime() < retryAfter) {
+                    failures++;
+                    if (pendingFailure == null) pendingFailure = new IOException("Log partition paused");
+                    return;
+                }
+                retryAfter = 0;
                 byte[] line = event.toJsonLine().getBytes(StandardCharsets.UTF_8);
                 if (line.length > Math.min(config.segmentBytes(), config.maxEventBytes()))
                     throw new IOException("Oversize line");

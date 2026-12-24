@@ -14,6 +14,7 @@ public abstract class RemoteEvents implements DiagnosticSink {
             r -> new Thread(r, "GodModePro-diagnostics"));
     protected final AtomicLong dropped = new AtomicLong();
     private final AtomicBoolean scheduled = new AtomicBoolean();
+    private long nextReport;
     private final String app;
     private final int capacity;
     protected volatile LogPolicy policy = LogPolicy.UNKNOWN;
@@ -27,6 +28,7 @@ public abstract class RemoteEvents implements DiagnosticSink {
 
     protected synchronized void update(LogPolicy next) {
         if (policy.equals(next)) return;
+        policy = LogPolicy.UNKNOWN;
         local = new BoundedEventBuffer(capacity, capacity * 512);
         policy = next;
         DiagnosticRuntime.detailUntil(app != null && app.equals(next.target()) ? next.until() : 0);
@@ -45,11 +47,14 @@ public abstract class RemoteEvents implements DiagnosticSink {
         var p = policy;
         if (!p.allows(spec.level(), app == null ? spec.appRef() : app, SystemClock.elapsedRealtime())) return false;
         var event = spec.factory().get();
-        return p == policy && tryEmit(event);
+        return enqueue(event, p);
     }
 
     @Override public boolean tryEmit(DiagnosticEvent event) {
-        var p = policy;
+        return enqueue(event, policy);
+    }
+
+    private boolean enqueue(DiagnosticEvent event, LogPolicy p) {
         var buffer = local;
         if (!p.allows(event.level(), app == null ? event.appRef() : app, SystemClock.elapsedRealtime()) || p != policy) return false;
         var result = buffer.offer(event);
@@ -70,6 +75,9 @@ public abstract class RemoteEvents implements DiagnosticSink {
     }
 
     protected void reportDrops(DiagnosticRole role) {
+        long now = SystemClock.elapsedRealtime();
+        if (now < nextReport || dropped.get() == 0) return;
+        nextReport = now + 60000;
         long count = dropped.getAndSet(0);
         if (count > 0) DiagnosticRuntime.emit(DiagnosticCodes.Code.PIPELINE_DROP, DiagnosticLevel.WARN,
                 role, null, b -> b.count(count));

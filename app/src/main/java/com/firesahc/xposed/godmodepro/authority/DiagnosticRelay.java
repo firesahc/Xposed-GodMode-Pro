@@ -162,7 +162,13 @@ final class DiagnosticRelay extends RemoteEvents {
             }
             if (refresh.getAndSet(false)) {
                 LogPolicy next = LogPolicy.read(service.policy());
-                if (next.generation() == 0) throw new IllegalStateException();
+                if (next.generation() == 0) {
+                    // Application starts the private writer asynchronously, before the first service bind.
+                    if (SystemClock.elapsedRealtime() - opened >= 3000) throw new IllegalStateException();
+                    refresh.set(true);
+                    wake(200);
+                    return;
+                }
                 boolean changed = !next.equals(policy);
                 update(next);
                 for (Channel c : channels.values()) try { c.observer.changed(next.wire(c.app)); }

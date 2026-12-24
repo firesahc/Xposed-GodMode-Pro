@@ -12,7 +12,6 @@ import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticEvent;
 import com.firesahc.xposed.godmodepro.diagnostics.core.BatchCodec;
 
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.List;
 
 /** Manager-process owner of the diagnostic writer. */
@@ -25,12 +24,12 @@ public final class DiagnosticsStore implements AutoCloseable {
 
     private static volatile DiagnosticsStore shared;
     private final LogDiagnosticSink sink;
-    private final Context context;
+    private final android.app.Application context;
     private final File root;
     private volatile boolean synced;
     private volatile long lastRemote;
 
-    private DiagnosticsStore(Context context) throws IOException {
+    private DiagnosticsStore(android.app.Application context) throws IOException {
         this.context = context;
         root = new File(context.getNoBackupFilesDir(), "diagnostics/v1");
         sink = new LogDiagnosticSink(root.toPath());
@@ -43,8 +42,8 @@ public final class DiagnosticsStore implements AutoCloseable {
         sink.policy = new LogPolicy(generation(), version, prefs.getInt("mode", 2), "", 0);
     }
 
-    public static synchronized DiagnosticsStore install(Context context) throws IOException {
-        if (shared == null) shared = new DiagnosticsStore(context.getApplicationContext());
+    public static synchronized DiagnosticsStore install(android.app.Application context) throws IOException {
+        if (shared == null) shared = new DiagnosticsStore(context);
         return shared;
     }
 
@@ -61,7 +60,8 @@ public final class DiagnosticsStore implements AutoCloseable {
         long dropped = sink.lost.get();
         for (var role : LogPartition.values()) dropped += sink.writer().droppedCount(role);
         return "sync=" + sink.writer().lastSyncMs() + " dropped=" + dropped + " errors=" + sink.writer().failures()
-                + " remote=" + lastRemote + " policy=" + (synced ? "sent" : "pending");
+                + " remote=" + lastRemote + " policy=" + (synced ? "sent" : "pending")
+                + " lowSpace=" + sink.writer().lowSpace();
     }
     public synchronized void configure(int mode, String pkg) throws IOException {
         if (mode < 0 || mode > 3 || mode == 3 && (pkg == null || pkg.length() > 255 || !pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")))

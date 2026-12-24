@@ -26,14 +26,22 @@ public final class BoundedEventBuffer {
         int size = estimateBytes(event);
         if (size > maxBytes) return OfferResult.REJECTED_TOO_LARGE;
         boolean evicted = false;
-        while (!entries.isEmpty() && (entries.size() >= maxEvents || bytes + size > maxBytes)) {
-            Entry oldest = entries.peekFirst();
-            if (oldest.event.level().isAtLeast(event.level())) break;
-            entries.removeFirst();
-            bytes -= oldest.bytes;
+        boolean priority = event.level().isAtLeast(DiagnosticLevel.WARN);
+        int limit = priority ? maxEvents : maxEvents - maxEvents / 4;
+        int byteLimit = priority ? maxBytes : maxBytes - maxBytes / 4;
+        if (size > byteLimit) return OfferResult.REJECTED_TOO_LARGE;
+        while (!entries.isEmpty() && (entries.size() >= limit || bytes + size > byteLimit)) {
+            Entry victim = null;
+            for (Entry entry : entries) {
+                if (!entry.event.level().isAtLeast(event.level()) &&
+                        (victim == null || !entry.event.level().isAtLeast(victim.event.level()))) victim = entry;
+            }
+            if (victim == null) break;
+            entries.remove(victim);
+            bytes -= victim.bytes;
             evicted = true;
         }
-        if (entries.size() >= maxEvents || bytes + size > maxBytes) return OfferResult.DROPPED_INCOMING;
+        if (entries.size() >= limit || bytes + size > byteLimit) return OfferResult.DROPPED_INCOMING;
         entries.addLast(new Entry(event, size));
         bytes += size;
         return evicted ? OfferResult.EVICTED_LOWER_PRIORITY : OfferResult.ACCEPTED;

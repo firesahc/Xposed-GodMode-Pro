@@ -108,7 +108,11 @@ final class TargetEntry extends ITarget.Stub {
         main.post(() -> {
             if (version <= revision) return;
             try {
-                runtime.setRules(rules);
+                if (!runtime.setRules(rules)) {
+                    DiagnosticRuntime.emit(DiagnosticCodes.Code.SNAPSHOT_REJECTED, DiagnosticLevel.WARN,
+                            DiagnosticRole.TARGET, null, b -> b.revision(version).reason("INVALID_SNAPSHOT"));
+                    return;
+                }
                 revision = version;
                 DiagnosticRuntime.revision(version);
                 DiagnosticRuntime.emit(DiagnosticCodes.Code.SNAPSHOT_APPLIED, DiagnosticLevel.INFO,
