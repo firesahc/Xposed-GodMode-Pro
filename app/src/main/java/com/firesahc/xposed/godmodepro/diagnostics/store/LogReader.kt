@@ -1,0 +1,154 @@
+package com.firesahc.xposed.godmodepro.diagnostics.store
+
+import com.firesahc.xposed.godmodepro.BuildConfig
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.io.OutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+internal data class LogFilter(val domain: String, val level: String, val query: String, val minutes: Int)
+internal data class LogPage(val rows: List<JSONObject>, val more: Boolean, val gaps: Int)
+
+/** Snapshot only the segment boundaries. Never hold the writer lock across a read or SAF operation. */
+internal class LogReader(root: File, private val filter: LogFilter, private val current: () -> Long,
+                         private val health: () -> String, private val mode: () -> Int) {
+    constructor(store: DiagnosticsStore, filter: LogFilter) : this(store.root(), filter,
+        { if (store.clearing()) throw IOException("Clear incomplete") else store.generation() }, store::health, store::mode)
+    private val generation = current()
+    private val end = System.currentTimeMillis()
+    private val start = if (filter.minutes == 0) 0L else end - filter.minutes * 60000L
+    private val partitions = LogPartition.values().associate { role ->
+        val dir = File(root, role.directory())
+        role.name to (dir.listFiles() ?: throw IOException()).filter {
+            it.name.matches(Regex("segment-[0-9]+\\.(open|jsonl)"))
+        }.sortedByDescending { it.nameWithoutExtension.substringAfter('-').toLong() }
+            .map { it to it.length() }
+    }
+    val usage = partitions.map { (name, files) -> "$name ${files.sumOf { it.second } / 1024} KiB" }.joinToString(" · ")
+    private val refs = listOf("sourceId", "appRef", "ruleRef", "traceRef", "authorityId", "bootScope")
+    private val labels = listOf("reason", "phase", "status", "errorCode", "outcome")
+    private val numbers = listOf("timestamp", "receivedMs", "sequence", "elapsedNs", "count", "durationUs",
+        "windowSeq", "editSeq", "revision", "firstNs", "lastNs")
+    private val token = Regex("[a-zA-Z0-9_-]{1,96}")
+    private class Scan {
+        var job: kotlinx.coroutines.Job? = null
+        var gaps = 0
+        var jumps = 0
+    }
+    private val paging = Scan()
+
+    private fun checkCurrent() { if (generation != current()) throw IOException("Stale view") }
+
+    private fun decode(text: String, domain: String): JSONObject? {
+        val row = JSONObject(text)
+        // Android JSON numeric coercion of decimal strings can lose 64-bit precision.
+        if (row.getString("generation") != generation.toString() || row.getString("source") != domain) return null
+        require(row.getInt("schema") == 1 && row.has("sourceId") && row.has("sequence") && row.has("timestamp"))
+        if (row.getLong("receivedMs") !in maxOf(start, end - LogPartition.valueOf(domain).retentionMs)..end) return null
+        val code = DiagnosticCodes.fromWireName(row.getString("event"))
+        val level = DiagnosticLevel.valueOf(row.getString("level"))
+        val clean = JSONObject().put("schema", 1).put("event", code.wireName()).put("source", domain).put("level", level.name)
+        for (key in numbers) if (row.has(key)) clean.put(key, row.getLong(key))
+        for (key in refs + labels) if (row.has(key)) {
+            val value = row.getString(key)
+            require(token.matches(value))
+            clean.put(key, value)
+        }
+        return clean
+    }
+
+    private fun Scan.rows(domain: String) = sequence {
+        if (filter.domain.isNotEmpty() && filter.domain != domain) return@sequence
+        val recent = LinkedHashSet<String>()
+        val previous = LinkedHashMap<String, Long>()
+        for ((file, size) in partitions.getValue(domain)) {
+            checkCurrent()
+            if (size !in 0..524288L) { gaps++; continue }
+            val data = ByteArray(size.toInt())
+            try {
+                val stream = try { file.inputStream() } catch (missing: java.io.FileNotFoundException) {
+                    if (file.extension != "open") throw missing
+                    File(file.parentFile, file.nameWithoutExtension + ".jsonl").inputStream()
+                }
+                stream.use { java.io.DataInputStream(it).readFully(data) }
+            }
+            catch (_: IOException) { gaps++; continue }
+            var last = -1
+            for (i in data.lastIndex downTo -1) {
+                if (i and 8191 == 0) job?.ensureActive()
+                if (i >= 0 && data[i] != 10.toByte()) continue
+                val length = last - i - 1
+                last = i
+                if (length < 0) continue
+                if (length !in 1..4095) { gaps++; continue }
+                val row = try { decode(String(data, i + 1, length, Charsets.UTF_8), domain) }
+                    catch (_: Exception) { gaps++; null } ?: continue
+                val key = row.optString("sourceId") + ":" + row.optLong("sequence")
+                if (!recent.add(key)) continue
+                if (recent.size > 1024) recent.remove(recent.first())
+                val seq = row.getLong("sequence")
+                val newer = previous.put(row.getString("sourceId"), seq)
+                if (previous.size > 256) previous.remove(previous.keys.first())
+                if (newer != null && newer > seq && newer - seq > 1) jumps++
+                if (filter.level.isNotEmpty() && filter.level != row.getString("level")) continue
+                if (filter.query.isNotBlank() && !row.toString().contains(filter.query.trim(), true)) continue
+                yield(row)
+            }
+        }
+    }
+
+    private val cursors by lazy { partitions.keys.map { paging.rows(it).iterator() } }
+    private val heads by lazy { cursors.map { if (it.hasNext()) it.next() else null }.toMutableList() }
+    suspend fun page(): LogPage {
+        paging.job = currentCoroutineContext()[kotlinx.coroutines.Job]
+        checkCurrent()
+        val result = mutableListOf<JSONObject>()
+        while (result.size < 100) {
+            currentCoroutineContext().ensureActive()
+            val index = heads.indices.maxByOrNull { heads[it]?.optLong("receivedMs") ?: -1 } ?: break
+            result.add(heads[index] ?: break)
+            val cursor = cursors[index]
+            heads[index] = if (cursor.hasNext()) cursor.next() else null
+        }
+        checkCurrent()
+        return LogPage(result, heads.any { it != null }, paging.gaps + paging.jumps)
+    }
+
+    suspend fun export(out: OutputStream) {
+        val scan = Scan().also { it.job = currentCoroutineContext()[kotlinx.coroutines.Job] }
+        checkCurrent()
+        val salt = java.util.UUID.randomUUID().toString()
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        ZipOutputStream(out.buffered()).use { zip ->
+            fun write(row: JSONObject) { zip.write((row.toString() + "\n").toByteArray()) }
+            for (domain in partitions.keys) {
+                zip.putNextEntry(ZipEntry(domain.lowercase() + ".jsonl"))
+                for (row in scan.rows(domain)) {
+                    currentCoroutineContext().ensureActive()
+                    checkCurrent()
+                    for (key in refs) if (row.has(key)) {
+                        val bytes = digest.digest((salt + key + row.getString(key)).toByteArray())
+                        row.put(key, java.util.Base64.getUrlEncoder().encodeToString(bytes).take(16))
+                    }
+                    write(row)
+                }
+                zip.closeEntry()
+            }
+            zip.putNextEntry(ZipEntry("health.json"))
+            write(JSONObject().put("state", health()).put("usage", usage).put("gaps", scan.gaps).put("sequenceJumps", scan.jumps))
+            zip.closeEntry()
+            checkCurrent()
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            write(JSONObject().put("schema", 1).put("version", BuildConfig.VERSION_NAME).put("mode", mode())
+                .put("from", start).put("to", end).put("source", filter.domain).put("level", filter.level)
+                .put("filtered", filter.query.isNotBlank()).put("readGaps", scan.gaps).put("sequenceJumps", scan.jumps)
+                .put("readComplete", scan.gaps == 0).put("delivery", "best-effort"))
+        }
+        checkCurrent()
+    }
+}

@@ -40,7 +40,8 @@ fun SettingsContent(
     activity: MainActivity,
     shortcut: Boolean,
     overlay: Boolean,
-    notifications: Boolean
+    notifications: Boolean,
+    logs: () -> Unit
 ) {
     val online = produceState<Int?>(initialValue = null) {
         value = withContext(Dispatchers.IO) {
@@ -63,6 +64,7 @@ fun SettingsContent(
                 else stringResource(R.string.targets_online, online)
             )
         }
+        Preference(stringResource(R.string.diagnostic_logs), onClick = logs)
         Section(stringResource(R.string.permission_title))
         Preference(
             stringResource(R.string.overlay_label),

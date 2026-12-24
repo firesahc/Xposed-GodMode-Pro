@@ -25,7 +25,7 @@ import com.firesahc.xposed.godmodepro.rule.Rule
 import com.firesahc.xposed.godmodepro.storage.RuleManager.Entry
 
 private enum class Page(val title: Int) {
-    HOME(R.string.app_name), SETTINGS(R.string.settings), GUIDE(R.string.guide),
+    HOME(R.string.app_name), SETTINGS(R.string.settings), LOGS(R.string.diagnostic_logs), GUIDE(R.string.guide),
     ABOUT(R.string.about), RULES(R.string.app_rules), DETAILS(R.string.rule_details)
 }
 
@@ -56,6 +56,7 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
     fun back() {
         when {
             page == Page.DETAILS -> page = detailOrigin
+            page == Page.LOGS -> page = Page.SETTINGS
             page != Page.HOME -> page = Page.HOME
             else -> query = null
         }
@@ -118,7 +119,8 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
         }
         when (page) {
             Page.SETTINGS -> SettingsContent(activity, activity.shortcut,
-                activity.overlay, activity.notificationsAllowed)
+                activity.overlay, activity.notificationsAllowed) { page = Page.LOGS }
+            Page.LOGS -> DiagnosticsScreen(model.apps.orEmpty())
             Page.GUIDE -> GuideContent()
             Page.ABOUT -> AboutContent()
             Page.HOME -> LazyColumn(state = homeScroll) {

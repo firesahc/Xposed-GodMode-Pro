@@ -62,4 +62,5 @@ dependencies {
     implementation(libs.compose.icons)
     compileOnly(files(rootProject.file("libs/xposed-api-89.jar")))
     testImplementation(libs.junit)
+    testImplementation(libs.json)
 }

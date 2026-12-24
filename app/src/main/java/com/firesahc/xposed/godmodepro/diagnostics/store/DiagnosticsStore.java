@@ -27,6 +27,8 @@ public final class DiagnosticsStore implements AutoCloseable {
     private final android.app.Application context;
     private final File root;
     private volatile boolean synced;
+    private volatile boolean clearing;
+    public boolean clearing() { return clearing; }
     private volatile long lastRemote;
 
     private DiagnosticsStore(android.app.Application context) throws IOException {
@@ -99,12 +101,14 @@ public final class DiagnosticsStore implements AutoCloseable {
     }
 
     public synchronized long clear() throws IOException {
+        clearing = true;
         int next = Math.min(mode(), 2);
         sink.policy = LogPolicy.UNKNOWN;
         long generation = sink.writer().clear();
         CrashJournal.clear(root);
         sink.rotateKey();
         configure(next, "");
+        clearing = false;
         return generation;
     }
 
