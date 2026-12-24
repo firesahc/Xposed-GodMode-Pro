@@ -8,8 +8,11 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.Process;
 import android.os.RemoteException;
-import android.util.Log;
 import com.firesahc.xposed.godmodepro.ipc.Discovery;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
+import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 import com.firesahc.xposed.godmodepro.ipc.IAuthority;
 import com.firesahc.xposed.godmodepro.ipc.IResult;
 import com.firesahc.xposed.godmodepro.ipc.ITarget;
@@ -25,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 
 final class TargetEntry extends ITarget.Stub {
     private final Application app;
+    private final TargetDiagnosticClient diagnostics;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final WindowRuntime runtime;
     private final ForegroundMonitor foreground;
@@ -57,6 +61,8 @@ final class TargetEntry extends ITarget.Stub {
 
     private TargetEntry(Application app) {
         this.app = app;
+        diagnostics = new TargetDiagnosticClient(app.getPackageName());
+        DiagnosticRuntime.install(diagnostics);
         runtime = new WindowRuntime(app);
         foreground = new ForegroundMonitor(app, runtime, this::report);
     }
@@ -81,13 +87,18 @@ final class TargetEntry extends ITarget.Stub {
             connected = authority;
             authority.asBinder().linkToDeath(() -> {
                 authorized = null;
-                main.post(() -> { dropGrant(); revision = -1; });
+                diagnostics.connect(null, this);
+                main.post(() -> { dropGrant(); revision = -1; DiagnosticRuntime.revision(-1); });
                 connection.execute(() -> { connected = null; connect(0); });
             }, 0);
             main.post(foreground::reconnect);
-            Log.i("GodModePro", "Target registered");
+            diagnostics.connect(authority, this);
+            DiagnosticRuntime.emit(DiagnosticCodes.Code.TARGET_REGISTER, DiagnosticLevel.INFO,
+                    DiagnosticRole.TARGET, app.getPackageName(), b -> b.phase("target"));
         } catch (Exception unavailable) {
-            if (attempt == 0) Log.w("GodModePro", "Authority unavailable", unavailable);
+            if (attempt == 0) DiagnosticRuntime.failure(DiagnosticCodes.Code.LINK_LOST,
+                    DiagnosticLevel.WARN, DiagnosticRole.TARGET, app.getPackageName(),
+                    "AUTHORITY_UNAVAILABLE", unavailable);
             connection.schedule(() -> connect(attempt + 1), 1L << Math.min(6, attempt), TimeUnit.SECONDS);
         }
     }
@@ -99,9 +110,13 @@ final class TargetEntry extends ITarget.Stub {
             try {
                 runtime.setRules(rules);
                 revision = version;
-                Log.i("GodModePro", "Snapshot " + version + " count=" + rules.size());
+                DiagnosticRuntime.revision(version);
+                DiagnosticRuntime.emit(DiagnosticCodes.Code.SNAPSHOT_APPLIED, DiagnosticLevel.INFO,
+                        DiagnosticRole.TARGET, app.getPackageName(), b -> b.revision(version)
+                                .count((long) rules.size()).outcome("applied"));
             } catch (RuntimeException failure) {
-                Log.w("GodModePro", "Snapshot ignored", failure);
+                DiagnosticRuntime.failure(DiagnosticCodes.Code.SNAPSHOT_REJECTED, DiagnosticLevel.WARN,
+                        DiagnosticRole.TARGET, app.getPackageName(), "SNAPSHOT_IGNORED", failure);
             }
         });
     }
@@ -115,7 +130,9 @@ final class TargetEntry extends ITarget.Stub {
         editor = null;
         if (previous == null) return;
         try { previous.reset(); }
-        catch (RuntimeException failure) { Log.w("GodModePro", "Could not clear selection", failure); }
+        catch (RuntimeException failure) { DiagnosticRuntime.failure(DiagnosticCodes.Code.EFFECT_RESTORE,
+                DiagnosticLevel.WARN, DiagnosticRole.TARGET, app.getPackageName(),
+                "SELECTION_CLEAR_FAILED", failure); }
     }
 
     @Override public void authorize(IBinder token, int uid) { authorize(token, uid, false); }

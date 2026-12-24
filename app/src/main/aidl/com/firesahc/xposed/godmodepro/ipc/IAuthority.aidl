@@ -1,6 +1,8 @@
 package com.firesahc.xposed.godmodepro.ipc;
 
 import com.firesahc.xposed.godmodepro.ipc.ITarget;
+import com.firesahc.xposed.godmodepro.ipc.ILogIngress;
+import com.firesahc.xposed.godmodepro.ipc.ILogPolicy;
 import com.firesahc.xposed.godmodepro.ipc.IResult;
 interface IAuthority {
     void registerTarget(String appId, ITarget target);
@@ -15,4 +17,6 @@ interface IAuthority {
     ITarget follow(String id, IBinder token);
     List<String> visibleTargets();
     void expireGrant(IBinder token);
+    ILogIngress openDiagnostics(String appId, ITarget target, int schema, ILogPolicy observer);
+    void refreshDiagnostics();
 }

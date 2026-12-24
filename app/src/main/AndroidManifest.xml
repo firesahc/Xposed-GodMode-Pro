@@ -12,6 +12,7 @@
     </queries>
 
     <application
+        android:name=".manager.GodModeApplication"
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -43,6 +44,8 @@
         <meta-data android:name="xposeddescription" android:resource="@string/xposed_description" />
         <meta-data android:name="xposedscope" android:resource="@array/recommended_scope" />
         <service android:name=".storage.RuleStorageService" android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <service android:name=".diagnostics.store.LogIngestService" android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 </manifest>

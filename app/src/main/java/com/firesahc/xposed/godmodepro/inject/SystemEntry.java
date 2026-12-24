@@ -9,8 +9,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.RemoteException;
-import android.util.Log;
 import com.firesahc.xposed.godmodepro.authority.Authority;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
+import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 import com.firesahc.xposed.godmodepro.ipc.Discovery;
 import com.firesahc.xposed.godmodepro.ipc.ILink;
 
@@ -50,6 +53,7 @@ final class SystemEntry {
                     authority.invalidate();
             }
         }, packages, null, handler);
-        Log.i("GodModePro", "Authority registered");
+        DiagnosticRuntime.emit(DiagnosticCodes.Code.TARGET_REGISTER, DiagnosticLevel.INFO,
+                DiagnosticRole.SYSTEM, null, b -> b.phase("authority"));
     }
 }

@@ -5,6 +5,10 @@ import android.view.View;
 import android.widget.PopupWindow;
 
 import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
+import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -37,7 +41,8 @@ public final class WindowHooks {
         try {
             XposedHelpers.findAndHookMethod(type, method, arguments);
         } catch (RuntimeException | LinkageError failure) {
-            XposedBridge.log(failure);
+            DiagnosticRuntime.failure(DiagnosticCodes.Code.HOOK_INSTALL, DiagnosticLevel.ERROR,
+                    DiagnosticRole.TARGET, null, "WINDOW_HOOK_FAILED", failure);
         }
     }
 }

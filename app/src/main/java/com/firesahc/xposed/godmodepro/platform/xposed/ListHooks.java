@@ -4,6 +4,10 @@ import android.os.Looper;
 import android.view.View;
 
 import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
+import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -53,7 +57,8 @@ public final class ListHooks {
                 }
             });
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-            XposedBridge.log(unavailable);
+            DiagnosticRuntime.failure(DiagnosticCodes.Code.HOOK_INSTALL, DiagnosticLevel.WARN,
+                    DiagnosticRole.TARGET, null, "LIST_HOOK_UNAVAILABLE", unavailable);
         }
     }
 }

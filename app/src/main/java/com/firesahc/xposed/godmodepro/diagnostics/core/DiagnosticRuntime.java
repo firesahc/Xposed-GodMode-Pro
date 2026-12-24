@@ -23,7 +23,7 @@ public final class DiagnosticRuntime {
     private static final AtomicLong lastFallback = new AtomicLong();
     private static volatile long detailUntil;
     private static volatile long currentRevision = -1;
-    public static boolean detailed() { return detailUntil > android.os.SystemClock.elapsedRealtime(); }
+    public static boolean detailed() { return detailUntil > 0 && detailUntil > android.os.SystemClock.elapsedRealtime(); }
     public static void detailUntil(long until) { detailUntil = until; }
     public static void revision(long value) { currentRevision = value; }
     private static final String BOOT = Long.toHexString(System.nanoTime());

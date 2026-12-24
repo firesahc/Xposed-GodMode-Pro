@@ -9,12 +9,17 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Process;
 import android.os.RemoteException;
-import android.util.Log;
 import com.firesahc.xposed.godmodepro.ipc.Discovery;
 import com.firesahc.xposed.godmodepro.ipc.IAuthority;
 import com.firesahc.xposed.godmodepro.ipc.IResult;
 import com.firesahc.xposed.godmodepro.ipc.ITarget;
+import com.firesahc.xposed.godmodepro.ipc.ILogIngress;
+import com.firesahc.xposed.godmodepro.ipc.ILogPolicy;
 import com.firesahc.xposed.godmodepro.rule.ActiveRules;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
+import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
+import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -32,6 +37,7 @@ public final class Authority extends IAuthority.Stub {
 
     private final Context context;
     private final StoreConnection storage;
+    private final DiagnosticRelay diagnostics;
     private final Map<String, Target> targets = new HashMap<>();
     private final Map<String, Snapshot> snapshots = new HashMap<>();
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
@@ -44,6 +50,26 @@ public final class Authority extends IAuthority.Stub {
     public Authority(Context context) {
         this.context = context;
         storage = new StoreConnection(context);
+        diagnostics = new DiagnosticRelay(context);
+        diagnostics.refresh();
+    }
+
+    @Override public synchronized ILogIngress openDiagnostics(String app, ITarget remote, int schema, ILogPolicy observer) {
+        String key = app + ":" + Binder.getCallingPid();
+        Target target = targets.get(key);
+        if (schema != 1 || target == null || target.uid != Binder.getCallingUid() || remote == null
+                || target.remote.asBinder() != remote.asBinder()) return null;
+        return diagnostics.open(key, app, target.uid, target.pid, observer);
+    }
+
+    @Override public void refreshDiagnostics() {
+        requireOwner(Discovery.APP);
+        diagnostics.refresh();
+    }
+
+    private static void record(DiagnosticCodes.Code code, String app, String request, long version) {
+        DiagnosticRuntime.emit(code, code.minimumLevel(), DiagnosticRole.SYSTEM, app,
+                b -> b.traceRef(request).revision(version < 0 ? null : version));
     }
 
     private void requireOwner(String app) {
@@ -71,6 +97,7 @@ public final class Authority extends IAuthority.Stub {
             if (targets.containsKey(key)) throw new IllegalStateException("Already registered");
             remote.asBinder().linkToDeath(() -> disconnected(key, target), 0);
             targets.put(key, target);
+            record(DiagnosticCodes.Code.TARGET_REGISTER, app, null, -1);
             Snapshot current = snapshots.get(app);
             if (current != null) send(target, current);
             else worker.execute(() -> load(app, 0, null));
@@ -79,6 +106,8 @@ public final class Authority extends IAuthority.Stub {
 
     private synchronized void disconnected(String key, Target target) {
         if (!targets.remove(key, target)) return;
+        diagnostics.remove(key);
+        record(DiagnosticCodes.Code.LINK_LOST, target.app, null, -1);
         foreground.report(key, false, false);
         if (active != null && active.target == target) revoke();
         if (targets.values().stream().noneMatch(t -> t.app.equals(target.app)))
@@ -95,25 +124,29 @@ public final class Authority extends IAuthority.Stub {
             Bundle data = storage.request(app, null, null, null);
             synchronized (this) {
                 if (epoch == expected) {
-                    publish(app, data);
-                    Log.i("GodModePro", "Loaded storage snapshot " + revision);
+                    publish(app, data, null);
+                    DiagnosticRuntime.emit(DiagnosticCodes.Code.SNAPSHOT_LOAD, DiagnosticLevel.INFO,
+                            DiagnosticRole.SYSTEM, app, b -> b.revision(revision).count((long) data.getStringArrayList("rules").size()));
                 }
             }
         } catch (Exception unavailable) {
-            if (attempt == 0) Log.w("GodModePro", "Storage not ready", unavailable);
+            if (attempt == 0) DiagnosticRuntime.failure(DiagnosticCodes.Code.STORAGE_FAILED,
+                    DiagnosticLevel.ERROR, DiagnosticRole.SYSTEM, app, "STORAGE_NOT_READY", unavailable);
             worker.schedule(() -> load(app, attempt + 1, previous), Math.min(60, 1L << Math.min(6, attempt)), TimeUnit.SECONDS);
         }
     }
 
     private static void send(Target target, Snapshot snapshot) {
         try { target.remote.snapshot(snapshot.version, snapshot.rules); }
-        catch (RemoteException | RuntimeException dead) { Log.w("GodModePro", "Target unavailable"); }
+        catch (RemoteException | RuntimeException dead) { DiagnosticRuntime.failure(DiagnosticCodes.Code.LINK_LOST,
+                DiagnosticLevel.WARN, DiagnosticRole.SYSTEM, target.app, "TARGET_UNAVAILABLE", dead); }
     }
 
-    private void publish(String app, Bundle data) {
+    private void publish(String app, Bundle data, String request) {
         List<String> rules = data.getStringArrayList("rules");
         if (rules == null) throw new IllegalStateException("Incomplete snapshot");
         Snapshot next = new Snapshot(++revision, rules);
+        record(DiagnosticCodes.Code.SNAPSHOT_PUBLISHED, app, request, next.version);
         for (Target target : targets.values()) {
             if (!app.equals(target.app)) continue;
             snapshots.put(app, next);
@@ -199,6 +232,7 @@ public final class Authority extends IAuthority.Stub {
             IBinder.DeathRecipient death = () -> lost(token);
             token.linkToDeath(death, 0);
             active = new Grant(selected, token, death, new EditHistory(), automatic);
+            record(DiagnosticCodes.Code.GRANT_OPEN, selected.app, null, -1);
             try {
                 if (automatic) selected.remote.authorizeForeground(token, uid);
                 else selected.remote.authorize(token, uid);
@@ -228,11 +262,13 @@ public final class Authority extends IAuthority.Stub {
         Grant old = active;
         active = null;
         if (old == null) return;
+        record(DiagnosticCodes.Code.GRANT_REVOKE, old.target.app, null, -1);
         try { old.token.unlinkToDeath(old.death, 0); } catch (RuntimeException ignored) { }
         try { old.target.remote.authorize(null, -1); } catch (RemoteException | RuntimeException ignored) { }
     }
 
     public synchronized void invalidate() {
+        diagnostics.refresh();
         epoch++;
         revoke();
         snapshots.clear();
@@ -277,6 +313,7 @@ public final class Authority extends IAuthority.Stub {
         Bundle reply = new Bundle();
         try {
             String app = grant.target.app;
+            record(DiagnosticCodes.Code.COMMIT_BEGIN, app, request, -1);
             EditHistory history = grant.history;
             var mutation = history.prepare(request, rule);
             if (!eligible(grant.target, processes(), grant.automatic)) throw new SecurityException();
@@ -305,15 +342,16 @@ public final class Authority extends IAuthority.Stub {
                     if (expected != epoch) throw new SecurityException();
                     // A transaction already accepted by storage is still authoritative for this
                     // package. Its response and undo record belong only to the original grant.
-                    publish(app, output);
+                    publish(app, output, request);
                     if (!current(grant)) throw new SecurityException();
                     history.accept(mutation, output.getString("affected"));
                 }
             }
             reply.putBoolean("canUndo", history.canUndo());
+            record(DiagnosticCodes.Code.COMMIT_CONFIRMED, app, request, -1);
             reply.putString("message", rule == null ? "已撤销" : "规则已保存");
         } catch (Exception failure) {
-            Log.w("GodModePro", "Commit not confirmed: " + request, failure);
+            record(DiagnosticCodes.Code.COMMIT_UNCONFIRMED, grant.target.app, request, -1);
             reply.putString("error", "未确认保存结果，请检查连接或规则是否重复");
         }
         try { result.complete(reply); } catch (RemoteException | RuntimeException ignored) { }
