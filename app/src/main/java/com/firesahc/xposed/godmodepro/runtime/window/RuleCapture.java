@@ -81,16 +81,16 @@ final class RuleCapture {
         return path;
     }
 
-    static Draft select(WindowSnapshot snapshot, int selected, int evidence, WindowRuntime.Options options) {
+    static Draft select(WindowSnapshot snapshot, int selected, int evidence, ElementSelectionOptions options) {
         WindowSelector w = window(snapshot, evidence);
         Draft empty = new Draft(null, 0, List.of(), 0);
         if (w == null || selected < 1 || selected >= snapshot.nodes().size()) return empty;
         var node = snapshot.nodes().get(selected);
         if (options == null) {
-            Draft initial = select(snapshot, selected, evidence, new WindowRuntime.Options(null, null, false, false, false));
+            Draft initial = select(snapshot, selected, evidence, new ElementSelectionOptions(null, null, false, false, false));
             if (initial.rule() != null || available(node.text()) == null) return initial;
             Draft refined = select(snapshot, selected, evidence,
-                    new WindowRuntime.Options(exact(node.text()), null, false, false, false));
+                    new ElementSelectionOptions(exact(node.text()), null, false, false, false));
             return refined.rule() == null ? initial : refined;
         }
         String resource = available(node.resource());

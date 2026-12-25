@@ -25,7 +25,7 @@ public class RuleCaptureTest {
 
     private static ElementRule exactLabel(WindowSnapshot snapshot) {
         var text = new TextCondition(Mode.EXACT, snapshot.nodes().get(1).text());
-        return RuleCapture.select(snapshot, 1, -1, new WindowRuntime.Options(text, null, false, false, false)).rule();
+        return RuleCapture.select(snapshot, 1, -1, new ElementSelectionOptions(text, null, false, false, false)).rule();
     }
 
     @Test public void capturePreviewReloadAndUndoUseSameConditions() {
@@ -48,7 +48,7 @@ public class RuleCaptureTest {
 
     @Test public void duplicateOrDifferentInstanceCannotConfirmDraft() {
         var first = panel(Kind.ACTIVITY, "", "A", "B");
-        assertNull(RuleCapture.select(first, 1, -1, new WindowRuntime.Options(null, null, false, false, false)).rule());
+        assertNull(RuleCapture.select(first, 1, -1, new ElementSelectionOptions(null, null, false, false, false)).rule());
         Rule draft = exactLabel(first);
         assertTrue(RuleCapture.matches(draft, first, 1));
         assertFalse(RuleCapture.matches(draft, panel(Kind.ACTIVITY, "", "B", "A"), 1));
@@ -100,7 +100,7 @@ public class RuleCaptureTest {
         var ambiguous = RuleCapture.select(initial, 2, 1, null);
         assertNull(ambiguous.rule());
         assertEquals(3, ambiguous.count());
-        var all = new WindowRuntime.Options(new TextCondition(Mode.EXACT, "A"), null, false, false, true);
+        var all = new ElementSelectionOptions(new TextCondition(Mode.EXACT, "A"), null, false, false, true);
         var batch = RuleCapture.select(initial, 2, 1, all);
         assertEquals(2, batch.count());
         assertEquals(List.of(2, 3), batch.targets());
@@ -120,7 +120,7 @@ public class RuleCaptureTest {
         var initial = new WindowSnapshot(PKG, Kind.ACTIVITY, PKG + "/.Main", null, "", "",
                 List.of(root, parent, icon), true);
         assertNull(RuleCapture.select(initial, 2, -1, null).rule());
-        var draft = RuleCapture.select(initial, 2, -1, new WindowRuntime.Options(null, null, true, true, false));
+        var draft = RuleCapture.select(initial, 2, -1, new ElementSelectionOptions(null, null, true, true, false));
         assertEquals(List.of(3, 5), draft.rule().element().path());
         assertEquals("Row", draft.rule().element().parentClass());
         var shifted = new WindowSnapshot(PKG, Kind.ACTIVITY, PKG + "/.Main", null, "", "",
@@ -141,13 +141,13 @@ public class RuleCaptureTest {
         var page = new WindowSnapshot(pkg, Kind.ACTIVITY, pkg + "/.Main", null, "", "", nodes, true);
         var ad = new TextCondition(Mode.PREFIX, "Ad");
         var paid = new TextCondition(Mode.EXACT, "paid");
-        var options = new WindowRuntime.Options(ad, paid, true, true, false, true, true, true);
+        var options = new ElementSelectionOptions(ad, paid, true, true, false, true, true, true);
         var result = RuleCapture.select(page, 3, -1, options);
         assertEquals(List.of(2), result.targets());
         assertEquals(List.of(5), result.rule().element().path());
         assertEquals(Integer.valueOf(0), result.rule().item().viewType());
         assertEquals(result.rule(), ActiveRules.decode(RuleCodec.encode(result.rule())));
-        var anyType = new WindowRuntime.Options(ad, paid, false, true, false, true, true, false);
+        var anyType = new ElementSelectionOptions(ad, paid, false, true, false, true, true, false);
         assertEquals(List.of(2, 4), RuleCapture.select(page, 3, -1, anyType).targets());
         assertNull(RuleCapture.select(page, 7, -1, anyType).rule());
         assertNull(RuleCapture.select(page, 1, -1, anyType).rule());

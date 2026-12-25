@@ -15,7 +15,7 @@ import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.runtime.window.ElementSequence;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime;
-import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime.Options;
+import com.firesahc.xposed.godmodepro.runtime.window.ElementSelectionOptions;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime.Selection;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowSession;
 
@@ -31,7 +31,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     private View selected;
     private View evidence;
     private Selection selection;
-    private Options options;
+    private ElementSelectionOptions options;
     private boolean previewing;
     private String draft;
     private CapturedPreview beforePreview;
@@ -370,10 +370,10 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 else return state("未知条件");
             }
         }
-        return update(new Options(text, description, parent, path, all, item, itemRoot, matchType));
+        return update(new ElementSelectionOptions(text, description, parent, path, all, item, itemRoot, matchType));
     }
 
-    private Bundle update(Options requested) {
+    private Bundle update(ElementSelectionOptions requested) {
         selection = runtime.select(session, selected, evidence, requested);
         if (selection == null || requested != null && requested.item() && !selection.itemAvailable()) {
             clearSelection();
@@ -383,7 +383,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         options = requested;
         if (requested == null) {
             Rule.ElementSelector initial = draft == null ? null : ((Rule.ElementRule) ActiveRules.decode(draft)).element();
-            options = new Options(initial == null ? null : initial.text(), initial == null ? null : initial.description(),
+            options = new ElementSelectionOptions(initial == null ? null : initial.text(), initial == null ? null : initial.description(),
                     initial != null && initial.parentClass() != null, initial != null && initial.path() != null, false);
         }
         return state("");

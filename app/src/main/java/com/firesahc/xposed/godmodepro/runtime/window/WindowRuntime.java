@@ -73,14 +73,6 @@ public final class WindowRuntime implements WindowRegistry.Events {
         return session.bindingRevision() == revision ? sequence : ElementSequence.incomplete(revision);
     }
 
-    public record Options(Rule.TextCondition text, Rule.TextCondition description,
-                          boolean parent, boolean path, boolean all, boolean item,
-                          boolean itemRoot, boolean matchType) {
-        public Options(Rule.TextCondition text, Rule.TextCondition description,
-                       boolean parent, boolean path, boolean all) {
-            this(text, description, parent, path, all, false, false, false);
-        }
-    }
     public record Selection(String draft, int count, boolean itemAvailable,
                             Integer viewType, int targetCount, int ambiguousGroups) {}
 
@@ -184,7 +176,7 @@ public final class WindowRuntime implements WindowRegistry.Events {
         }
     }
 
-    public Selection select(WindowSession session, View selected, View evidence, Options options) {
+    public Selection select(WindowSession session, View selected, View evidence, ElementSelectionOptions options) {
         if (options != null && editing.get() != selected) return null;
         clearSelection();
         editing = new WeakReference<>(selected);
