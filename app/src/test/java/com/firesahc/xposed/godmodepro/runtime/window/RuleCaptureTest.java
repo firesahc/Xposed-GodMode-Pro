@@ -46,6 +46,35 @@ public class RuleCaptureTest {
         }
     }
 
+    @Test public void changingConditionsAndEvidenceKeepsTheOperation() {
+        var page = panel(Kind.ACTIVITY, "", "VIP", "A", "B");
+        var patch = new Modify(null, null, 0.4f, null, null, null, "Custom", null);
+        var initial = RuleCapture.select(page, 2, -1, null, patch);
+        assertEquals(patch, initial.rule().operation());
+        assertEquals("A", initial.rule().element().text().value());
+        var all = new ElementSelectionOptions(null, null, false, false, true);
+        var updated = RuleCapture.select(page, 2, 1, all, patch);
+        assertEquals(List.of(1, 2, 3), updated.targets());
+        assertEquals(patch, updated.rule().operation());
+        assertEquals("VIP", updated.rule().window().contains().text().value());
+        assertEquals(updated.rule(), ActiveRules.decode(RuleCodec.encode(updated.rule())));
+        var changed = panel(Kind.ACTIVITY, "", "Other", "A", "B");
+        assertFalse(RuleCapture.matches(updated.rule(), changed, 2));
+    }
+
+    @Test public void editingRequiresPreviewForModifyBatchAndItems() {
+        var single = new ElementSelectionOptions(null, null, false, false, false);
+        var all = new ElementSelectionOptions(null, null, false, false, true);
+        var item = new ElementSelectionOptions(null, null, false, false, false, true, false, false);
+        var modify = new Modify(null, null, null, null, null, null, "", null);
+        assertTrue(EditSession.needsPreview(single, modify));
+        for (Remove remove : List.of(new Remove(false), new Remove(true))) {
+            assertFalse(EditSession.needsPreview(single, remove));
+            assertTrue(EditSession.needsPreview(all, remove));
+            assertTrue(EditSession.needsPreview(item, remove));
+        }
+    }
+
     @Test public void duplicateOrDifferentInstanceCannotConfirmDraft() {
         var first = panel(Kind.ACTIVITY, "", "A", "B");
         assertNull(RuleCapture.select(first, 1, -1, new ElementSelectionOptions(null, null, false, false, false)).rule());

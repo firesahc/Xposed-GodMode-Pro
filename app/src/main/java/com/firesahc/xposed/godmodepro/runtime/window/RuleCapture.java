@@ -82,15 +82,20 @@ final class RuleCapture {
     }
 
     static Draft select(WindowSnapshot snapshot, int selected, int evidence, ElementSelectionOptions options) {
+        return select(snapshot, selected, evidence, options, new Remove(false));
+    }
+
+    static Draft select(WindowSnapshot snapshot, int selected, int evidence, ElementSelectionOptions options,
+                        ElementOperation operation) {
         WindowSelector w = window(snapshot, evidence);
         Draft empty = new Draft(null, 0, List.of(), 0);
         if (w == null || selected < 1 || selected >= snapshot.nodes().size()) return empty;
         var node = snapshot.nodes().get(selected);
         if (options == null) {
-            Draft initial = select(snapshot, selected, evidence, new ElementSelectionOptions(null, null, false, false, false));
+            Draft initial = select(snapshot, selected, evidence, new ElementSelectionOptions(null, null, false, false, false), operation);
             if (initial.rule() != null || available(node.text()) == null) return initial;
             Draft refined = select(snapshot, selected, evidence,
-                    new ElementSelectionOptions(exact(node.text()), null, false, false, false));
+                    new ElementSelectionOptions(exact(node.text()), null, false, false, false), operation);
             return refined.rule() == null ? initial : refined;
         }
         String resource = available(node.resource());
@@ -113,9 +118,9 @@ final class RuleCapture {
         if (options.parent() && parent == null) return empty;
         ElementSelector element = new ElementSelector(node.viewClass(), resource, options.text(),
                 options.description(), path, parent);
-        ElementRule rule = new ElementRule(UUID.randomUUID().toString(), snapshot.packageName(), w, item,
-                element, options.all() ? Cardinality.ALL : Cardinality.UNIQUE,
-                options.itemRoot() ? Target.ITEM_ROOT : Target.ELEMENT);
+        ElementTargetSelector selector = new ElementTargetSelector(w, item, element,
+                options.all() ? Cardinality.ALL : Cardinality.UNIQUE, options.itemRoot() ? Target.ITEM_ROOT : Target.ELEMENT);
+        ElementRule rule = new ElementRule(UUID.randomUUID().toString(), snapshot.packageName(), selector, operation);
         var summary = ReferenceMatcher.evaluate(ActiveRules.validate(rule), snapshot).summary();
         boolean selectedMatches = summary.targets().contains(options.itemRoot() ? root : selected)
                 && (!options.itemRoot() || targets(evidenceRule(rule), snapshot).contains(selected));
@@ -126,8 +131,8 @@ final class RuleCapture {
 
     static ElementRule evidenceRule(ElementRule rule) {
         if (rule.target() == Target.ELEMENT) return rule;
-        return new ElementRule(rule.id(), rule.packageName(), rule.window(), rule.item(), rule.element(),
-                rule.cardinality(), Target.ELEMENT);
+        return new ElementRule(rule.id(), rule.packageName(), new ElementTargetSelector(rule.window(),
+                rule.item(), rule.element(), rule.cardinality(), Target.ELEMENT), rule.operation());
     }
 
     static List<Integer> targets(ElementRule rule, WindowSnapshot snapshot) {

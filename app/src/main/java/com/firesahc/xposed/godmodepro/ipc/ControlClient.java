@@ -131,27 +131,30 @@ public final class ControlClient implements AutoCloseable {
         if (capture != null) {
             rule = capture.getString("rule");
             if (rule == null) {
-                state = send("status");
+                state = send("cancelPreview");
                 state.putString("message", "目标已改变，请重新选择");
                 return state;
             }
         }
         Answer reply = new Answer();
-        IAuthority current = connect();
         String request = UUID.randomUUID().toString();
         EditRef edit = EditRef.of(request, rule);
         edit.report(Code.EDIT_COMMAND, DiagnosticLevel.INFO, "REQUESTED");
         Bundle result;
         try {
-            current.change(token, request, rule, reply);
+            connect().change(token, request, rule, reply);
             result = reply.await();
         } catch (Exception failure) {
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, "UNCONFIRMED");
+            if (rule != null) {
+                try { send("cancelPreview"); }
+                catch (Exception cleanup) { failure.addSuppressed(cleanup); }
+            }
             throw failure;
         }
         if (result.containsKey("error")) {
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, "ERROR");
-            state = send("status");
+            state = send(rule == null ? "status" : "cancelPreview");
             state.putString("message", result.getString("error"));
         } else {
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.INFO, "CONFIRMED");

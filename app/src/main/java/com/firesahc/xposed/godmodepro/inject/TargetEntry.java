@@ -177,7 +177,8 @@ final class TargetEntry extends ITarget.Stub {
                 // The toolbar's text field can transiently own focus even after Apply. Only
                 // draft configuration and status are safe during this handoff.
                 if (automatic && !state.focused() && !"status".equals(action)
-                        && (action == null || !action.startsWith("condition:"))) throw new SecurityException();
+                        && (action == null || !action.startsWith("condition:") && !action.startsWith("op:")
+                        && !action.equals("cancelPreview"))) throw new SecurityException();
                 main.removeCallbacks(expire);
                 main.postDelayed(expire, 8000);
                 if (editor == null) editor = new TargetEditor(runtime);
