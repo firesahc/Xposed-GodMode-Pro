@@ -65,7 +65,7 @@ final class RuleCapture {
         return matches(ActiveRules.validate(rule), snapshot, -1) ? rule : null;
     }
 
-    record Draft(ElementRule rule, int count, List<Integer> targets, int ambiguousGroups) {}
+    record Draft(ElementTargetSelector selector, int count, List<Integer> targets, int ambiguousGroups) {}
 
     static int itemRoot(WindowSnapshot snapshot, int selected) {
         for (int i = selected; i > 0; i = snapshot.nodes().get(i).parentIndex())
@@ -82,21 +82,16 @@ final class RuleCapture {
     }
 
     static Draft select(WindowSnapshot snapshot, int selected, int evidence, ElementSelectionOptions options) {
-        return select(snapshot, selected, evidence, options, new Remove(false));
-    }
-
-    static Draft select(WindowSnapshot snapshot, int selected, int evidence, ElementSelectionOptions options,
-                        ElementOperation operation) {
         WindowSelector w = window(snapshot, evidence);
         Draft empty = new Draft(null, 0, List.of(), 0);
         if (w == null || selected < 1 || selected >= snapshot.nodes().size()) return empty;
         var node = snapshot.nodes().get(selected);
         if (options == null) {
-            Draft initial = select(snapshot, selected, evidence, new ElementSelectionOptions(null, null, false, false, false), operation);
-            if (initial.rule() != null || available(node.text()) == null) return initial;
+            Draft initial = select(snapshot, selected, evidence, new ElementSelectionOptions(null, null, false, false, false));
+            if (initial.selector() != null || available(node.text()) == null) return initial;
             Draft refined = select(snapshot, selected, evidence,
-                    new ElementSelectionOptions(exact(node.text()), null, false, false, false), operation);
-            return refined.rule() == null ? initial : refined;
+                    new ElementSelectionOptions(exact(node.text()), null, false, false, false));
+            return refined.selector() == null ? initial : refined;
         }
         String resource = available(node.resource());
         if (resource == null && options.text() == null && options.description() == null
@@ -120,19 +115,23 @@ final class RuleCapture {
                 options.description(), path, parent);
         ElementTargetSelector selector = new ElementTargetSelector(w, item, element,
                 options.all() ? Cardinality.ALL : Cardinality.UNIQUE, options.itemRoot() ? Target.ITEM_ROOT : Target.ELEMENT);
-        ElementRule rule = new ElementRule(UUID.randomUUID().toString(), snapshot.packageName(), selector, operation);
-        var summary = ReferenceMatcher.evaluate(ActiveRules.validate(rule), snapshot).summary();
+        var summary = ReferenceMatcher.locate(snapshot.packageName(), selector, snapshot);
         boolean selectedMatches = summary.targets().contains(options.itemRoot() ? root : selected)
-                && (!options.itemRoot() || targets(evidenceRule(rule), snapshot).contains(selected));
+                && (!options.itemRoot() || targets(evidenceSelector(selector), snapshot).contains(selected));
         if (summary.incomplete() || !selectedMatches)
             return new Draft(null, summary.evidenceCount(), List.of(), summary.ambiguousGroups());
-        return new Draft(rule, summary.evidenceCount(), summary.targets(), summary.ambiguousGroups());
+        return new Draft(selector, summary.evidenceCount(), summary.targets(), summary.ambiguousGroups());
     }
 
-    static ElementRule evidenceRule(ElementRule rule) {
-        if (rule.target() == Target.ELEMENT) return rule;
-        return new ElementRule(rule.id(), rule.packageName(), new ElementTargetSelector(rule.window(),
-                rule.item(), rule.element(), rule.cardinality(), Target.ELEMENT), rule.operation());
+    static ElementTargetSelector evidenceSelector(ElementTargetSelector selector) {
+        if (selector.target() == Target.ELEMENT) return selector;
+        return new ElementTargetSelector(selector.window(), selector.item(), selector.element(),
+                selector.cardinality(), Target.ELEMENT);
+    }
+
+    static List<Integer> targets(ElementTargetSelector selector, WindowSnapshot snapshot) {
+        var summary = ReferenceMatcher.locate(snapshot.packageName(), selector, snapshot);
+        return summary.incomplete() ? List.of() : summary.targets();
     }
 
     static List<Integer> targets(ElementRule rule, WindowSnapshot snapshot) {

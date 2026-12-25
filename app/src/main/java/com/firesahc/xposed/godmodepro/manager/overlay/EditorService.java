@@ -1,6 +1,7 @@
 package com.firesahc.xposed.godmodepro.manager.overlay;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -19,6 +20,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.ResultReceiver;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.service.quicksettings.TileService;
@@ -29,6 +31,7 @@ import com.firesahc.xposed.godmodepro.ipc.ControlClient;
 import com.firesahc.xposed.godmodepro.manager.MainActivity;
 import com.firesahc.xposed.godmodepro.manager.tile.EditorTileService;
 
+import java.lang.ref.WeakReference;
 import java.util.Objects;
 import java.util.List;
 import java.util.UUID;
@@ -57,6 +60,25 @@ public final class EditorService extends Service {
     private long generation;
     // Toolbar sessions can change without the master permission generation changing.
     private final String stopAction = "stop." + UUID.randomUUID();
+    private EditorCommands.ImageRequest picking;
+    private final Runnable pickTimeout = () -> finish(R.string.safety_stop);
+
+    // The system can retain a receiver after the toolbar was closed.
+    private static final class PickerResult extends ResultReceiver {
+        private final WeakReference<EditorService> owner;
+        private final String ticket;
+
+        PickerResult(EditorService service, String ticket) {
+            super(service.main);
+            owner = new WeakReference<>(service);
+            this.ticket = ticket;
+        }
+
+        @Override protected void onReceiveResult(int code, Bundle data) {
+            EditorService service = owner.get();
+            if (service != null) service.receiveImage(ticket, code, data);
+        }
+    }
 
     public static boolean active() { return running; }
 
@@ -227,11 +249,11 @@ public final class EditorService extends Service {
             }
             if (!Settings.canDrawOverlays(EditorService.this)
                     || !getSystemService(PowerManager.class).isInteractive()
-                    || !window.visible() || (pendingSince != 0 && now - pendingSince > STALL_MS)) {
+                    || (picking == null && !window.visible()) || (pendingSince != 0 && now - pendingSince > STALL_MS)) {
                 finish(R.string.safety_stop);
                 return;
             }
-            if (pendingSince == 0) poll();
+            if (pendingSince == 0 && picking == null) poll();
             main.postDelayed(this, POLL_MS);
         }
     };
@@ -247,7 +269,7 @@ public final class EditorService extends Service {
     void choose(String id) { switchTo(id, id == null); }
 
     private void switchTo(String id, boolean list) {
-        if (ending) return;
+        if (ending || picking != null) return;
         commands.invalidate();
         target = id;
         choosing = list;
@@ -257,9 +279,56 @@ public final class EditorService extends Service {
     }
 
     void runCommand(String action) {
-        if (ending || target == null || choosing) return;
+        if (ending || picking != null || target == null || choosing) return;
         if (!action.startsWith("seek:")) window.busy();
         enqueue(action);
+    }
+
+    void pickImage(String selectionId) {
+        if (selectionId != null) runCommand("op:pick:" + selectionId);
+    }
+
+    private void launchPicker(String ticket) {
+        picking = new EditorCommands.ImageRequest(ticket, commands.session());
+        main.postDelayed(pickTimeout, 180_000);
+        // Launch from the visible overlay before hiding it. Keep the safety pulse running.
+        ImagePickerActivity.launch(this, new PickerResult(this, ticket));
+        window.picking(true);
+    }
+
+    private void receiveImage(String ticket, int code, Bundle data) {
+        String image = code == Activity.RESULT_OK && data != null ? data.getString("image") : null;
+        if (ending || picking == null || !picking.accept(ticket, commands.session(), image)) return;
+        if (!access(this).current(generation) || !Settings.canDrawOverlays(this)
+                || !getSystemService(PowerManager.class).isInteractive()) {
+            finish(0);
+            return;
+        }
+        if (image == null && code != Activity.RESULT_CANCELED)
+            Toast.makeText(this, R.string.op_import_error, Toast.LENGTH_SHORT).show();
+        dispatch("resumePick:" + ticket);
+    }
+
+    private void returned(Reply reply) {
+        var request = picking;
+        picking = null;
+        main.removeCallbacks(pickTimeout);
+        if (reply == null) {
+            commands.invalidate();
+            target = null;
+            manual = choosing = false;
+            window.noConnection();
+        } else {
+            boolean restored = request.ticket.equals(reply.state.getString("restoredPick"));
+            window.picked(request.image(), !restored && reply.state.getBoolean("reselectPick"));
+            window.render(target, reply.state);
+            if (restored) {
+                window.picking(false);
+                return;
+            }
+        }
+        window.picking(false);
+        Toast.makeText(this, R.string.op_target_lost, Toast.LENGTH_SHORT).show();
     }
 
     private void enqueue(String action) {
@@ -288,6 +357,18 @@ public final class EditorService extends Service {
             if (candidate == null) return new Reply(null, null, null);
             id = candidate;
             state = client.follow(id);
+        } else if (action.startsWith("resumePick:")) {
+            // The picker can return a result before the original Activity resumes. Only poll
+            // eligibility here. Never replay an edit, and never follow a different application.
+            long until = SystemClock.elapsedRealtime() + 3000;
+            while (true) {
+                if (ending || commands.session() != session || !access(this).current(generation)) return null;
+                String foreground = client.foreground();
+                if (manual ? client.visibleTargets().contains(id) : id.equals(foreground)) break;
+                if (foreground != null || SystemClock.elapsedRealtime() >= until) throw new IllegalStateException();
+                Thread.sleep(100);
+            }
+            state = client.resumePick(id, manual, action);
         } else if ("select".equals(action)) state = client.select(id);
         else state = client.command(action);
         if (state == null || !state.containsKey("page"))
@@ -317,6 +398,10 @@ public final class EditorService extends Service {
         if (ending) return;
         pendingSince = 0;
         if (session == commands.session()) {
+            if (action.startsWith("resumePick:")) {
+                returned(reply);
+                return;
+            }
             if (reply == null) {
                 commands.invalidate();
                 target = null;
@@ -339,6 +424,14 @@ public final class EditorService extends Service {
                 if (target == null) window.waiting();
                 else if (!commands.hasBarrier() && (changed || !heartbeat
                         || (!window.draggingSlider() && !window.editing()))) {
+                    if (action.startsWith("op:pick:")) {
+                        String ticket = reply.state.getString("pickTicket");
+                        if (ticket != null) {
+                            launchPicker(ticket);
+                            return;
+                        }
+                        Toast.makeText(this, R.string.op_target_lost, Toast.LENGTH_SHORT).show();
+                    } else if (action.startsWith("op:")) window.operationReply(reply.state);
                     window.render(target, reply.state);
                 }
             }
@@ -376,6 +469,7 @@ public final class EditorService extends Service {
     @Override public void onDestroy() {
         ending = true;
         commands.invalidate();
+        picking = null;
         running = false;
         main.removeCallbacksAndMessages(null);
         // Interrupt outstanding IPC waits, then release the grant on the same serial worker.

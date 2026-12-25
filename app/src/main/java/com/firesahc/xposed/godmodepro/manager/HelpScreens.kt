@@ -86,7 +86,6 @@ fun SettingsContent(
         Section(stringResource(R.string.editor_appearance))
         ToolbarTransparency(activity)
         Section(stringResource(R.string.app_rules))
-        ReplacementImageSetting()
         val savePreviews = remember { mutableStateOf(RuleManager.previewsEnabled(activity)) }
         Toggle(stringResource(R.string.save_previews), savePreviews.value,
             summary = stringResource(R.string.save_previews_summary)) {

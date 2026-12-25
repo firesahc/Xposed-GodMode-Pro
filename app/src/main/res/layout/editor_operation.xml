@@ -1,27 +1,58 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     style="@style/ToolStack" android:visibility="gone">
-    <Button style="@style/ToolSecondaryAction" android:id="@+id/removeGone" android:text="@string/remove_gone"/>
-    <Button style="@style/ToolSecondaryAction" android:id="@+id/removeKeep" android:text="@string/remove_keep"/>
-    <View style="@style/ToolSubDivider"/>
-    <TextView style="@style/ToolSection" android:text="@string/modify_element"/>
-    <TextView style="@style/ToolNote" android:text="@string/op_hint"/>
-    <EditText style="@style/ToolField" android:importantForAutofill="no" android:id="@+id/widthPx" android:hint="@string/op_width" android:inputType="number" android:maxLength="12"/>
-    <EditText style="@style/ToolField" android:importantForAutofill="no" android:id="@+id/heightPx" android:hint="@string/op_height" android:inputType="number" android:maxLength="12"/>
-    <EditText style="@style/ToolField" android:importantForAutofill="no" android:id="@+id/horizontal" android:hint="@string/op_x" android:inputType="numberSigned" android:maxLength="12"/>
-    <EditText style="@style/ToolField" android:importantForAutofill="no" android:id="@+id/vertical" android:hint="@string/op_y" android:inputType="numberSigned" android:maxLength="12"/>
-    <EditText style="@style/ToolField" android:importantForAutofill="no" android:id="@+id/opacity" android:hint="@string/op_alpha" android:inputType="numberDecimal" android:maxLength="12"/>
-    <EditText style="@style/ToolField" android:importantForAutofill="no" android:id="@+id/fontSize" android:hint="@string/op_size" android:inputType="numberDecimal" android:maxLength="12"/>
-    <EditText style="@style/ToolField" android:importantForAutofill="no" android:id="@+id/replacement" android:hint="@string/op_text" android:inputType="textNoSuggestions" android:maxLength="512"/>
-    <CheckBox style="@style/ToolSwitch" android:id="@+id/clearText" android:text="@string/op_clear"/>
-    <LinearLayout style="@style/ToolRow">
-        <CheckBox style="@style/ToolSwitch" android:id="@+id/useImage" android:text="@string/op_image"
-            android:layout_width="0dp" android:layout_weight="1"/>
-        <ImageView android:id="@+id/icon" android:layout_width="48dp" android:layout_height="48dp"
-            android:importantForAccessibility="no"/>
+    <LinearLayout style="@style/ToolStack" android:id="@+id/removeForm">
+        <Button style="@style/ToolSecondaryAction" android:id="@+id/removeGone" android:text="@string/remove_gone"/>
+        <TextView style="@style/ToolNote" android:text="@string/remove_gone_hint"/>
+        <View style="@style/ToolSubDivider"/>
+        <Button style="@style/ToolSecondaryAction" android:id="@+id/removeKeep" android:text="@string/remove_keep"/>
+        <TextView style="@style/ToolNote" android:text="@string/remove_keep_hint"/>
+    </LinearLayout>
+    <LinearLayout style="@style/ToolStack" android:id="@+id/modifyForm">
+        <TextView style="@style/ToolNote" android:text="@string/op_hint"/>
+        <TextView style="@style/ToolSection" android:text="@string/op_layout"/>
+        <LinearLayout style="@style/ToolRow">
+            <EditText style="@style/ToolField" android:layout_width="0dp" android:layout_weight="1"
+                android:importantForAutofill="no" android:id="@+id/widthPx"
+                android:hint="@string/op_width" android:inputType="number" android:maxLength="12"/>
+            <EditText style="@style/ToolField" android:layout_width="0dp" android:layout_weight="1"
+                android:importantForAutofill="no" android:id="@+id/heightPx"
+                android:hint="@string/op_height" android:inputType="number" android:maxLength="12"/>
+        </LinearLayout>
+        <LinearLayout style="@style/ToolRow">
+            <EditText style="@style/ToolField" android:layout_width="0dp" android:layout_weight="1"
+                android:importantForAutofill="no" android:id="@+id/horizontal"
+                android:hint="@string/op_x" android:inputType="numberSigned" android:maxLength="12"/>
+            <EditText style="@style/ToolField" android:layout_width="0dp" android:layout_weight="1"
+                android:importantForAutofill="no" android:id="@+id/vertical"
+                android:hint="@string/op_y" android:inputType="numberSigned" android:maxLength="12"/>
+        </LinearLayout>
+        <TextView style="@style/ToolSection" android:text="@string/op_appearance"/>
+        <LinearLayout style="@style/ToolRow">
+            <EditText style="@style/ToolField" android:layout_width="0dp" android:layout_weight="1"
+                android:importantForAutofill="no" android:id="@+id/opacity"
+                android:hint="@string/op_alpha" android:inputType="numberDecimal" android:maxLength="12"/>
+            <EditText style="@style/ToolField" android:layout_width="0dp" android:layout_weight="1"
+                android:importantForAutofill="no" android:id="@+id/fontSize"
+                android:hint="@string/op_size" android:inputType="numberDecimal" android:maxLength="12"/>
+        </LinearLayout>
+        <TextView style="@style/ToolSection" android:text="@string/op_text_section"/>
+        <EditText style="@style/ToolField" android:importantForAutofill="no" android:id="@+id/replacement"
+            android:hint="@string/op_text" android:inputType="textNoSuggestions" android:maxLength="512"/>
+        <CheckBox style="@style/ToolSwitch" android:id="@+id/clearText" android:text="@string/op_clear"/>
+        <LinearLayout style="@style/ToolStack" android:id="@+id/imageSection">
+            <TextView style="@style/ToolSection" android:text="@string/op_image"/>
+            <TextView style="@style/ToolNote" android:id="@+id/dimensions"
+                android:gravity="center_vertical" android:drawablePadding="12dp"/>
+            <LinearLayout style="@style/ToolRow">
+                <Button style="@style/ToolButton" android:id="@+id/pickImage" android:text="@string/op_pick"/>
+                <Button style="@style/ToolButton" android:id="@+id/removeImage" android:text="@string/op_remove_image"/>
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
     <TextView style="@style/ToolFeedback" android:id="@+id/error" android:text="@string/op_error"
         android:textColor="@color/tool_warning" android:visibility="gone"/>
     <LinearLayout style="@style/ToolRow">
+        <Button style="@style/ToolButton" android:id="@+id/clearSelection" android:text="@string/op_clear_selection"/>
         <Button style="@style/ToolPrimary" android:id="@+id/applyModify" android:text="@string/op_apply"/>
     </LinearLayout>
 </LinearLayout>

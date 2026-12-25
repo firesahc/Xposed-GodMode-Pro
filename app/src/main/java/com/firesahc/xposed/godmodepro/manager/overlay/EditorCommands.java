@@ -4,6 +4,28 @@ import java.util.ArrayDeque;
 
 /** Main-thread queue. Only the current command is submitted to the IPC worker. */
 final class EditorCommands {
+    /** Main-thread only. Cancellation consumes the request just like a successful import. */
+    static final class ImageRequest {
+        final String ticket;
+        private final long session;
+        private boolean consumed;
+        private String image;
+
+        ImageRequest(String ticket, long session) {
+            this.ticket = ticket;
+            this.session = session;
+        }
+
+        boolean accept(String result, long current, String value) {
+            if (consumed || session != current || !ticket.equals(result)) return false;
+            consumed = true;
+            image = value;
+            return true;
+        }
+
+        String image() { return image; }
+    }
+
     private final ArrayDeque<String> pending = new ArrayDeque<>();
     private volatile long session;
 

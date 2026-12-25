@@ -2,6 +2,9 @@ package com.firesahc.xposed.godmodepro.runtime.window;
 
 import android.app.Instrumentation;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.text.InputFilter;
@@ -11,6 +14,8 @@ import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.TextView;
 
+import com.firesahc.xposed.godmodepro.manager.ReplacementImageKt;
+import com.firesahc.xposed.godmodepro.manager.overlay.EditorOperationSmoke;
 import com.firesahc.xposed.godmodepro.rule.Rule.ElementOperation;
 import com.firesahc.xposed.godmodepro.rule.Rule.Modify;
 import com.firesahc.xposed.godmodepro.rule.Rule.Remove;
@@ -19,6 +24,10 @@ import com.firesahc.xposed.godmodepro.runtime.execution.RuleIndex;
 import com.firesahc.xposed.godmodepro.runtime.execution.VisibilityLedger;
 import com.firesahc.xposed.godmodepro.runtime.execution.WindowEffects;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -37,9 +46,11 @@ public final class ElementEffectsSmoke {
             }), properties);
 
     public static void verify(Instrumentation instrumentation) throws Exception {
+        String icon = importedImage();
         // Propagate failures to the instrumentation result instead of crashing the app's main thread.
         var task = new FutureTask<Void>(() -> {
             Context context = instrumentation.getTargetContext();
+            EditorOperationSmoke.verify(context, icon);
             var test = new ElementEffectsSmoke();
             test.textAndLayout(context);
             test.replacementImage(context);
@@ -51,15 +62,39 @@ public final class ElementEffectsSmoke {
         task.get();
     }
 
+    private static String importedImage() throws IOException {
+        Bitmap source = Bitmap.createBitmap(1024, 512, Bitmap.Config.ARGB_8888);
+        source.eraseColor(0x80000000);
+        var stream = new ByteArrayOutputStream();
+        check(source.compress(Bitmap.CompressFormat.PNG, 100, stream), "encode test icon");
+        source.recycle();
+        String png = ReplacementImageKt.importIcon(ImageDecoder.createSource(ByteBuffer.wrap(stream.toByteArray())));
+        check(png != null, "import icon");
+        new Modify(null, null, null, null, null, null, null, png);
+        byte[] bytes = Base64.getDecoder().decode(png);
+        check(bytes.length <= 3072, "bounded PNG");
+        Bitmap result = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        check(result.getWidth() == 256 && result.getHeight() == 128, "bounded aspect ratio");
+        check(result.getPixel(0, 0) >>> 24 == 128, "preserved alpha");
+        result.recycle();
+        try {
+            ReplacementImageKt.importIcon(ImageDecoder.createSource(ByteBuffer.wrap(new byte[32])));
+            throw new AssertionError("accepted damaged image");
+        } catch (IOException expected) {
+            // The picker reports unreadable input without replacing the current form field.
+        }
+        return png;
+    }
+
     private boolean preview(View view, ElementOperation operation) {
         var plan = new RuleIndex.Plan(false, Map.of(), Set.of(), List.of(1), 1, 0);
-        return effects.reconcile(plan, i -> view, Set.of(view), v -> true, 0, null, operation, "preview")
+        return effects.reconcile(plan, i -> view, Set.of(view), v -> true, 0, operation, "preview")
                 .previewApplied();
     }
 
     private void cancel() {
         var empty = new RuleIndex.Plan(false, Map.of(), Set.of(), List.of(), 0, 0);
-        effects.reconcile(empty, i -> null, null, v -> true, 1, null, null, "");
+        effects.reconcile(empty, i -> null, null, v -> true, 1, null, "");
     }
 
     private void textAndLayout(Context context) {

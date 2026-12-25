@@ -16,6 +16,25 @@ public class EditorCommandsTest {
         assertEquals("follow", EditorCommands.heartbeat(false, true, false, false, false));
     }
 
+    @Test public void imageResultBelongsToOneRequestAndOneToolbarSession() {
+        var pending = new EditorCommands.ImageRequest("new", commands.session());
+        assertFalse(pending.accept("old", commands.session(), "stale"));
+        assertTrue(pending.accept("new", commands.session(), "icon"));
+        assertFalse(pending.accept("new", commands.session(), "duplicate"));
+        assertEquals("icon", pending.image());
+        var abandoned = new EditorCommands.ImageRequest("other", commands.session());
+        commands.invalidate();
+        assertFalse(abandoned.accept("other", commands.session(), "late"));
+        assertNull(abandoned.image());
+    }
+
+    @Test public void cancellationCannotBeFollowedByALateImport() {
+        var pending = new EditorCommands.ImageRequest("ticket", commands.session());
+        assertTrue(pending.accept("ticket", commands.session(), null));
+        assertFalse(pending.accept("ticket", commands.session(), "late"));
+        assertNull(pending.image());
+    }
+
     @Test public void rapidDragKeepsOnlyLastPosition() {
         for (int i = 0; i < 2000; i++) commands.offer("seek:1:" + i);
         assertFalse(commands.hasBarrier());

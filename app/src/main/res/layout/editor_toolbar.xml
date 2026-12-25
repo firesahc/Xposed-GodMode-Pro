@@ -38,9 +38,14 @@
                         android:importantForAccessibility="no"/>
                     <Button style="@style/ToolEntry" android:id="@+id/range" android:text="@string/target_range"/>
                 </LinearLayout>
-                <LinearLayout style="@style/ToolRow">
-                    <Button style="@style/ToolEntry" android:id="@+id/operation" android:text="@string/operation"/>
+                <LinearLayout style="@style/ToolRow" android:id="@+id/operationPanel">
+                    <Button style="@style/ToolEntry" android:id="@+id/remove" android:text="@string/remove"/>
+                    <View android:layout_width="1dp" android:layout_height="20dp" android:background="@color/tool_divider"
+                        android:importantForAccessibility="no"/>
+                    <Button style="@style/ToolEntry" android:id="@+id/modify" android:text="@string/modify"/>
                 </LinearLayout>
+                <Button style="@style/ToolSecondaryAction" android:id="@+id/resumeInput"
+                    android:visibility="gone" android:text="@string/op_resume_input"/>
                 <include android:id="@+id/filters" layout="@layout/editor_filters"/>
                 <include android:id="@+id/rangePanel" layout="@layout/editor_range"/>
                 <include android:id="@+id/details" layout="@layout/editor_details"/>

@@ -5,6 +5,7 @@ import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.rule.Rule.*;
 import com.firesahc.xposed.godmodepro.rule.RuleCodec;
 import com.firesahc.xposed.godmodepro.runtime.execution.RuleIndex;
+import com.firesahc.xposed.godmodepro.runtime.matching.ReferenceMatcher;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot.Node;
 import org.junit.Test;
@@ -23,16 +24,22 @@ public class RuleCaptureTest {
         return new WindowSnapshot(PKG, kind, PKG + "/.Main", "Panel", title, "", nodes, true);
     }
 
+    private static ElementRule remove(WindowSnapshot page, RuleCapture.Draft draft) {
+        return new ElementRule("00000000-0000-4000-8000-000000000001", page.packageName(),
+                draft.selector(), new Remove(false));
+    }
+
     private static ElementRule exactLabel(WindowSnapshot snapshot) {
         var text = new TextCondition(Mode.EXACT, snapshot.nodes().get(1).text());
-        return RuleCapture.select(snapshot, 1, -1, new ElementSelectionOptions(text, null, false, false, false)).rule();
+        var draft = RuleCapture.select(snapshot, 1, -1, new ElementSelectionOptions(text, null, false, false, false));
+        return remove(snapshot, draft);
     }
 
     @Test public void capturePreviewReloadAndUndoUseSameConditions() {
         for (Kind kind : Kind.values()) {
             var initial = panel(kind, "", "消息 1");
             var next = panel(kind, "", "消息 2");
-            ElementRule draft = RuleCapture.select(initial, 1, -1, null).rule();
+            ElementRule draft = remove(initial, RuleCapture.select(initial, 1, -1, null));
             assertNull(draft.element().text());
             assertTrue(RuleCapture.matches(draft, next, 1));
             assertFalse(RuleCapture.matches(exactLabel(initial), next, 1));
@@ -46,20 +53,38 @@ public class RuleCaptureTest {
         }
     }
 
-    @Test public void changingConditionsAndEvidenceKeepsTheOperation() {
+    @Test public void locationIsIndependentOfOperationAndChecksWindowEvidence() {
         var page = panel(Kind.ACTIVITY, "", "VIP", "A", "B");
         var patch = new Modify(null, null, 0.4f, null, null, null, "Custom", null);
-        var initial = RuleCapture.select(page, 2, -1, null, patch);
-        assertEquals(patch, initial.rule().operation());
-        assertEquals("A", initial.rule().element().text().value());
+        var initial = RuleCapture.select(page, 2, -1, null);
+        assertEquals("A", initial.selector().element().text().value());
         var all = new ElementSelectionOptions(null, null, false, false, true);
-        var updated = RuleCapture.select(page, 2, 1, all, patch);
+        var updated = RuleCapture.select(page, 2, 1, all);
         assertEquals(List.of(1, 2, 3), updated.targets());
-        assertEquals(patch, updated.rule().operation());
-        assertEquals("VIP", updated.rule().window().contains().text().value());
-        assertEquals(updated.rule(), ActiveRules.decode(RuleCodec.encode(updated.rule())));
+        var modified = remove(page, updated).withOperation(patch);
+        var located = ReferenceMatcher.locate(PKG, updated.selector(), page);
+        assertEquals(located, ReferenceMatcher.evaluate(modified, page).summary());
+        assertEquals(located, ReferenceMatcher.evaluate(remove(page, updated), page).summary());
+        assertTrue(ReferenceMatcher.locate("other.app", updated.selector(), page).targets().isEmpty());
+        var partial = new WindowSnapshot(PKG, page.kind(), page.host(), page.owner(), page.title(),
+                page.detail(), page.nodes(), false);
+        assertTrue(ReferenceMatcher.locate(PKG, updated.selector(), partial).incomplete());
+        assertEquals("VIP", modified.window().contains().text().value());
+        assertEquals(modified, ActiveRules.decode(RuleCodec.encode(modified)));
         var changed = panel(Kind.ACTIVITY, "", "Other", "A", "B");
-        assertFalse(RuleCapture.matches(updated.rule(), changed, 2));
+        assertFalse(RuleCapture.matches(modified, changed, 2));
+        assertTrue(RuleCapture.targets(updated.selector(), changed).isEmpty());
+    }
+
+    @Test public void emptySessionNeverManufacturesAnOperationOrRule() {
+        EditSession session = new EditSession(null);
+        session.clearSelection();
+        assertNull(session.operation());
+        assertNull(session.draft());
+        assertNull(session.capture());
+        assertFalse(session.located());
+        assertNull(session.bookmark());
+        assertThrows(IllegalArgumentException.class, () -> session.configure(new Remove(false)));
     }
 
     @Test public void editingRequiresPreviewForModifyBatchAndItems() {
@@ -67,6 +92,8 @@ public class RuleCaptureTest {
         var all = new ElementSelectionOptions(null, null, false, false, true);
         var item = new ElementSelectionOptions(null, null, false, false, false, true, false, false);
         var modify = new Modify(null, null, null, null, null, null, "", null);
+        assertFalse(EditSession.needsPreview(all, null));
+        assertFalse(EditSession.needsPreview(item, null));
         assertTrue(EditSession.needsPreview(single, modify));
         for (Remove remove : List.of(new Remove(false), new Remove(true))) {
             assertFalse(EditSession.needsPreview(single, remove));
@@ -77,7 +104,7 @@ public class RuleCaptureTest {
 
     @Test public void duplicateOrDifferentInstanceCannotConfirmDraft() {
         var first = panel(Kind.ACTIVITY, "", "A", "B");
-        assertNull(RuleCapture.select(first, 1, -1, new ElementSelectionOptions(null, null, false, false, false)).rule());
+        assertNull(RuleCapture.select(first, 1, -1, new ElementSelectionOptions(null, null, false, false, false)).selector());
         Rule draft = exactLabel(first);
         assertTrue(RuleCapture.matches(draft, first, 1));
         assertFalse(RuleCapture.matches(draft, panel(Kind.ACTIVITY, "", "B", "A"), 1));
@@ -127,19 +154,20 @@ public class RuleCaptureTest {
     @Test public void markerAndBatchAreIndependentAndAmbiguityIsExplicit() {
         var initial = panel(Kind.ACTIVITY, "", "VIP", "A", "A");
         var ambiguous = RuleCapture.select(initial, 2, 1, null);
-        assertNull(ambiguous.rule());
+        assertNull(ambiguous.selector());
         assertEquals(3, ambiguous.count());
         var all = new ElementSelectionOptions(new TextCondition(Mode.EXACT, "A"), null, false, false, true);
         var batch = RuleCapture.select(initial, 2, 1, all);
         assertEquals(2, batch.count());
         assertEquals(List.of(2, 3), batch.targets());
-        var reloaded = new RuleIndex(PKG, List.of(RuleCodec.encode(batch.rule())));
-        var plan = reloaded.evaluate(initial, batch.rule());
+        var saved = remove(initial, batch);
+        var reloaded = new RuleIndex(PKG, List.of(RuleCodec.encode(saved)));
+        var plan = reloaded.evaluate(initial, saved);
         assertEquals(batch.targets(), plan.previewTargets());
-        assertEquals(batch.targets(), plan.targets().get(batch.rule().id()));
-        assertTrue(RuleCapture.targets(batch.rule(), panel(Kind.ACTIVITY, "", "B", "A", "A")).isEmpty());
-        assertFalse(RuleCapture.sameMarker(initial, 2, batch.rule().window().contains()));
-        assertNull(RuleCapture.select(initial, 1, -1, all).rule());
+        assertEquals(batch.targets(), plan.targets().get(saved.id()));
+        assertTrue(RuleCapture.targets(saved, panel(Kind.ACTIVITY, "", "B", "A", "A")).isEmpty());
+        assertFalse(RuleCapture.sameMarker(initial, 2, saved.window().contains()));
+        assertNull(RuleCapture.select(initial, 1, -1, all).selector());
     }
 
     @Test public void structuralSelectionUsesActualChildPositionsAndNeverFallsBack() {
@@ -148,13 +176,13 @@ public class RuleCaptureTest {
         Node icon = new Node(1, 5, "Icon", "", "", "", null, false);
         var initial = new WindowSnapshot(PKG, Kind.ACTIVITY, PKG + "/.Main", null, "", "",
                 List.of(root, parent, icon), true);
-        assertNull(RuleCapture.select(initial, 2, -1, null).rule());
+        assertNull(RuleCapture.select(initial, 2, -1, null).selector());
         var draft = RuleCapture.select(initial, 2, -1, new ElementSelectionOptions(null, null, true, true, false));
-        assertEquals(List.of(3, 5), draft.rule().element().path());
-        assertEquals("Row", draft.rule().element().parentClass());
+        assertEquals(List.of(3, 5), draft.selector().element().path());
+        assertEquals("Row", draft.selector().element().parentClass());
         var shifted = new WindowSnapshot(PKG, Kind.ACTIVITY, PKG + "/.Main", null, "", "",
                 List.of(root, parent, new Node(1, 4, "Icon", "", "", "", null, false)), true);
-        assertFalse(RuleCapture.matches(draft.rule(), shifted, 2));
+        assertFalse(RuleCapture.matches(remove(initial, draft), shifted, 2));
     }
 
     @Test public void itemDraftKeepsRelativePathAndZeroTypeAcrossReload() {
@@ -173,12 +201,14 @@ public class RuleCaptureTest {
         var options = new ElementSelectionOptions(ad, paid, true, true, false, true, true, true);
         var result = RuleCapture.select(page, 3, -1, options);
         assertEquals(List.of(2), result.targets());
-        assertEquals(List.of(5), result.rule().element().path());
-        assertEquals(Integer.valueOf(0), result.rule().item().viewType());
-        assertEquals(result.rule(), ActiveRules.decode(RuleCodec.encode(result.rule())));
+        assertEquals(List.of(5), result.selector().element().path());
+        assertEquals(Integer.valueOf(0), result.selector().item().viewType());
+        var saved = remove(page, result);
+        assertEquals(saved, ActiveRules.decode(RuleCodec.encode(saved)));
+        assertThrows(IllegalArgumentException.class, () -> ReferenceMatcher.locate(PKG, result.selector(), page));
         var anyType = new ElementSelectionOptions(ad, paid, false, true, false, true, true, false);
         assertEquals(List.of(2, 4), RuleCapture.select(page, 3, -1, anyType).targets());
-        assertNull(RuleCapture.select(page, 7, -1, anyType).rule());
-        assertNull(RuleCapture.select(page, 1, -1, anyType).rule());
+        assertNull(RuleCapture.select(page, 7, -1, anyType).selector());
+        assertNull(RuleCapture.select(page, 1, -1, anyType).selector());
     }
 }

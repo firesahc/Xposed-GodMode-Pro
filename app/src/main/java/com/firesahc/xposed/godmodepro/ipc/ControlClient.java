@@ -65,6 +65,18 @@ public final class ControlClient implements AutoCloseable {
 
     public Bundle select(String id) throws Exception { return acquire(id, false); }
 
+    /** Reacquire only the same registered target after the picker took foreground. */
+    public Bundle resumePick(String id, boolean manual, String action) throws Exception {
+        IBinder original = peer.asBinder();
+        try {
+            command("status");
+        } catch (IllegalStateException expired) {
+            acquire(id, !manual);
+        }
+        if (peer.asBinder() != original) throw new IllegalStateException("目标进程已变化");
+        return command(action);
+    }
+
     private Bundle acquire(String id, boolean automatic) throws Exception {
         release();
         token = new Binder();
@@ -132,7 +144,7 @@ public final class ControlClient implements AutoCloseable {
             rule = capture.getString("rule");
             if (rule == null) {
                 state = send("cancelPreview");
-                state.putString("message", "目标已改变，请重新选择");
+                state.putString("message", capture.getBoolean("needsOperation") ? "请先选择移除或修改" : "目标已改变，请重新选择");
                 return state;
             }
         }

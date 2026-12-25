@@ -63,7 +63,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     private final float fontScale;
     private boolean closed;
     private String editing;
-    private boolean returningFocus;
+    private boolean returningFocus, picking;
+    private EditorOperation.Input recoverable;
     private Bundle latest;
     private int maxWidth, maxHeight;
     private float touchX, touchY;
@@ -90,8 +91,9 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         ui = EditorToolbarBinding.inflate(LayoutInflater.from(context));
         content = new EditorContent(ui);
         operation = new EditorOperation(ui.operationEditor, action -> {
-            cancelInput();
-            service.runCommand(action);
+            if (!busy && latest != null) service.runCommand("op:set:" + latest.getString("selectionId") + ":" + action);
+        }, () -> {
+            if (!busy && latest != null) service.pickImage(latest.getString("selectionId"));
         });
         navigator = new ElementNavigator(ui.navigator, service::runCommand);
         bind();
@@ -126,18 +128,13 @@ final class EditorWindow implements DisplayManager.DisplayListener,
                 + latest.getLong("version") + ":" + latest.getInt("position")));
         ui.cancelEvidence.setOnClickListener(v -> service.runCommand("cancelEvidence"));
         ui.conditions.setOnClickListener(v -> open(Panel.CONDITIONS));
-        ui.operation.setOnClickListener(v -> {
-            if (busy || latest == null || navigator.tracking()) return;
-            try {
-                operation.load(latest.getString(OPERATION, "op:gone"));
-            } catch (IllegalArgumentException invalid) {
-                ui.status.setText(R.string.op_error);
-                return;
-            }
-            editing = OPERATION;
-            drawPage();
-            ui.body.restoreScroll(0);
-            focusInput();
+        ui.remove.setOnClickListener(v -> openOperation(true));
+        ui.modify.setOnClickListener(v -> openOperation(false));
+        ui.resumeInput.setOnClickListener(v -> {
+            if (recoverable == null || busy || latest == null || !latest.getBoolean("imageCapable")) return;
+            var input = recoverable;
+            openOperation(false);
+            if (OPERATION.equals(editing)) operation.restoreInput(input);
         });
         ui.range.setOnClickListener(v -> open(Panel.RANGE));
         ui.preview.setOnClickListener(v -> service.runCommand("preview"));
@@ -217,6 +214,46 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         ui.body.restoreScroll(0);
     }
 
+    private void openOperation(boolean remove) {
+        if (busy || latest == null || navigator.tracking()) return;
+        try {
+            operation.load(latest.getString(OPERATION), remove, latest.getBoolean("imageCapable"));
+        } catch (IllegalArgumentException invalid) {
+            ui.status.setText(R.string.op_error);
+            return;
+        }
+        pages.rememberScroll(ui.body.savedScroll());
+        recoverable = null;
+        editing = OPERATION;
+        drawPage();
+        ui.body.restoreScroll(0);
+        focusInput();
+    }
+
+    void picking(boolean active) {
+        picking = active;
+        if (active) releaseInputFocus();
+        show(ui.getRoot(), !active);
+        if (!active && editing()) focusInput();
+    }
+
+    void picked(String image, boolean reselect) {
+        if (!OPERATION.equals(editing) || operation.removing()) return;
+        if (image != null) operation.setImage(image);
+        if (reselect) recoverable = operation.input();
+    }
+
+    void operationReply(Bundle state) {
+        if (state.getBoolean("opAccepted")) {
+            closeInput();
+            ui.body.restoreScroll(pages.scroll());
+        }
+        else if (OPERATION.equals(editing)) {
+            String message = state.getString("message", "");
+            operation.showError(message.isEmpty() ? context.getString(R.string.op_error) : message);
+        }
+    }
+
     private void openInput(String key) {
         pages.rememberScroll(ui.body.savedScroll());
         editing = key;
@@ -229,6 +266,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     }
 
     private void focusInput() {
+        if (picking || OPERATION.equals(editing) && operation.removing()) return;
         params.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
         reposition();
         if (OPERATION.equals(editing)) return;
@@ -372,6 +410,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
 
     void busy() {
         busy = true;
+        if (OPERATION.equals(editing)) operation.setBusy(true);
         ui.back.setEnabled(false);
         ui.down.setEnabled(false);
         enable(ui.actions, false);
@@ -393,6 +432,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     void waiting() { disconnected(R.string.waiting_hint, false); }
 
     private void disconnected(int hint, boolean manual) {
+        recoverable = null;
         closeInput();
         navigator.cancel();
         if (latest != null) ui.body.restoreScroll(0);
@@ -500,7 +540,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
             ui.navigator.summary.setEnabled(false);
             enable(ui.footer, false);
             enable(ui.elementPanel, false);
-            ui.operation.setEnabled(false);
+            enable(ui.operationPanel, false);
+            ui.resumeInput.setEnabled(false);
             ui.back.setEnabled(false);
             if (elements) {
                 ui.status.setMinHeight(ui.status.getHeight());
@@ -513,6 +554,11 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         returningFocus = false;
         boolean reconnected = !id.equals(target);
         boolean changed = !next.equals(page) || reconnected;
+        if (OPERATION.equals(editing) && latest != null
+                && !java.util.Objects.equals(latest.getString("selectionId"), state.getString("selectionId"))) {
+            closeInput();
+        }
+        if (reconnected || whole || (!picking && "elements".equals(page) && windows)) recoverable = null;
         if (reconnected) showApp(id, null);
         if (changed) {
             pages.transition(page, next, reconnected, ui.body.savedScroll());
@@ -540,7 +586,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (!folded) {
             if ("evidence".equals(page)) title = R.string.editor_pick;
             else if ("whole".equals(page)) title = R.string.whole;
-            else if (OPERATION.equals(editing)) title = R.string.operation;
+            else if (OPERATION.equals(editing)) title = operation.removing() ? R.string.remove_element : R.string.modify_element;
             else if (editing != null) title = "text".equals(editing) ? R.string.editor_text_match : R.string.editor_description_match;
             else title = switch (pages.panel()) {
                 case CONDITIONS -> R.string.conditions;
@@ -566,6 +612,13 @@ final class EditorWindow implements DisplayManager.DisplayListener,
                 || windows && latest.getInt("windowCount") == 0));
     }
 
+    private void markOperation(android.widget.TextView button, int label, boolean selected) {
+        button.setSelected(selected);
+        String name = context.getString(label);
+        button.setText(selected ? context.getString(R.string.op_selected, name) : name);
+        button.setTextColor(context.getColor(selected ? R.color.tool_primary : R.color.tool_secondary));
+    }
+
     private void drawPage() {
         Bundle state = latest;
         boolean windows = "windows".equals(page);
@@ -585,6 +638,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         show(ui.actions, editing == null);
         boolean operationForm = OPERATION.equals(editing);
         show(ui.operationEditor.getRoot(), operationForm);
+        if (operationForm) operation.setBusy(busy);
         show(ui.conditionEditor.getRoot(), editing != null && !operationForm);
         enable(ui.actions, true);
         enable(ui.footer, true);
@@ -633,21 +687,24 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (!operationForm) EditorInput.render(ui.conditionEditor, state, editing);
         navigator.render(state, (main || evidence) && !preview && !browsing);
         boolean enabled = editable && !preview && !browsing;
-        show(ui.operation, main);
-        ui.operation.setEnabled(enabled);
-        String command = state.getString(OPERATION, "op:gone");
-        ui.operation.setText(command.startsWith("op:modify:") ? R.string.modify_element
-                : "op:invisible".equals(command) ? R.string.remove_keep : R.string.remove_gone);
+        show(ui.operationPanel, main);
+        show(ui.resumeInput, main && recoverable != null && state.getBoolean("imageCapable"));
+        ui.resumeInput.setEnabled(enabled);
+        enable(ui.operationPanel, enabled && state.containsKey("located"));
+        String command = state.getString(OPERATION, "");
+        markOperation(ui.remove, R.string.remove, "op:gone".equals(command) || "op:invisible".equals(command));
+        markOperation(ui.modify, R.string.modify, command.startsWith("op:modify:"));
         ui.conditions.setEnabled(enabled);
         ui.range.setEnabled(enabled);
         if (filters) content.renderConditions(state, enabled);
         if (range) EditorRange.render(ui.rangePanel, state, enabled);
         boolean previewFirst = !preview && state.getBoolean("needsPreview") && state.getBoolean("canPreview");
         content.primary(ui.preview, previewFirst);
-        content.primary(ui.save, !previewFirst);
+        content.primary(ui.save, !previewFirst && (whole || state.getBoolean("canSave")));
         ui.preview.setText(preview ? R.string.editor_cancel_preview : R.string.preview);
-        ui.preview.setEnabled(!browsing && (preview || state.getBoolean("canPreview")));
-        ui.save.setEnabled(!browsing && state.getBoolean("canSave"));
+        boolean currentProtocol = !elements || state.containsKey("located");
+        ui.preview.setEnabled(!browsing && (preview || currentProtocol && state.getBoolean("canPreview")));
+        ui.save.setEnabled(currentProtocol && !browsing && state.getBoolean("canSave"));
         ui.undo.setEnabled(!browsing && state.getBoolean("canUndo"));
     }
 
@@ -664,7 +721,10 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (old.latest != null) {
             render(old.target, old.latest);
             pages = old.pages;
+            recoverable = old.recoverable;
             editing = old.editing;
+            picking = old.picking;
+            if (picking) show(ui.getRoot(), false);
             if (OPERATION.equals(editing)) operation.restore(old.operation);
             else if (editing != null) {
                 ui.conditionEditor.conditionInput.setHint("text".equals(editing) ? R.string.element_text : R.string.element_description);

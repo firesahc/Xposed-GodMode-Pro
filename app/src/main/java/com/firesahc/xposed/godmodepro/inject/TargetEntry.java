@@ -34,6 +34,8 @@ final class TargetEntry extends ITarget.Stub {
     private final ForegroundMonitor foreground;
     private volatile IBinder authorized;
     private boolean automatic;
+    private TargetEditor.Pick pick;
+    private final Runnable forgetPick = () -> pick = null;
     private TargetEditor editor; // Main thread only, scoped to one editing grant.
     private final ScheduledExecutorService connection = Executors.newSingleThreadScheduledExecutor(
             r -> new Thread(r, "GodModePro-connect"));
@@ -182,9 +184,28 @@ final class TargetEntry extends ITarget.Stub {
                 main.removeCallbacks(expire);
                 main.postDelayed(expire, 8000);
                 if (editor == null) editor = new TargetEditor(runtime);
-                if ("capture".equals(action) || PreviewPixels.CAPTURE.equals(action)) {
+                if (action != null && action.startsWith("op:pick:")) {
+                    answer = editor.command("status");
+                    if (action.equals("op:pick:" + answer.getString("selectionId"))
+                            && answer.getBoolean("imageCapable")) {
+                        main.removeCallbacks(forgetPick);
+                        pick = editor.preparePick();
+                        if (pick != null) {
+                            answer.putString("pickTicket", pick.ticket());
+                            main.postDelayed(forgetPick, 180_000);
+                        }
+                    }
+                } else if (action != null && action.startsWith("resumePick:")) {
+                    TargetEditor.Pick pending = pick;
+                    pick = null;
+                    main.removeCallbacks(forgetPick);
+                    if (pending != null && action.equals("resumePick:" + pending.ticket())) {
+                        answer = editor.resumePick(pending);
+                    } else answer = editor.command("status");
+                } else if ("capture".equals(action) || PreviewPixels.CAPTURE.equals(action)) {
                     String rule = editor.capture();
                     answer.putString("rule", rule);
+                    if (rule == null) answer.putBoolean("needsOperation", editor.needsOperation());
                     if (rule != null && PreviewPixels.CAPTURE.equals(action))
                         PreviewPixels.put(answer, editor.takePreview());
                 } else if (PreviewPixels.PREVIEW.equals(action)) {
