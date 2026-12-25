@@ -6,12 +6,14 @@ import java.util.IdentityHashMap;
 import java.util.Set;
 import java.util.function.Predicate;
 
-/** Only a successful VISIBLE -> GONE transition gives the module a value to restore. */
+/** Only a successful VISIBLE -> GONE/INVISIBLE transition gives the module a value to restore. */
 public final class VisibilityLedger<T> {
     public interface Access<T> {
         boolean visible(T item);
         boolean hidden(T item);
         void setHidden(T item, boolean hidden);
+        default boolean hidden(T item, boolean invisible) { return hidden(item); }
+        default void hide(T item, boolean invisible) { setHidden(item, true); }
     }
 
     private final Access<T> access;
@@ -25,26 +27,35 @@ public final class VisibilityLedger<T> {
     }
 
     private void record(Change change) { changes[change.ordinal()]++; }
+    private final Set<T> invisible = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<T> owned = Collections.newSetFromMap(new IdentityHashMap<>());
 
     public VisibilityLedger(Access<T> access) { this.access = access; }
 
+    boolean owns(T item, boolean mode) { return owns(item) && mode == invisible.contains(item); }
+
     public boolean owns(T item) {
-        try { return owned.contains(item) && access.hidden(item); }
+        try { return owned.contains(item) && access.hidden(item, invisible.contains(item)); }
         catch (RuntimeException ignored) { return false; }
     }
 
     public void reconcile(Set<T> wanted) {
+        reconcile(wanted, Collections.emptySet());
+    }
+
+    void reconcile(Set<T> wanted, Set<T> keepSpace) {
         for (T item : new ArrayList<>(owned)) {
             try {
-                if (!access.hidden(item)) {
+                if (!access.hidden(item, invisible.contains(item))) {
                     owned.remove(item);
+                    invisible.remove(item);
                     record(Change.HOST_WRITE);
                 }
-                else if (!wanted.contains(item)) {
+                else if (!wanted.contains(item) || invisible.contains(item) != keepSpace.contains(item)) {
                     access.setHidden(item, false);
-                    if (!access.hidden(item)) {
+                    if (access.visible(item)) {
                         owned.remove(item);
+                        invisible.remove(item);
                         record(Change.RESTORED);
                     } else record(Change.RESTORE_FAILED);
                 }
@@ -59,9 +70,10 @@ public final class VisibilityLedger<T> {
                     if (!owned.contains(item)) record(Change.SKIPPED);
                     continue;
                 }
-                access.setHidden(item, true);
-                if (access.hidden(item)) {
+                access.hide(item, keepSpace.contains(item));
+                if (access.hidden(item, keepSpace.contains(item))) {
                     owned.add(item);
+                    if (keepSpace.contains(item)) invisible.add(item);
                     record(Change.HIDDEN);
                 } else record(Change.APPLY_FAILED);
             } catch (RuntimeException ignored) {
@@ -75,12 +87,13 @@ public final class VisibilityLedger<T> {
         for (T item : new ArrayList<>(owned)) {
             if (!affected.test(item)) continue;
             owned.remove(item);
+            boolean mode = invisible.remove(item);
             if (!restore) {
                 record(Change.HOST_WRITE);
                 continue;
             }
             try {
-                if (access.hidden(item)) {
+                if (access.hidden(item, mode)) {
                     access.setHidden(item, false);
                     record(Change.RESTORE_REQUESTED);
                 } else record(Change.HOST_WRITE);
@@ -94,5 +107,6 @@ public final class VisibilityLedger<T> {
     public void dispose() {
         reconcile(Collections.emptySet());
         owned.clear();
+        invisible.clear();
     }
 }

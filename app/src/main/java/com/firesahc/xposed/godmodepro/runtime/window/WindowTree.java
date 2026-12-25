@@ -10,6 +10,8 @@ import android.widget.EditText;
 import android.widget.TextView;
 
 import com.firesahc.xposed.godmodepro.runtime.execution.VisibilityLedger;
+import com.firesahc.xposed.godmodepro.runtime.execution.PropertyLedger;
+import com.firesahc.xposed.godmodepro.runtime.execution.PropertyLedger.Key;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot.State;
 
@@ -21,7 +23,7 @@ final class WindowTree {
     private final List<View> views = new ArrayList<>();
     private final WindowSnapshot snapshot;
 
-    WindowTree(WindowSession session, VisibilityLedger<View> visibility,
+    WindowTree(WindowSession session, VisibilityLedger<View> visibility, PropertyLedger<View> properties,
                java.util.function.Function<View, Integer> itemType) {
         String host = session.host();
         int slash = host.indexOf('/');
@@ -60,9 +62,9 @@ final class WindowTree {
 
             @Override public String text(View v) {
                 if (!(v instanceof TextView label)) return "";
-                CharSequence value = label.getText();
+                CharSequence value = (CharSequence) properties.original(v, Key.TEXT, label.getText());
                 String text = value == null ? "" : value.length() > 256 ? null : value.toString().trim();
-                if (v != session.root() && !(v instanceof Button) && !v.isClickable()
+                if (v != session.root() && !(v instanceof Button) && !(boolean) properties.original(v, Key.CLICKABLE, v.isClickable())
                         && RuleCapture.heading(resource)) {
                     // Multiple headings or an unfilled title cannot identify this presentation.
                     title = headingSeen || text == null || text.isEmpty() ? null : text;

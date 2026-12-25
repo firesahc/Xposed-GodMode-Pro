@@ -32,6 +32,8 @@ public final class DiagnosticSmoke extends Instrumentation {
                     for (Path path : files.sorted(Comparator.reverseOrder()).toArray(Path[]::new)) Files.delete(path);
                 }
             }
+            com.firesahc.xposed.godmodepro.runtime.window.ElementEffectsSmoke.verify(this);
+            result.putString("effects", "passed");
             result.putString("diagnostics", "passed");
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {

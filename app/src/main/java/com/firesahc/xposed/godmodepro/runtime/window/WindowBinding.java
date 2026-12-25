@@ -7,6 +7,7 @@ import android.view.ViewTreeObserver;
 import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 
 import com.firesahc.xposed.godmodepro.rule.Rule.ElementRule;
+import com.firesahc.xposed.godmodepro.runtime.execution.PropertyLedger;
 import com.firesahc.xposed.godmodepro.runtime.execution.RuleIndex;
 import com.firesahc.xposed.godmodepro.runtime.execution.VisibilityLedger;
 import com.firesahc.xposed.godmodepro.runtime.execution.WindowEffects;
@@ -26,9 +27,18 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         @Override public boolean visible(View v) { return v.getVisibility() == View.VISIBLE; }
         @Override public boolean hidden(View v) { return v.getVisibility() == View.GONE; }
         @Override public void setHidden(View v, boolean hidden) {
+            write(v, hidden ? View.GONE : View.VISIBLE);
+        }
+        @Override public boolean hidden(View v, boolean invisible) {
+            return v.getVisibility() == (invisible ? View.INVISIBLE : View.GONE);
+        }
+        @Override public void hide(View v, boolean invisible) {
+            write(v, invisible ? View.INVISIBLE : View.GONE);
+        }
+        private void write(View v, int value) {
             View previous = writing;
             writing = v;
-            try { v.setVisibility(hidden ? View.GONE : View.VISIBLE); }
+            try { v.setVisibility(value); }
             finally { writing = previous; }
         }
     };
@@ -46,7 +56,8 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private Set<View> selected;
     private ElementRule previewRule;
     private boolean previewApplied;
-    private final WindowEffects<View> effects = new WindowEffects<>(visibility);
+    private final PropertyLedger<View> properties = new PropertyLedger<>(new ViewProperties());
+    private final WindowEffects<View> effects = new WindowEffects<>(visibility, properties);
     private final Runnable retry = () -> evaluate(false);
     private boolean dirty, contentQueued, closing;
     private long nextScan;
@@ -64,7 +75,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     WindowTree inspect() {
         if (!registry.contains(session)) return null;
         try {
-            return new WindowTree(session, visibility, itemType);
+            return new WindowTree(session, visibility, properties, itemType);
         } catch (RuntimeException ignored) {
             diagnostics.failure(WindowDiagnostics.Failure.INSPECTION_FAILED);
             return null;
@@ -125,7 +136,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
 
     boolean isPreviewing(ElementRule rule) {
         if (!previewApplied || rule == null || !rule.equals(previewRule) || selected == null) return false;
-        for (View view : selected) if (!visibility.owns(view)) return false;
+        for (View view : selected) if (!effects.applied(view, rule.operation())) return false;
         return true;
     }
 
@@ -210,7 +221,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         main.removeCallbacks(retry);
         WindowEffects.Outcome result = effects.reconcile(plan, index -> tree.view(index), selected,
                 view -> view.isAttachedToWindow() && view.getRootView() == session.root(),
-                SystemClock.uptimeMillis());
+                SystemClock.uptimeMillis(), rules, previewRule == null ? null : previewRule.operation());
         diagnostics.effects(visibility, false);
         if (result.deadline() != Long.MAX_VALUE) main.postAtTime(retry, result.deadline());
         previewApplied = result.previewApplied();
@@ -235,6 +246,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             observer.removeOnGlobalLayoutListener(this);
         }
         observer = null;
+        properties.invalidate(view -> true);
         visibility.dispose();
         diagnostics.effects(visibility, true);
         diagnostics.summary();

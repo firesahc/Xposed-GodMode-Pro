@@ -1,80 +1,130 @@
 package com.firesahc.xposed.godmodepro.runtime.execution;
 
+import com.firesahc.xposed.godmodepro.rule.Rule.*;
+import com.firesahc.xposed.godmodepro.runtime.execution.PropertyLedger.Key;
 import com.firesahc.xposed.godmodepro.runtime.matching.ObservationRetry;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.IntFunction;
 import java.util.function.Predicate;
 
-/** One session. Each formal contribution has its own deadline, even for overlapping rules. */
+/** One session. Match indices are resolved only against the observation which produced them. */
 public final class WindowEffects<T> {
-    private record Held<T>(String ruleId, T view, ObservationRetry retry) {}
+    private record Held<T>(String ruleId, T view, ElementOperation operation, ObservationRetry retry) {}
     public record Outcome(boolean previewApplied, long deadline) {}
-
+    private static final Remove DEFAULT = new Remove(false);
     private final VisibilityLedger<T> visibility;
+    private final PropertyLedger<T> properties;
     private final List<Held<T>> held = new ArrayList<>();
 
-    public WindowEffects(VisibilityLedger<T> visibility) { this.visibility = visibility; }
+    WindowEffects(VisibilityLedger<T> visibility) { this(visibility, null); }
+
+    public WindowEffects(VisibilityLedger<T> visibility, PropertyLedger<T> properties) {
+        this.visibility = visibility;
+        this.properties = properties;
+    }
 
     public void clear() { held.clear(); }
 
-    /** Release the outgoing binding before reuse. A host write instead supersedes our ownership. */
     public void invalidate(Predicate<T> affected, boolean restore) {
         held.removeIf(effect -> affected.test(effect.view()));
         visibility.invalidate(affected, restore);
+        if (properties != null) properties.invalidate(affected);
+    }
+
+    private static Map<Key, Object> fields(ElementOperation operation) {
+        if (operation instanceof Remove) return Map.of(Key.ALPHA, 0f, Key.CLICKABLE, false);
+        Modify m = (Modify) operation;
+        var result = new EnumMap<Key, Object>(Key.class);
+        if (m.width() != null) result.put(Key.WIDTH, m.width());
+        if (m.height() != null) result.put(Key.HEIGHT, m.height());
+        if (m.xOffset() != null) result.put(Key.X, m.xOffset());
+        if (m.yOffset() != null) result.put(Key.Y, m.yOffset());
+        if (m.alpha() != null) result.put(Key.ALPHA, m.alpha());
+        if (m.text() != null) result.put(Key.TEXT, m.text());
+        if (m.textSize() != null) result.put(Key.SIZE, m.textSize());
+        if (m.image() != null) result.put(Key.IMAGE, m.image());
+        return result;
+    }
+
+    public boolean applied(T view, ElementOperation operation) {
+        if (operation instanceof Remove remove && !visibility.owns(view, remove.invisible())) return false;
+        return properties == null || properties.owns(view, fields(operation));
+    }
+
+    private void apply(List<Held<T>> formal, Set<T> preview, ElementOperation temporary) {
+        Map<T, Boolean> modes = new IdentityHashMap<>();
+        Map<T, Map<Key, Object>> desired = new IdentityHashMap<>();
+        for (var h : formal) {
+            if (h.operation instanceof Remove remove)
+                modes.merge(h.view, remove.invisible(), (a, b) -> a && b);
+            else desired.computeIfAbsent(h.view, v -> new EnumMap<>(Key.class)).putAll(fields(h.operation));
+        }
+        if (preview != null) {
+            for (T view : preview) {
+                if (temporary instanceof Remove remove) modes.merge(view, remove.invisible(), (a, b) -> a && b);
+                else desired.computeIfAbsent(view, v -> new EnumMap<>(Key.class)).putAll(fields(temporary));
+            }
+        }
+        Set<T> invisible = Collections.newSetFromMap(new IdentityHashMap<>());
+        modes.forEach((view, mode) -> { if (mode) invisible.add(view); });
+        visibility.reconcile(modes.keySet(), invisible);
+        if (properties == null) return;
+        // Never disable clicks or zero alpha when the host refused the visibility write.
+        for (T view : modes.keySet()) {
+            if (visibility.owns(view))
+                desired.computeIfAbsent(view, v -> new EnumMap<>(Key.class)).putAll(fields(DEFAULT));
+        }
+        properties.reconcile(desired);
+    }
+
+    Outcome reconcile(RuleIndex.Plan plan, IntFunction<T> viewAt, Set<T> expected,
+                      Predicate<T> attached, long now) {
+        return reconcile(plan, viewAt, expected, attached, now, null, DEFAULT);
     }
 
     public Outcome reconcile(RuleIndex.Plan plan, IntFunction<T> viewAt, Set<T> expected,
-                             Predicate<T> attached, long now) {
+                             Predicate<T> attached, long now, RuleIndex rules, ElementOperation temporary) {
         long deadline = Long.MAX_VALUE;
-        Set<T> wanted = Collections.newSetFromMap(new IdentityHashMap<>());
         List<Held<T>> next = new ArrayList<>();
         for (Held<T> previous : held) {
-            if (plan != null && !plan.incomplete().contains(previous.ruleId())) continue;
-            T view = previous.view();
-            if (!attached.test(view) || previous.retry().incomplete(now, true, visibility.owns(view))
+            if (plan != null && !plan.incomplete().contains(previous.ruleId)) continue;
+            T view = previous.view;
+            if (!attached.test(view) || previous.retry.incomplete(now, true, applied(view, previous.operation))
                     != ObservationRetry.Decision.HOLD_UNTIL_DEADLINE) continue;
-            deadline = Math.min(deadline, previous.retry().deadline());
+            deadline = Math.min(deadline, previous.retry.deadline());
             next.add(previous);
-            wanted.add(view);
         }
         if (plan != null) {
             plan.targets().forEach((id, indices) -> {
-                for (int index : indices) {
-                    T view = viewAt.apply(index);
-                    wanted.add(view);
-                    next.add(new Held<>(id, view, new ObservationRetry()));
-                }
+                ElementOperation operation = rules == null ? DEFAULT : rules.operation(id);
+                for (int index : indices)
+                    next.add(new Held<>(id, viewAt.apply(index), operation, new ObservationRetry()));
             });
         }
-        boolean preview = plan != null && expected != null && !expected.isEmpty()
+        // Stable per-property tie break even when rules arrive in a different order.
+        next.sort(Comparator.comparing(Held::ruleId));
+        boolean preview = plan != null && temporary != null && expected != null && !expected.isEmpty()
                 && plan.previewTargets().size() == expected.size();
         if (preview) {
             Set<T> actual = Collections.newSetFromMap(new IdentityHashMap<>());
             for (int index : plan.previewTargets()) actual.add(viewAt.apply(index));
             preview = actual.size() == expected.size() && actual.containsAll(expected);
-            if (preview) wanted.addAll(actual);
         }
-        visibility.reconcile(wanted);
+        apply(next, preview ? expected : null, temporary);
+        if (preview && expected.stream().anyMatch(view -> !applied(view, temporary))) {
+            apply(next, null, null);
+            preview = false;
+        }
         held.clear();
-        for (Held<T> effect : next) {
-            if (visibility.owns(effect.view())) held.add(effect);
-        }
-        if (preview) {
-            for (T view : expected) {
-                if (visibility.owns(view)) continue;
-                // A refused preview write rolls back temporary effects only.
-                wanted.clear();
-                for (Held<T> effect : held) wanted.add(effect.view());
-                visibility.reconcile(wanted);
-                preview = false;
-                break;
-            }
-        }
+        held.addAll(next);
         return new Outcome(preview, deadline);
     }
 }

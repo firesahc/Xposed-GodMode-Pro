@@ -19,14 +19,18 @@ import java.util.Set;
 /** One validated package snapshot. Host and kind only narrow candidates. */
 public final class RuleIndex {
     private record Scope(Rule.Kind kind, String host) {}
+    private final Map<String, Rule.ElementOperation> operations = new HashMap<>();
     private final Map<Scope, List<Rule>> candidates = new HashMap<>();
 
     public RuleIndex(String packageName, List<String> snapshot) {
         for (Rule rule : ActiveRules.decodeSnapshot(packageName, snapshot)) {
+            if (rule instanceof ElementRule element) operations.put(rule.id(), element.operation());
             Scope key = new Scope(rule.window().kind(), rule.window().host());
             candidates.computeIfAbsent(key, ignored -> new ArrayList<>()).add(rule);
         }
     }
+
+    Rule.ElementOperation operation(String id) { return operations.get(id); }
 
     public boolean watches(Rule.Kind kind, String host) {
         return candidates.containsKey(new Scope(kind, host));

@@ -220,8 +220,8 @@ def smoke(sdk, apks):
     reports.mkdir(parents=True, exist_ok=True)
     (reports / "diagnostic-smoke.txt").write_text(result, encoding="utf-8")
     print(result)
-    require("diagnostics=passed" in result and "INSTRUMENTATION_CODE: -1" in result,
-            "Manager diagnostic smoke did not pass")
+    require("effects=passed" in result and "diagnostics=passed" in result and "INSTRUMENTATION_CODE: -1" in result,
+            "Manager diagnostics or element effects smoke did not pass")
     for package, activity in ((APP, ".manager.MainActivity"), (HOST, ".MainActivity")):
         component = f"{package}/{activity}"
         print(run(adb, "shell", "am", "start", "-W", "-n", component))

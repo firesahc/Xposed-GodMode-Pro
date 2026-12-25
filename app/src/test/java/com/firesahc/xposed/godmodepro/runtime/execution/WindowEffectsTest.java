@@ -27,6 +27,25 @@ public class WindowEffectsTest {
             });
     private final WindowEffects<Item> effects = new WindowEffects<>(ledger);
 
+    @Test public void keepSpaceRestoresOnlyTheVisibilityModeWeWrote() {
+        int[] mode = {0};
+        var visibility = new VisibilityLedger<Item>(new VisibilityLedger.Access<>() {
+            public boolean visible(Item item) { return mode[0] == 0; }
+            public boolean hidden(Item item) { return mode[0] == 8; }
+            public boolean hidden(Item item, boolean invisible) { return mode[0] == (invisible ? 4 : 8); }
+            public void setHidden(Item item, boolean value) { mode[0] = value ? 8 : 0; }
+            public void hide(Item item, boolean keepSpace) { mode[0] = keepSpace ? 4 : 8; }
+        });
+        visibility.reconcile(Set.of(a), Set.of(a));
+        assertEquals(4, mode[0]);
+        visibility.invalidate(v -> true, true);
+        assertEquals(0, mode[0]);
+        visibility.reconcile(Set.of(a), Set.of(a));
+        mode[0] = 8;
+        visibility.dispose();
+        assertEquals(8, mode[0]);
+    }
+
     @Test public void countOnlyObservedTransitionsAndSeparateHostTakeover() {
         c.refuse = true;
         ledger.reconcile(Set.of(a, b, c));

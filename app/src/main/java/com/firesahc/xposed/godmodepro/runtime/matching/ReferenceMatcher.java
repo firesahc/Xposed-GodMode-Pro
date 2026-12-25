@@ -63,9 +63,10 @@ public final class ReferenceMatcher {
 
     static Result evaluate(Rule rule, WindowSnapshot snapshot, ResourceIndex index) {
         Status window = matchWindow(rule, snapshot, index);
-        if (window != Status.MATCHED || !(rule instanceof ElementRule element)) {
+        if (window != Status.MATCHED || !(rule instanceof ElementRule targetRule)) {
             return new Result(window, List.of());
         }
+        ElementTargetSelector element = targetRule.selector();
         List<Node> nodes = snapshot.nodes();
         if (element.item() == null) {
             Candidates candidates = scan(nodes, element.element(), index);
@@ -110,7 +111,7 @@ public final class ReferenceMatcher {
         return candidates;
     }
 
-    private static List<Group> matchItems(List<Node> nodes, ElementRule rule, ResourceIndex index) {
+    private static List<Group> matchItems(List<Node> nodes, ElementTargetSelector rule, ResourceIndex index) {
         ItemScope scope = rule.item();
         Group container = scan(nodes, scope.container(), index).finish(0, Cardinality.UNIQUE, Target.ELEMENT);
         if (container.status() != Status.MATCHED) return List.of(container);
