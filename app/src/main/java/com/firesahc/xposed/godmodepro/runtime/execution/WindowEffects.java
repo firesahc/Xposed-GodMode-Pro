@@ -81,12 +81,11 @@ public final class WindowEffects<T> {
 
     Outcome reconcile(RuleIndex.Plan plan, IntFunction<T> viewAt, Set<T> expected,
                       Predicate<T> attached, long now) {
-        return reconcile(plan, viewAt, expected, attached, now, null, DEFAULT, "");
+        return reconcile(plan, viewAt, expected, attached, now, DEFAULT, "");
     }
 
     public Outcome reconcile(RuleIndex.Plan plan, IntFunction<T> viewAt, Set<T> expected,
-                             Predicate<T> attached, long now, RuleIndex rules, ElementOperation temporary,
-                             String previewId) {
+                             Predicate<T> attached, long now, ElementOperation temporary, String previewId) {
         long deadline = Long.MAX_VALUE;
         List<Held<T>> next = new ArrayList<>();
         for (Held<T> previous : held) {
@@ -99,7 +98,7 @@ public final class WindowEffects<T> {
         }
         if (plan != null) {
             plan.targets().forEach((id, indices) -> {
-                ElementOperation operation = rules == null ? DEFAULT : rules.operation(id);
+                ElementOperation operation = plan.operations().getOrDefault(id, DEFAULT);
                 for (int index : indices)
                     next.add(new Held<>(id, viewAt.apply(index), operation, new ObservationRetry()));
             });

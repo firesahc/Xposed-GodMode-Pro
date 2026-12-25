@@ -116,7 +116,7 @@ public class PropertyLedgerTest {
         var current = new RuleIndex(pkg, List.of(second));
         var candidate = (ElementRule) RuleCodec.decode(first);
         var outcome = effects.reconcile(current.evaluate(snapshot, candidate), i -> view, Set.of(view),
-                v -> true, 0, current, candidate.operation(), candidate.id());
+                v -> true, 0, candidate.operation(), candidate.id());
         assertFalse(outcome.previewApplied());
         assertEquals(0.8f, host.get(Key.ALPHA));
         assertEquals("host", host.get(Key.TEXT));
@@ -124,7 +124,7 @@ public class PropertyLedgerTest {
             var index = new RuleIndex(pkg, rules);
             var plan = index.evaluate(snapshot, null);
             assertEquals(rules.size(), plan.targets().size());
-            effects.reconcile(plan, i -> view, null, v -> true, 0, index, null, "");
+            effects.reconcile(plan, i -> view, null, v -> true, 0, null, "");
             assertEquals(rules.size() == 2 ? 0.8f : rules.isEmpty() ? 1f : 0.3f, host.get(Key.ALPHA));
             assertEquals(rules.isEmpty() ? "host" : "new", host.get(Key.TEXT));
         }
@@ -137,7 +137,7 @@ public class PropertyLedgerTest {
         var effects = new WindowEffects<Object>(new VisibilityLedger<>(null), ledger);
         var plan = new RuleIndex.Plan(false, Map.of(), Set.of(), List.of(1));
         var modify = new Modify(20, null, 0.5f, null, null, null, null, null);
-        var result = effects.reconcile(plan, i -> view, Set.of(view), v -> true, 0, null, modify, "preview");
+        var result = effects.reconcile(plan, i -> view, Set.of(view), v -> true, 0, modify, "preview");
         assertFalse(result.previewApplied());
         assertEquals(1f, host.get(Key.ALPHA));
         assertEquals(45, host.get(Key.WIDTH));

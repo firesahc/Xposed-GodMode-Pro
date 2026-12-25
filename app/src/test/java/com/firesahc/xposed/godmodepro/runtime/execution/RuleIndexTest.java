@@ -74,6 +74,7 @@ public class RuleIndexTest {
         RuleIndex.Plan both = index.evaluate(panel(Kind.POPUP, UPDATE.value()), b);
         assertTrue(both.closeMatched());
         assertEquals(Map.of(a.id(), List.of(1), b.id(), List.of(1)), both.targets());
+        assertEquals(Map.of(a.id(), a.operation(), b.id(), b.operation()), both.operations());
         assertEquals(List.of(1), both.previewTargets());
         RuleIndex.Plan changed = index.evaluate(panel(Kind.POPUP, ""), null);
         assertFalse(changed.closeMatched());
