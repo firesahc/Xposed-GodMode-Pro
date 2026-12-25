@@ -1,5 +1,11 @@
 # GodMode Pro 验证记录
 
+## 第三版元素操作
+
+- 基线 7308e08f 与选项解耦 cec579af 的 Debug JVM 测试通过。01e9dccf 完整运行 `python -B scripts/verify.py`，五个 APK 通过校验，主应用 Lint 0 错误、13 条警告。181 个 Debug JVM 用例通过 180 个，唯一跳过的 releaseRejectsItemRulesEvenInLabPackage 用 Release javac 类单独调用通过。49479321 增加预览冲突对照后通过 Debug JVM 和 AndroidTest APK 构建。
+- `--smoke` 要求管理端同时返回 diagnostics=passed 和 effects=passed。ElementEffectsSmoke 在主线程操作框架 View，覆盖文字、字号、宽高、偏移、图片、透明度、拒写和取消。无连接设备和 AVD，尚未执行。
+- 注入设备待测：两种移除模式的布局和点击恢复，多字段修改与宿主覆盖，同属性冲突后禁用胜出规则，图片导入与重载，预览期间列表换绑，保存被拒与断联撤权，混合协议、旧库保留和进程重启。托管 CI 与性能未验证。
+
 ## 三进程诊断日志
 
 ### 可靠性收敛

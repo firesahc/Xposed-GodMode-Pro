@@ -28,6 +28,16 @@
 | [VisibilityLedger](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/execution/VisibilityLedger.java) | 按 View 引用登记隐藏，登记早于写入 | 验证写入成功，区分列表绑定和宿主变更 |
 | 旧版 `RuleDefinition`（已移除） 与 [RuleStorageService](../app/src/main/java/com/firesahc/xposed/godmodepro/storage/RuleStorageService.java) | Schema 1 以空元素表示关闭，按窗口和元素判重 | 显式规则类型，按完整行为判重，新格式独立校验 |
 
+## 元素操作与编辑会话
+
+第三版规则沿用两级匹配。下方阶段 1 至 4 的编码、库名与仅支持隐藏的说明记录历史实现，当前操作以本节为准。
+
+- 窗口规则固定关闭，Activity 只定位。元素规则持有一个 ElementTargetSelector 和一个 Remove 或 Modify。先按快照算出目标，再按规则 ID 关联操作。判重包含定位与操作。Schema 3 的动作编号依次为 1 关闭、2 移除、3 修改。仍限制单条 8192 字符和每包 64000 字符。
+- WindowRuntime 持有一个可重置的 EditSession。在目标主线程上，TargetEditor 管导航、高亮和命令，EditSession 独占选择、证据、草稿和预览请求，WindowBinding 管实际效果。保存复验同一实例、证据、数量与当前效果。换绑、脱离、撤权同步清理，无新增进程或调度线程。
+- 移除从 VISIBLE 切换为 GONE 或 INVISIBLE，确认写入后再设透明度为零并禁用点击。重叠移除优先 GONE。修改可组合宽高（0–8192 px）、左和上边距相对原值的偏移（±8192 px）、透明度（0–1）、字号（大于 0 且不超过 512 sp）、文本（最多 512 个 UTF-16 单元，空串清空）和图片（PNG，最长边 256 px，最多 3072 字节）。不对带过滤器的文字执行替换，不接管自动字号。
+- 同属性修改按规则 UUID 字符串升序合并，最后一个值生效。移除优先于透明度修改。预览使用草稿实际 ID 参与同一轮裁决，任一预览字段未生效则退回正式计划。正式规则按属性隔离不支持的写入，其他字段继续生效。
+- PropertyLedger 记录宿主基线和实际写入值。文本与点击状态在仍与写入值一致时按原值参与匹配和标题识别。宿主异值覆盖后不再用旧值恢复。同值写入、宿主自定义 setter 的同步副作用、复杂布局的相对边距和大批量图片的性能仍需设备验证。ITEM 继续仅在 Debug 独立宿主开放。
+
 ### 阶段 1 符合性与切换决策
 
 在文档基线 `5e0c9ce3` 上新增独立的 [Rule](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/Rule.java)、[RuleCodec](../app/src/main/java/com/firesahc/xposed/godmodepro/rule/RuleCodec.java)、[WindowSnapshot](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/observation/WindowSnapshot.java)、[ReferenceMatcher](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/matching/ReferenceMatcher.java) 和 [ObservationRetry](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/matching/ObservationRetry.java)。阶段 1 提交为 `8f7b89c7`，当时保留原有运行时。验证范围见[验证记录](verification.md)。
@@ -171,7 +181,7 @@ flowchart TD
 
 ### 5.2 所有权与换绑
 
-只有确认成功的 VISIBLE → GONE 写入才能登记恢复权。写入失败不能留下虚假记录。宿主已设为 INVISIBLE 或其他可识别的新状态时不得写回 VISIBLE。相同的 GONE 值本身不能证明所有权。换绑前后应区分旧项与新项，失效旧计划并按新内容重评，禁止仅按 View 引用继承效果。若无法区分宿主同值写入或无法可靠观察换绑，须记录能力边界，暂停对应高风险场景的启用，在阶段 4 用设备对照验证。
+只有确认成功的 VISIBLE → GONE 或 VISIBLE → INVISIBLE 写入才能登记对应模式的恢复权。写入失败不能留下虚假记录。宿主改为其他状态时不得写回 VISIBLE。相同的 GONE 值本身不能证明所有权。换绑前后应区分旧项与新项，失效旧计划并按新内容重评，禁止仅按 View 引用继承效果。若无法区分宿主同值写入或无法可靠观察换绑，须记录能力边界，暂停对应高风险场景的启用，在阶段 4 用设备对照验证。
 
 ## 6. 捕获、预览与持久化
 
