@@ -85,7 +85,7 @@ private fun AlbumCard(entry: Entry, onClick: () -> Unit, onLongClick: () -> Unit
             Image(preview, rule.label(), content)
         } else {
             Column(content.padding(horizontal = 8.dp), verticalArrangement = Arrangement.Center) {
-                Text(if (rule.closesWindow()) kind(entry) else stringResource(R.string.hide_element),
+                Text(if (rule.closesWindow()) kind(entry) else rule.operationLabel(),
                     style = MaterialTheme.typography.caption, color = tint.copy(alpha = 0.7f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(rule.label(), style = MaterialTheme.typography.body2, maxLines = 1,

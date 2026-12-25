@@ -44,7 +44,7 @@
     <string name="target_range">作用范围</string>
     <string name="match_unique">唯一匹配</string>
     <string name="by_item">逐项匹配</string>
-    <string name="whole_item">隐藏整项</string>
+    <string name="whole_item">作用于整项</string>
     <string name="match_all">全部匹配</string>
     <string name="condition_value">输入要匹配的内容</string>
     <string name="ignore_condition">忽略此条件</string>
@@ -58,7 +58,7 @@
     <string name="previous">上一个</string>
     <string name="next">下一个</string>
     <string name="preview">预览</string>
-    <string name="block_element">屏蔽</string>
+    <string name="block_element">保存</string>
     <string name="save_window">确认屏蔽</string>
     <string name="undo">撤销</string>
     <string name="empty_targets">请打开已启用模块的目标应用。</string>
@@ -87,8 +87,8 @@
     <string name="editor_mode_ignored">当前忽略 · 点按模式即应用</string>
     <string name="editor_cancel_preview">取消预览</string>
     <string name="editor_process_id">PID %1$s</string>
-    <string name="range_window_unique">窗口内只有一个元素符合条件时，才隐藏该元素。</string>
-    <string name="range_window_all">隐藏窗口内所有符合条件的元素。</string>
+    <string name="range_window_unique">窗口内只有一个元素符合条件时，才对该元素生效。</string>
+    <string name="range_window_all">对窗口内所有符合条件的元素生效。</string>
     <string name="range_item_unique">在每个列表项内单独匹配，跳过命中多个元素的项。</string>
     <string name="range_item_all">在每个列表项内匹配所有符合条件的元素。</string>
     <string name="range_item_type">限定列表项类型 · %1$d</string>
@@ -96,4 +96,25 @@
     <string name="range_evidence">匹配证据 · %1$d 个元素</string>
     <string name="editor_text_match">文字匹配</string>
     <string name="editor_description_match">描述匹配</string>
+    <string name="operation">元素操作</string>
+    <string name="remove_gone">移除 · 收起空间</string>
+    <string name="remove_keep">移除 · 保留空间</string>
+    <string name="modify_element">修改元素</string>
+    <string name="op_hint">仅填写要修改的属性，留空则保持原值。尺寸 0–8192 px，偏移 ±8192 px。</string>
+    <string name="op_width">宽度 px</string>
+    <string name="op_height">高度 px</string>
+    <string name="op_x">水平偏移 px</string>
+    <string name="op_y">垂直偏移 px</string>
+    <string name="op_size">字号 sp（大于 0，最大 512）</string>
+    <string name="op_alpha">透明度 0–1</string>
+    <string name="op_text">替换文字（最多 512 字）</string>
+    <string name="op_clear">清空文字</string>
+    <string name="op_image">使用替换图片</string>
+    <string name="op_no_image">请先在应用设置中导入替换图片</string>
+    <string name="op_error">请填写至少一项并检查数值范围</string>
+    <string name="op_import">导入替换图片</string>
+    <string name="op_import_hint">自动缩小为小图标。编辑时勾选「使用替换图片」才会将图片写入规则并发送到目标应用。</string>
+    <string name="op_forget">清除待用图片（不影响已保存规则）</string>
+    <string name="op_import_error">无法读取图片，请选择其他图片</string>
+    <string name="op_apply">应用修改</string>
 </resources>

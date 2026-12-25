@@ -46,6 +46,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     private final WindowManager.LayoutParams params;
     private final EditorToolbarBinding ui;
     private final EditorContent content;
+    private final EditorOperation operation;
+    private static final String OPERATION = "operation";
     private final Point origin = new Point();
     private final ExecutorService labels = Executors.newSingleThreadExecutor();
     private List<String> options;
@@ -87,6 +89,10 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         params.setTitle("GodMode Pro");
         ui = EditorToolbarBinding.inflate(LayoutInflater.from(context));
         content = new EditorContent(ui);
+        operation = new EditorOperation(ui.operationEditor, action -> {
+            cancelInput();
+            service.runCommand(action);
+        });
         navigator = new ElementNavigator(ui.navigator, service::runCommand);
         bind();
     }
@@ -120,6 +126,19 @@ final class EditorWindow implements DisplayManager.DisplayListener,
                 + latest.getLong("version") + ":" + latest.getInt("position")));
         ui.cancelEvidence.setOnClickListener(v -> service.runCommand("cancelEvidence"));
         ui.conditions.setOnClickListener(v -> open(Panel.CONDITIONS));
+        ui.operation.setOnClickListener(v -> {
+            if (busy || latest == null || navigator.tracking()) return;
+            try {
+                operation.load(latest.getString(OPERATION, "op:gone"));
+            } catch (IllegalArgumentException invalid) {
+                ui.status.setText(R.string.op_error);
+                return;
+            }
+            editing = OPERATION;
+            drawPage();
+            ui.body.restoreScroll(0);
+            focusInput();
+        });
         ui.range.setOnClickListener(v -> open(Panel.RANGE));
         ui.preview.setOnClickListener(v -> service.runCommand("preview"));
         ui.filters.matchText.getRoot().setOnClickListener(v -> openInput("text"));
@@ -212,6 +231,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     private void focusInput() {
         params.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
         reposition();
+        if (OPERATION.equals(editing)) return;
         ui.conditionEditor.conditionInput.requestFocus();
         ui.conditionEditor.conditionInput.post(() -> {
             if (!closed && editing())
@@ -221,18 +241,21 @@ final class EditorWindow implements DisplayManager.DisplayListener,
 
     private void releaseInputFocus() {
         context.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(ui.conditionEditor.conditionInput.getWindowToken(), 0);
-        ui.conditionEditor.conditionInput.clearFocus();
+        View focused = ui.getRoot().findFocus();
+        if (focused != null) focused.clearFocus();
         params.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
         reposition();
     }
 
     private void closeInput() {
         if (editing == null) return;
+        if (OPERATION.equals(editing)) operation.clearSensitiveInput();
         editing = null;
         returningFocus = false;
         releaseInputFocus();
         ui.conditionEditor.conditionInput.setText(null);
         ui.conditionEditor.getRoot().setVisibility(View.GONE);
+        ui.operationEditor.getRoot().setVisibility(View.GONE);
     }
 
     private void cancelInput() {
@@ -426,7 +449,9 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (row == null) {
             application = name;
             applicationIcon = null;
-        } else view.setText(name);
+        } else {
+            view.setText(name);
+        }
         labels.execute(() -> {
             try {
                 var pm = context.getPackageManager();
@@ -475,6 +500,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
             ui.navigator.summary.setEnabled(false);
             enable(ui.footer, false);
             enable(ui.elementPanel, false);
+            ui.operation.setEnabled(false);
             ui.back.setEnabled(false);
             if (elements) {
                 ui.status.setMinHeight(ui.status.getHeight());
@@ -514,6 +540,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (!folded) {
             if ("evidence".equals(page)) title = R.string.editor_pick;
             else if ("whole".equals(page)) title = R.string.whole;
+            else if (OPERATION.equals(editing)) title = R.string.operation;
             else if (editing != null) title = "text".equals(editing) ? R.string.editor_text_match : R.string.editor_description_match;
             else title = switch (pages.panel()) {
                 case CONDITIONS -> R.string.conditions;
@@ -556,7 +583,9 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         chrome();
         ui.down.setEnabled(true);
         show(ui.actions, editing == null);
-        show(ui.conditionEditor.getRoot(), editing != null);
+        boolean operationForm = OPERATION.equals(editing);
+        show(ui.operationEditor.getRoot(), operationForm);
+        show(ui.conditionEditor.getRoot(), editing != null && !operationForm);
         enable(ui.actions, true);
         enable(ui.footer, true);
         ui.status.setMinHeight(0);
@@ -601,9 +630,14 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         ui.navigator.summary.setFocusable(canInspect);
         if (main || evidence) content.renderElement(state);
         if (details) content.renderDetails(state);
-        EditorInput.render(ui.conditionEditor, state, editing);
+        if (!operationForm) EditorInput.render(ui.conditionEditor, state, editing);
         navigator.render(state, (main || evidence) && !preview && !browsing);
         boolean enabled = editable && !preview && !browsing;
+        show(ui.operation, main);
+        ui.operation.setEnabled(enabled);
+        String command = state.getString(OPERATION, "op:gone");
+        ui.operation.setText(command.startsWith("op:modify:") ? R.string.modify_element
+                : "op:invisible".equals(command) ? R.string.remove_keep : R.string.remove_gone);
         ui.conditions.setEnabled(enabled);
         ui.range.setEnabled(enabled);
         if (filters) content.renderConditions(state, enabled);
@@ -631,7 +665,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
             render(old.target, old.latest);
             pages = old.pages;
             editing = old.editing;
-            if (editing != null) {
+            if (OPERATION.equals(editing)) operation.restore(old.operation);
+            else if (editing != null) {
                 ui.conditionEditor.conditionInput.setHint("text".equals(editing) ? R.string.element_text : R.string.element_description);
                 ui.conditionEditor.conditionInput.setText(text);
                 ui.conditionEditor.conditionInput.setSelection(text.length());

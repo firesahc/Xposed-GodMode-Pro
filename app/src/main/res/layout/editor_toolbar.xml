@@ -38,12 +38,16 @@
                         android:importantForAccessibility="no"/>
                     <Button style="@style/ToolEntry" android:id="@+id/range" android:text="@string/target_range"/>
                 </LinearLayout>
+                <LinearLayout style="@style/ToolRow">
+                    <Button style="@style/ToolEntry" android:id="@+id/operation" android:text="@string/operation"/>
+                </LinearLayout>
                 <include android:id="@+id/filters" layout="@layout/editor_filters"/>
                 <include android:id="@+id/rangePanel" layout="@layout/editor_range"/>
                 <include android:id="@+id/details" layout="@layout/editor_details"/>
                 <include android:id="@+id/recognition" layout="@layout/editor_recognition"/>
                 <TextView android:id="@+id/wholeHint" style="@style/ToolNote" android:text="@string/whole_hint"/>
             </LinearLayout>
+            <include android:id="@+id/operationEditor" layout="@layout/editor_operation"/>
             <include android:id="@+id/conditionEditor" layout="@layout/editor_input"/>
         </LinearLayout>
     </com.firesahc.xposed.godmodepro.manager.overlay.EditorScrollView>

@@ -204,12 +204,21 @@ private fun Details(entry: Entry, model: ManagerModel) {
         RuleScreenshot(entry)
         Preference(rule.label(), rule.packageName())
         Toggle(stringResource(R.string.rule_enabled), entry.enabled(), !model.saving) { model.change(entry, it) }
-        val effect = when {
-            rule.closesWindow() -> R.string.dismiss_window
-            rule is Rule.ElementRule && rule.target() == Rule.Target.ITEM_ROOT -> R.string.hide_item
-            else -> R.string.hide_element
+        Preference(stringResource(R.string.effect), rule.operationLabel())
+        if (rule is Rule.ElementRule) {
+            if (rule.target() == Rule.Target.ITEM_ROOT) Preference(stringResource(R.string.whole_item))
+            val op = rule.operation()
+            if (op is Rule.Modify) {
+                op.width()?.let { Preference(stringResource(R.string.op_width), it.toString()) }
+                op.height()?.let { Preference(stringResource(R.string.op_height), it.toString()) }
+                op.xOffset()?.let { Preference(stringResource(R.string.op_x), it.toString()) }
+                op.yOffset()?.let { Preference(stringResource(R.string.op_y), it.toString()) }
+                op.alpha()?.let { Preference(stringResource(R.string.op_alpha), it.toString()) }
+                op.textSize()?.let { Preference(stringResource(R.string.op_size), it.toString()) }
+                op.text()?.let { Preference(stringResource(if (it.isEmpty()) R.string.op_clear else R.string.element_text), it) }
+                op.image()?.let { ReplacementThumbnail(it) }
+            }
         }
-        Preference(stringResource(R.string.effect), stringResource(effect))
         Divider()
         Section(stringResource(R.string.conditions))
         Preference(stringResource(R.string.window_type), kind(entry))
