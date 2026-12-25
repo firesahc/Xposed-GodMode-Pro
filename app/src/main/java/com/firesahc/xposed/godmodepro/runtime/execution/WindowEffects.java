@@ -128,4 +128,12 @@ public final class WindowEffects<T> {
         held.addAll(next);
         return new Outcome(preview, deadline);
     }
+
+    /** Compatibility entry point retained for existing instrumentation and callers. */
+    @Deprecated
+    public Outcome reconcile(RuleIndex.Plan plan, IntFunction<T> viewAt, Set<T> expected,
+                             Predicate<T> attached, long now, RuleIndex ignored,
+                             ElementOperation temporary, String previewId) {
+        return reconcile(plan, viewAt, expected, attached, now, temporary, previewId);
+    }
 }

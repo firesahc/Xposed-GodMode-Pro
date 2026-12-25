@@ -42,8 +42,8 @@ public final class RuleIndex {
             this(closeMatched, targets, incomplete, previewTargets, previewTargets.size(), 0, Map.of());
         }
 
-        Plan(boolean closeMatched, Map<String, List<Integer>> targets, Set<String> incomplete,
-             List<Integer> previewTargets, int previewEvidenceCount, int previewAmbiguousGroups) {
+        public Plan(boolean closeMatched, Map<String, List<Integer>> targets, Set<String> incomplete,
+                    List<Integer> previewTargets, int previewEvidenceCount, int previewAmbiguousGroups) {
             this(closeMatched, targets, incomplete, previewTargets, previewEvidenceCount,
                     previewAmbiguousGroups, Map.of());
         }
