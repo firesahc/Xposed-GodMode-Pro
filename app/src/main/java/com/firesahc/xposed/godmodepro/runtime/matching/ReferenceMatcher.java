@@ -66,13 +66,25 @@ public final class ReferenceMatcher {
         if (window != Status.MATCHED || !(rule instanceof ElementRule targetRule)) {
             return new Result(window, List.of());
         }
-        ElementTargetSelector element = targetRule.selector();
-        List<Node> nodes = snapshot.nodes();
+        return new Result(window, matchElement(targetRule.selector(), snapshot.nodes(), index));
+    }
+
+    /** Locate targets using only the element selector after the caller validates window scope. */
+    public static Summary matchElement(ElementTargetSelector selector, WindowSnapshot snapshot) {
+        return new Result(Status.MATCHED, matchElement(selector, snapshot.nodes(), null)).summary();
+    }
+
+    static Summary matchElement(ElementTargetSelector selector, WindowSnapshot snapshot, ResourceIndex index) {
+        return new Result(Status.MATCHED, matchElement(selector, snapshot.nodes(), index)).summary();
+    }
+
+    private static List<Group> matchElement(ElementTargetSelector element, List<Node> nodes,
+                                            ResourceIndex index) {
         if (element.item() == null) {
             Candidates candidates = scan(nodes, element.element(), index);
-            return new Result(window, List.of(candidates.finish(0, element.cardinality(), element.target())));
+            return List.of(candidates.finish(0, element.cardinality(), element.target()));
         }
-        return new Result(window, matchItems(nodes, element, index));
+        return matchItems(nodes, element, index);
     }
 
     private static Status matchWindow(Rule rule, WindowSnapshot snapshot, ResourceIndex index) {

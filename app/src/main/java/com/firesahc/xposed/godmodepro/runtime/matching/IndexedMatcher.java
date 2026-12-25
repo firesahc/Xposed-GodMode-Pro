@@ -1,6 +1,7 @@
 package com.firesahc.xposed.godmodepro.runtime.matching;
 
 import com.firesahc.xposed.godmodepro.rule.Rule;
+import com.firesahc.xposed.godmodepro.rule.Rule.ElementTargetSelector;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot;
 
 import java.util.ArrayList;
@@ -20,6 +21,10 @@ public final class IndexedMatcher {
 
     public ReferenceMatcher.Result evaluate(Rule rule) {
         return ReferenceMatcher.evaluate(rule, snapshot, this::visit);
+    }
+
+    public ReferenceMatcher.Summary matchElement(ElementTargetSelector selector) {
+        return ReferenceMatcher.matchElement(selector, snapshot, this::visit);
     }
 
     private void visit(String resource, IntConsumer visitor) {

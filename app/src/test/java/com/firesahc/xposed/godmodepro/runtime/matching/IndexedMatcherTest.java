@@ -64,6 +64,19 @@ public class IndexedMatcherTest {
         assertEquals(NOT_MATCHED, new IndexedMatcher(page(ROOT, FIRST)).evaluate(all).window());
     }
 
+    @Test public void selectorOnlyEntryMatchesTheElementStageWithoutWindowRuleConstruction() {
+        WindowSnapshot snapshot = page(ROOT, LABEL, FIRST);
+        ElementTargetSelector target = new ElementTargetSelector(
+                new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, BANNER),
+                null, ACTION, UNIQUE, Target.ELEMENT);
+        ElementRule fullRule = new ElementRule("00000000-0000-4000-8000-000000000001", PKG,
+                target.window(), target.item(), target.element(), target.cardinality(), target.target());
+        assertEquals(ReferenceMatcher.evaluate(fullRule, snapshot).summary(),
+                new IndexedMatcher(snapshot).matchElement(target));
+        assertEquals(ReferenceMatcher.matchElement(target, snapshot),
+                new IndexedMatcher(snapshot).matchElement(target));
+    }
+
     @Test public void unknownResourcesRemainPossibleUnlessAnotherPredicateExcludesThem() {
         Node unknown = node(4, null, "未知", "打开");
         WindowSnapshot page = page(ROOT, unknown, FIRST);
