@@ -86,20 +86,29 @@ public final class VisibilityLedger<T> {
     void invalidate(Predicate<T> affected, boolean restore) {
         for (T item : new ArrayList<>(owned)) {
             if (!affected.test(item)) continue;
-            owned.remove(item);
-            boolean mode = invisible.remove(item);
+            boolean mode = invisible.contains(item);
             if (!restore) {
+                owned.remove(item);
+                invisible.remove(item);
                 record(Change.HOST_WRITE);
                 continue;
             }
             try {
                 if (access.hidden(item, mode)) {
                     access.setHidden(item, false);
-                    record(Change.RESTORE_REQUESTED);
-                } else record(Change.HOST_WRITE);
+                    if (access.visible(item)) {
+                        owned.remove(item);
+                        invisible.remove(item);
+                        record(Change.RESTORE_REQUESTED);
+                    } else record(Change.RESTORE_FAILED);
+                } else {
+                    owned.remove(item);
+                    invisible.remove(item);
+                    record(Change.HOST_WRITE);
+                }
             } catch (RuntimeException ignored) {
                 record(Change.RESTORE_FAILED);
-                // Never retry a write against a replacement binding.
+                // Keep the obligation while this binding is alive. dispose() is the final boundary.
             }
         }
     }

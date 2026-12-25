@@ -61,7 +61,12 @@ public final class PropertyLedger<T> {
                     if (previous != null && previous.request.equals(request)) return;
                     Object baseline = previous == null ? actual : previous.baseline;
                     Object desired = access.resolve(view, key, baseline, request);
-                    if (!Objects.equals(actual, desired)) access.write(view, key, desired);
+                    if (!Objects.equals(actual, desired)) {
+                        // Record the intended value before calling host code. A custom setter may
+                        // mutate the property and then throw, leaving no successful return to log.
+                        values.put(key, new Entry(baseline, request, desired));
+                        access.write(view, key, desired);
+                    }
                     Object applied = access.read(view, key);
                     if (Objects.equals(applied, desired) || key == Key.TEXT
                             && applied instanceof CharSequence text && desired.toString().contentEquals(text)) values.put(key, new Entry(baseline, request, applied));
@@ -90,8 +95,9 @@ public final class PropertyLedger<T> {
     public void invalidate(Predicate<T> affected) {
         for (T view : new ArrayList<>(entries.keySet())) {
             if (!affected.test(view)) continue;
-            var values = entries.remove(view);
+            var values = entries.get(view);
             for (Key key : new ArrayList<>(values.keySet())) restore(view, key, values);
+            if (values.isEmpty()) entries.remove(view);
         }
     }
 }

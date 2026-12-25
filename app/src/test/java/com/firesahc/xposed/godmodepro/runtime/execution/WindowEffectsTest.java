@@ -10,7 +10,7 @@ import static org.junit.Assert.*;
 
 public class WindowEffectsTest {
     private static final class Item {
-        boolean hidden, refuse, detached;
+        boolean hidden, refuse, detached, refuseRestore;
         int writes;
     }
 
@@ -20,7 +20,7 @@ public class WindowEffectsTest {
                 @Override public boolean visible(Item item) { return !item.hidden; }
                 @Override public boolean hidden(Item item) { return item.hidden; }
                 @Override public void setHidden(Item item, boolean hidden) {
-                    if (item.refuse) return;
+                    if (item.refuse || !hidden && item.refuseRestore) return;
                     item.hidden = hidden;
                     item.writes++;
                 }
@@ -132,5 +132,19 @@ public class WindowEffectsTest {
         assertEquals(1, a.writes);
         assertFalse(b.hidden);
         assertEquals(Long.MAX_VALUE, apply(null, null, 10).deadline());
+    }
+
+    @Test public void failedInvalidationRestoreRemainsOwnedUntilNextPass() {
+        ledger.reconcile(Set.of(a));
+        a.refuseRestore = true;
+        ledger.invalidate(item -> item == a, true);
+        assertTrue(a.hidden);
+        assertTrue(ledger.owns(a));
+        assertEquals(1, ledger.drain(VisibilityLedger.Change.RESTORE_FAILED));
+
+        a.refuseRestore = false;
+        ledger.reconcile(Set.of());
+        assertFalse(a.hidden);
+        assertFalse(ledger.owns(a));
     }
 }

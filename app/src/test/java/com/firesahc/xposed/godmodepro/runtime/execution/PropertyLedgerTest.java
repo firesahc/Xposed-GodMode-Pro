@@ -15,14 +15,23 @@ public class PropertyLedgerTest {
     private final Object view = new Object();
     private final Map<Key, Object> host = new EnumMap<>(Key.class);
     private Key refused;
+    private Key throwAfterWrite;
+    private Key failReads;
+    private int failedReads;
+    private boolean failAfterWrite;
     private final PropertyLedger<Object> ledger = new PropertyLedger<>(new PropertyLedger.Access<>() {
-        public Object read(Object v, Key key) { return host.get(key); }
+        public Object read(Object v, Key key) {
+            if (key == failReads && failedReads > 0) { failedReads--; throw new IllegalStateException("read failed"); }
+            return host.get(key);
+        }
         public Object resolve(Object v, Key key, Object baseline, Object request) {
             return key == Key.X ? (Object) ((int) baseline + (int) request) : request;
         }
         public void write(Object v, Key key, Object value) {
             if (key == refused) throw new IllegalArgumentException();
             host.put(key, value);
+            if (failAfterWrite && key == failReads) { failedReads = 2; failAfterWrite = false; }
+            if (key == throwAfterWrite) throw new IllegalStateException("write failed after mutation");
         }
     });
 
@@ -52,6 +61,40 @@ public class PropertyLedgerTest {
         assertEquals(1f, host.get(Key.ALPHA));
         host.put(Key.ALPHA, 0.2f);
         ledger.reconcile(Map.of());
+        assertEquals(0.2f, host.get(Key.ALPHA));
+    }
+
+    @Test public void setterThatMutatesThenThrowsIsStillRolledBack() {
+        host.put(Key.ALPHA, 1f);
+        throwAfterWrite = Key.ALPHA;
+        ledger.reconcile(Map.of(view, Map.of(Key.ALPHA, 0.5f)));
+        assertEquals(1f, host.get(Key.ALPHA));
+        assertFalse(ledger.owns(view, Map.of(Key.ALPHA, 0.5f)));
+    }
+
+    @Test public void unreadablePostWriteRetainsRecoveryUntilValueCanBeChecked() {
+        host.put(Key.ALPHA, 1f);
+        failReads = Key.ALPHA;
+        failAfterWrite = true; // post-write observation and immediate rollback check
+        ledger.reconcile(Map.of(view, Map.of(Key.ALPHA, 0.5f)));
+        assertEquals(0.5f, host.get(Key.ALPHA));
+        ledger.reconcile(Map.of());
+        assertEquals(1f, host.get(Key.ALPHA));
+    }
+
+    @Test public void invalidateKeepsFailedRestoreForRetryWithoutOverwritingHostChange() {
+        host.put(Key.ALPHA, 1f);
+        ledger.reconcile(Map.of(view, Map.of(Key.ALPHA, 0.5f)));
+        refused = Key.ALPHA;
+        ledger.invalidate(v -> true);
+        assertEquals(0.5f, host.get(Key.ALPHA));
+        refused = null;
+        ledger.reconcile(Map.of());
+        assertEquals(1f, host.get(Key.ALPHA));
+
+        ledger.reconcile(Map.of(view, Map.of(Key.ALPHA, 0.5f)));
+        host.put(Key.ALPHA, 0.2f);
+        ledger.invalidate(v -> true);
         assertEquals(0.2f, host.get(Key.ALPHA));
     }
 
