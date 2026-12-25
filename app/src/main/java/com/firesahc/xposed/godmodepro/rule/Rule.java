@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
-/** Schema 2. Null conditions are omitted. Runtime observations never belong in a rule. */
+/** Null conditions are omitted. Runtime observations never belong in a rule. */
 public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
     enum Kind { ACTIVITY, DIALOG, POPUP }
     enum Mode { EXACT, CONTAINS, PREFIX, SUFFIX }
@@ -19,6 +19,11 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
 
     default boolean closesWindow() { return this instanceof WindowRule; }
 
+    default String operationLabel() {
+        if (this instanceof WindowRule) return "关闭窗口";
+        return ((ElementRule) this).operation().label();
+    }
+
     default String label() {
         if (this instanceof WindowRule && window().title() != null && window().contains() == null)
             return "关闭 · " + window().title().value();
@@ -27,7 +32,10 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
                 : s.description() != null ? s.description().value()
                 : s.resource() != null ? s.resource().substring(s.resource().lastIndexOf('/') + 1)
                 : s.viewClass() != null ? s.viewClass() : "元素";
-        if (this instanceof ElementRule e) return (e.cardinality() == Cardinality.ALL ? "屏蔽全部 · " : "屏蔽 · ") + name;
+        if (this instanceof ElementRule e) {
+            String verb = e.operation() instanceof Remove ? "移除" : "修改";
+            return verb + (e.cardinality() == Cardinality.ALL ? "全部 · " : " · ") + name;
+        }
         return "关闭 · " + (window().title() == null ? "" : window().title().value() + " · ") + name;
     }
 
@@ -93,25 +101,87 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
         }
     }
 
-    /** A null item scope means the entire window. The only element action is HIDE. */
-    record ElementRule(String id, String packageName, WindowSelector window, ItemScope item,
-                       ElementSelector element, Cardinality cardinality, Target target) implements Rule {
-        public ElementRule {
-            validate(id, packageName, window);
-            require(element != null && cardinality != null && target != null);
+    /** A null item scope means the entire window. Target resolves the node before any operation. */
+    record ElementTargetSelector(WindowSelector window, ItemScope item, ElementSelector element,
+                                 Cardinality cardinality, Target target) {
+        public ElementTargetSelector {
+            require(window != null && element != null && cardinality != null && target != null);
             require(item != null || target == Target.ELEMENT);
         }
     }
 
+    sealed interface ElementOperation permits Remove, Modify {
+        String label();
+    }
+
+    /** Keep the layout slot with INVISIBLE, or collapse it with GONE. */
+    record Remove(boolean invisible) implements ElementOperation {
+        @Override public String label() { return invisible ? "移除元素（保留占位）" : "移除元素"; }
+    }
+
+    /** A sparse patch. Layout values are px, text size is sp. Empty text explicitly clears the text. */
+    record Modify(Integer width, Integer height, Float alpha, Float textSize,
+                  Integer xOffset, Integer yOffset, String text, String image) implements ElementOperation {
+        public Modify {
+            require(width != null || height != null || alpha != null || textSize != null
+                    || xOffset != null || yOffset != null || text != null || image != null);
+            require(width == null || width >= 0 && width <= 8192);
+            require(height == null || height >= 0 && height <= 8192);
+            require(alpha == null || alpha >= 0f && alpha <= 1f);
+            if (alpha != null && alpha == 0f) alpha = 0f; // canonicalize negative zero
+            require(textSize == null || textSize > 0f && textSize <= 512f);
+            require(xOffset == null || xOffset >= -8192 && xOffset <= 8192);
+            require(yOffset == null || yOffset >= -8192 && yOffset <= 8192);
+            require(text == null || text.length() <= 512);
+            if (image != null) RuleImage.validate(image);
+        }
+
+        @Override public String label() {
+            List<String> properties = new ArrayList<>();
+            if (width != null) properties.add("宽度");
+            if (height != null) properties.add("高度");
+            if (alpha != null) properties.add("透明度");
+            if (textSize != null) properties.add("字号");
+            if (xOffset != null || yOffset != null) properties.add("位置");
+            if (text != null) properties.add("文本");
+            if (image != null) properties.add("图片");
+            return "修改元素 · " + String.join("、", properties);
+        }
+    }
+
+    record ElementRule(String id, String packageName, ElementTargetSelector selector,
+                       ElementOperation operation) implements Rule {
+        public ElementRule {
+            require(selector != null && operation != null);
+            validate(id, packageName, selector.window());
+        }
+
+        public ElementRule(String id, String packageName, WindowSelector window, ItemScope item,
+                           ElementSelector element, Cardinality cardinality, Target target) {
+            this(id, packageName, new ElementTargetSelector(window, item, element, cardinality, target),
+                    new Remove(false));
+        }
+
+        @Override public WindowSelector window() { return selector.window(); }
+        public ItemScope item() { return selector.item(); }
+        public ElementSelector element() { return selector.element(); }
+        public Cardinality cardinality() { return selector.cardinality(); }
+        public Target target() { return selector.target(); }
+
+        public ElementRule withOperation(ElementOperation next) {
+            return new ElementRule(id, packageName, selector, next);
+        }
+    }
+
     /** Rule identity is deliberately excluded from semantic duplicate detection. */
-    record Behavior(String packageName, WindowSelector window, ItemScope item,
-                    ElementSelector element, Cardinality cardinality, Target target) {}
+    record Behavior(String packageName, WindowSelector window, ElementTargetSelector selector,
+                    ElementOperation operation) {}
 
     default Behavior behaviorKey() {
         if (this instanceof ElementRule r) {
-            return new Behavior(r.packageName, r.window, r.item, r.element, r.cardinality, r.target);
+            return new Behavior(r.packageName(), r.window(), r.selector(), r.operation());
         }
-        return new Behavior(packageName(), window(), null, null, null, null);
+        return new Behavior(packageName(), window(), null, null);
     }
 
     default boolean sameBehavior(Rule other) {

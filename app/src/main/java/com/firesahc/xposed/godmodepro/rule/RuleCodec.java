@@ -14,13 +14,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Schema 2 uses unpadded Base64url. Enum names are wire identifiers, never ordinals. */
+/** Schema 3 uses unpadded Base64url. Enum names are wire identifiers, never ordinals. */
 public final class RuleCodec {
-    public static final int SCHEMA = 2;
+    public static final int SCHEMA = 3;
     public static final int MAX_LENGTH = 8192;
     public static final int MAX_SNAPSHOT_LENGTH = 64_000;
     private static final int WINDOW_DISMISS = 1;
-    private static final int ELEMENT_HIDE = 2;
+    private static final int ELEMENT_REMOVE = 2;
+    private static final int ELEMENT_MODIFY = 3;
 
     private RuleCodec() {}
 
@@ -89,7 +90,7 @@ public final class RuleCodec {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(bytes);
             out.writeByte(SCHEMA);
-            out.writeByte(rule instanceof WindowRule ? WINDOW_DISMISS : ELEMENT_HIDE);
+            out.writeByte(action(rule));
             out.writeUTF(rule.id());
             out.writeUTF(rule.packageName());
             WindowSelector window = rule.window();
@@ -112,6 +113,7 @@ public final class RuleCodec {
                 writeElement(out, element.element());
                 out.writeUTF(element.cardinality().name());
                 out.writeUTF(element.target().name());
+                writeOperation(out, element.operation());
             }
             String row = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes.toByteArray());
             checkLength(row);
@@ -135,11 +137,12 @@ public final class RuleCodec {
             Rule rule;
             if (action == WINDOW_DISMISS) {
                 rule = new WindowRule(id, pkg, window);
-            } else if (action == ELEMENT_HIDE) {
+            } else if (action == ELEMENT_REMOVE || action == ELEMENT_MODIFY) {
                 ItemScope item = in.readBoolean() ? new ItemScope(readElement(in), readString(in),
                         in.readBoolean() ? in.readInt() : null) : null;
-                rule = new ElementRule(id, pkg, window, item, readElement(in),
+                ElementTargetSelector selector = new ElementTargetSelector(window, item, readElement(in),
                         Cardinality.valueOf(in.readUTF()), Target.valueOf(in.readUTF()));
+                rule = new ElementRule(id, pkg, selector, readOperation(in, action));
             } else {
                 throw new Failure(Reason.MALFORMED);
             }
@@ -151,6 +154,56 @@ public final class RuleCodec {
         } catch (IOException | IllegalArgumentException failure) {
             throw new Failure(Reason.MALFORMED, failure);
         }
+    }
+
+    private static int action(Rule rule) {
+        if (rule instanceof WindowRule) return WINDOW_DISMISS;
+        ElementOperation operation = ((ElementRule) rule).operation();
+        if (operation instanceof Remove) return ELEMENT_REMOVE;
+        if (operation instanceof Modify) return ELEMENT_MODIFY;
+        throw new Failure(Reason.MALFORMED);
+    }
+
+    private static void writeOperation(DataOutputStream out, ElementOperation operation) throws IOException {
+        if (operation instanceof Remove remove) {
+            out.writeBoolean(remove.invisible());
+        } else if (operation instanceof Modify modify) {
+            writeInteger(out, modify.width());
+            writeInteger(out, modify.height());
+            writeFloat(out, modify.alpha());
+            writeFloat(out, modify.textSize());
+            writeInteger(out, modify.xOffset());
+            writeInteger(out, modify.yOffset());
+            writeString(out, modify.text());
+            writeString(out, modify.image());
+        }
+    }
+
+    private static ElementOperation readOperation(DataInputStream in, int action) throws IOException {
+        if (action == ELEMENT_REMOVE) return new Remove(in.readBoolean());
+        if (action == ELEMENT_MODIFY) {
+            return new Modify(readInteger(in), readInteger(in), readFloat(in), readFloat(in),
+                    readInteger(in), readInteger(in), readString(in), readString(in));
+        }
+        throw new Failure(Reason.MALFORMED);
+    }
+
+    private static void writeInteger(DataOutputStream out, Integer value) throws IOException {
+        out.writeBoolean(value != null);
+        if (value != null) out.writeInt(value);
+    }
+
+    private static Integer readInteger(DataInputStream in) throws IOException {
+        return in.readBoolean() ? in.readInt() : null;
+    }
+
+    private static void writeFloat(DataOutputStream out, Float value) throws IOException {
+        out.writeBoolean(value != null);
+        if (value != null) out.writeFloat(value);
+    }
+
+    private static Float readFloat(DataInputStream in) throws IOException {
+        return in.readBoolean() ? in.readFloat() : null;
     }
 
     private static void writeString(DataOutputStream out, String value) throws IOException {

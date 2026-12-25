@@ -132,7 +132,7 @@ public final class RuleStorageService extends Service {
 
     static final class Store extends SQLiteOpenHelper {
         private Store(Context context) {
-            super(context, "rules-v2.db", null, 1, db -> {
+            super(context, "rules-v" + RuleCodec.SCHEMA + ".db", null, 1, db -> {
                 // Do not let the default corruption handler erase rules and return a blank database.
                 throw new IllegalStateException("Rule database is corrupt");
             });

@@ -23,6 +23,8 @@ public class RuleCodecTest {
             List.of(0, 65535), "FrameLayout");
     private static final ItemScope ITEM = new ItemScope(
             new ElementSelector(null, PKG + ":id/list", null, null, null, null), null, 0);
+    private static final String PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
+            + "AAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==";
 
     private static String id(int index) { return new UUID(0, index).toString(); }
 
@@ -55,6 +57,31 @@ public class RuleCodecTest {
         rejects(Reason.WRONG_PACKAGE, () -> decodeSnapshot("other", List.of(unique)));
     }
 
+    @Test public void operationsShareSelectorButAffectBehaviorAndRoundTrip() {
+        var collapse = new ElementRule(id(1), PKG, DIALOG, ITEM, LABEL, Cardinality.ALL, Target.ELEMENT);
+        var reserve = new ElementRule(id(2), PKG, collapse.selector(), new Remove(true));
+        var patch = new Modify(0, 8192, 0.25f, 14.5f, -2, 0, " 新标题 🛰 ", PNG);
+        var modify = new ElementRule(id(3), PKG, collapse.selector(), patch);
+        var clear = new ElementRule(id(4), PKG, collapse.selector(),
+                new Modify(null, null, null, null, null, null, "", null));
+        assertEquals(new Remove(false), collapse.operation());
+        assertTrue(collapse.withOperation(patch).sameBehavior(modify));
+        assertFalse(modify.operationLabel().contains(PNG));
+        assertTrue(modify.operationLabel().contains("图片"));
+        List<Rule> rules = List.of(collapse, reserve, modify, clear);
+        assertEquals(rules, decodeSnapshot(PKG, rules.stream().map(RuleCodec::encode).toList()));
+        rejects(Reason.DUPLICATE_BEHAVIOR, () -> decodeSnapshot(PKG,
+                List.of(encode(collapse.withOperation(patch)), encode(modify))));
+    }
+
+    @Test public void rejectsMalformedImageHeadersTruncationAndUnboundedPayloads() {
+        for (String value : List.of("", "!?", "A".repeat(4100), PNG.substring(0, 44),
+                PNG.replace("AAAAEAAAAB", "AAAEAAAAAB"), PNG.replace("pfZF", "aaaa"))) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> new Modify(null, null, null, null, null, null, null, value));
+        }
+    }
+
     @Test public void onlySuccessfulEmptyReadProducesEmptySnapshot() {
         assertEquals(List.of(), readSnapshot(PKG, List::of));
         rejects(Reason.READ_FAILED, () -> readSnapshot(PKG, () -> null));
@@ -73,10 +100,12 @@ public class RuleCodecTest {
         rejects(Reason.MALFORMED, () -> decode(valid + "="));
         byte[] bytes = Base64.getUrlDecoder().decode(valid);
         Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
-        assertEquals(2, bytes[0]);
-        bytes[0] = 3;
-        rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
+        assertEquals(3, bytes[0]);
         bytes[0] = 2;
+        rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
+        bytes[0] = 4;
+        rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
+        bytes[0] = SCHEMA;
         bytes[1] = 99;
         rejects(Reason.MALFORMED, () -> decode(encoder.encodeToString(bytes)));
         bytes[1] = 1;

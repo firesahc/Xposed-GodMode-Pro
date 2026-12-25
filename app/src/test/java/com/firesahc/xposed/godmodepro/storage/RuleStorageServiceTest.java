@@ -87,6 +87,22 @@ public class RuleStorageServiceTest {
                 new Request("another.app", null, null, null).apply(rules, null)).reason());
     }
 
+    @Test public void undoModificationKeepsRemovalWithSameSelector() {
+        var button = new ElementRule(uuid(), APP, dialog("A").window(), null,
+                new ElementSelector("Button", APP + ":id/open", null, null, null, null),
+                Cardinality.UNIQUE, Target.ELEMENT);
+        var patch = new Modify(null, null, 0.5f, null, null, null, null, null);
+        var modify = new ElementRule(uuid(), APP, button.selector(), patch);
+        add(button).apply(rules, null);
+        add(modify).apply(rules, null);
+        var duplicate = new ElementRule(uuid(), APP, button.selector(), patch);
+        assertEquals(RuleCodec.Reason.DUPLICATE_BEHAVIOR, assertThrows(RuleCodec.Failure.class,
+                () -> add(duplicate).apply(rules, null)).reason());
+        assertEquals(List.of(encode(button), encode(modify)), rules);
+        new Request(APP, uuid(), null, modify.id()).apply(rules, null);
+        assertEquals(List.of(encode(button)), rules);
+    }
+
     @Test public void legacyRowsAndFutureCapabilitiesCannotBePublishedOrMutated() {
         var first = dialog("A");
         add(first).apply(rules, null);
