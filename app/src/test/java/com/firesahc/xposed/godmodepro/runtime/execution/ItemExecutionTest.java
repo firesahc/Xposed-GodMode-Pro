@@ -56,6 +56,7 @@ public class ItemExecutionTest {
     @Test public void releaseRejectsItemRulesEvenInLabPackage() {
         assumeTrue(!BuildConfig.DEBUG);
         ElementRule rule = rule(Cardinality.ALL, Target.ITEM_ROOT);
+        assertThrows(IllegalArgumentException.class, () -> ReferenceMatcher.locate(PKG, rule.selector(), page(ROOT)));
         assertThrows(IllegalArgumentException.class, () -> new RuleIndex(PKG, List.of(RuleCodec.encode(rule))));
         assertThrows(IllegalArgumentException.class, () -> new RuleIndex(PKG, List.of()).evaluate(page(ROOT), rule));
     }

@@ -77,6 +77,18 @@ public class IndexedMatcherTest {
                 new IndexedMatcher(snapshot).matchElement(target));
     }
 
+    @Test public void authoringRequiresWindowEvidenceAndACompleteSnapshot() {
+        var rule = hide(BANNER, ACTION, UNIQUE);
+        var matching = page(ROOT, LABEL, FIRST);
+        assertEquals(new IndexedMatcher(matching).evaluate(rule).summary(),
+                ReferenceMatcher.locate(PKG, rule.selector(), matching));
+        assertEquals(List.of(), ReferenceMatcher.locate(PKG, rule.selector(), page(ROOT, FIRST)).targets());
+        var incomplete = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", matching.nodes(), false);
+        assertEquals(INCOMPLETE, ReferenceMatcher.evaluate(rule, incomplete).window());
+        assertEquals(ReferenceMatcher.evaluate(rule, incomplete).summary(),
+                ReferenceMatcher.locate(PKG, rule.selector(), incomplete));
+    }
+
     @Test public void unknownResourcesRemainPossibleUnlessAnotherPredicateExcludesThem() {
         Node unknown = node(4, null, "未知", "打开");
         WindowSnapshot page = page(ROOT, unknown, FIRST);

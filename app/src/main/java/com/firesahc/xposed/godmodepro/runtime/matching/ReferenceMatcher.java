@@ -1,5 +1,6 @@
 package com.firesahc.xposed.godmodepro.runtime.matching;
 
+import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.rule.Rule.*;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot;
@@ -62,11 +63,19 @@ public final class ReferenceMatcher {
     }
 
     static Result evaluate(Rule rule, WindowSnapshot snapshot, ResourceIndex index) {
-        Status window = matchWindow(rule, snapshot, index);
+        Status window = matchWindow(rule.packageName(), rule.window(), rule instanceof WindowRule, snapshot, index);
         if (window != Status.MATCHED || !(rule instanceof ElementRule targetRule)) {
             return new Result(window, List.of());
         }
         return new Result(window, matchElement(targetRule.selector(), snapshot.nodes(), index));
+    }
+
+    /** Authoring runs the same admission and scope checks before an operation has been chosen. */
+    public static Summary locate(String packageName, ElementTargetSelector selector, WindowSnapshot snapshot) {
+        ActiveRules.validate(packageName, selector);
+        Status window = matchWindow(packageName, selector.window(), false, snapshot, null);
+        if (window != Status.MATCHED) return new Result(window, List.of()).summary();
+        return matchElement(selector, snapshot);
     }
 
     /** Locate targets using only the element selector after the caller validates window scope. */
@@ -87,10 +96,10 @@ public final class ReferenceMatcher {
         return matchItems(nodes, element, index);
     }
 
-    private static Status matchWindow(Rule rule, WindowSnapshot snapshot, ResourceIndex index) {
-        WindowSelector window = rule.window();
+    private static Status matchWindow(String packageName, WindowSelector window, boolean closing,
+                                      WindowSnapshot snapshot, ResourceIndex index) {
         if (snapshot.kind() == null) return Status.UNAVAILABLE;
-        if (!rule.packageName().equals(snapshot.packageName()) || window.kind() != snapshot.kind()) {
+        if (!packageName.equals(snapshot.packageName()) || window.kind() != snapshot.kind()) {
             return Status.NOT_MATCHED;
         }
         Status status = and(same(window.host(), snapshot.host()), same(window.owner(), snapshot.owner()));
@@ -98,7 +107,7 @@ public final class ReferenceMatcher {
         status = and(status, text(window.detail(), snapshot.detail()));
         if (status == Status.NOT_MATCHED) return status;
         if (!snapshot.complete()) return Status.INCOMPLETE;
-        if (rule instanceof WindowRule) {
+        if (closing) {
             // An explicitly absent title permits menu evidence. An unreadable one may be loading.
             String title = snapshot.title();
             if (title == null) return Status.INCOMPLETE;

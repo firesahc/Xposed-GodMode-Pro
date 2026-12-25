@@ -25,18 +25,29 @@ public final class ActiveRules {
 
     public static Rule validate(Rule rule) {
         WindowSelector w = rule.window();
+        if (rule instanceof ElementRule r) validate(r.packageName(), r.selector());
+        else {
+            validateWindow(w);
+            if (w.contains() != null
+                    && (placeholder(w.contains().text()) || placeholder(w.contains().description()))) {
+                throw new IllegalArgumentException("Loading content cannot identify a window");
+            }
+        }
+        return rule;
+    }
+
+    public static void validate(String packageName, ElementTargetSelector selector) {
+        validateWindow(selector.window());
+        if (selector.item() != null && !itemLab(packageName)) {
+            throw new IllegalArgumentException("Unsupported element conditions");
+        }
+    }
+
+    private static void validateWindow(WindowSelector w) {
         if (!exact(w.title()) || w.detail() != null
                 || (w.title() != null && Rule.placeholder(w.title().value()))) {
             throw new IllegalArgumentException("Unsupported window conditions");
         }
-        if (rule instanceof ElementRule r && r.item() != null && !itemLab(r.packageName())) {
-            throw new IllegalArgumentException("Unsupported element conditions");
-        }
-        if (rule instanceof WindowRule && w.contains() != null
-                && (placeholder(w.contains().text()) || placeholder(w.contains().description()))) {
-            throw new IllegalArgumentException("Loading content cannot identify a window");
-        }
-        return rule;
     }
 
     private static boolean placeholder(TextCondition condition) {
