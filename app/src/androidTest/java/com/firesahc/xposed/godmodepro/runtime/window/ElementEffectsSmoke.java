@@ -53,13 +53,13 @@ public final class ElementEffectsSmoke {
 
     private boolean preview(View view, ElementOperation operation) {
         var plan = new RuleIndex.Plan(false, Map.of(), Set.of(), List.of(1), 1, 0);
-        return effects.reconcile(plan, i -> view, Set.of(view), v -> true, 0, null, operation)
+        return effects.reconcile(plan, i -> view, Set.of(view), v -> true, 0, null, operation, "preview")
                 .previewApplied();
     }
 
     private void cancel() {
         var empty = new RuleIndex.Plan(false, Map.of(), Set.of(), List.of(), 0, 0);
-        effects.reconcile(empty, i -> null, null, v -> true, 1, null, null);
+        effects.reconcile(empty, i -> null, null, v -> true, 1, null, null, "");
     }
 
     private void textAndLayout(Context context) {

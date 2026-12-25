@@ -59,19 +59,13 @@ public final class WindowEffects<T> {
         return properties == null || properties.owns(view, fields(operation));
     }
 
-    private void apply(List<Held<T>> formal, Set<T> preview, ElementOperation temporary) {
+    private void apply(List<Held<T>> formal) {
         Map<T, Boolean> modes = new IdentityHashMap<>();
         Map<T, Map<Key, Object>> desired = new IdentityHashMap<>();
         for (var h : formal) {
             if (h.operation instanceof Remove remove)
                 modes.merge(h.view, remove.invisible(), (a, b) -> a && b);
             else desired.computeIfAbsent(h.view, v -> new EnumMap<>(Key.class)).putAll(fields(h.operation));
-        }
-        if (preview != null) {
-            for (T view : preview) {
-                if (temporary instanceof Remove remove) modes.merge(view, remove.invisible(), (a, b) -> a && b);
-                else desired.computeIfAbsent(view, v -> new EnumMap<>(Key.class)).putAll(fields(temporary));
-            }
         }
         Set<T> invisible = Collections.newSetFromMap(new IdentityHashMap<>());
         modes.forEach((view, mode) -> { if (mode) invisible.add(view); });
@@ -87,11 +81,12 @@ public final class WindowEffects<T> {
 
     Outcome reconcile(RuleIndex.Plan plan, IntFunction<T> viewAt, Set<T> expected,
                       Predicate<T> attached, long now) {
-        return reconcile(plan, viewAt, expected, attached, now, null, DEFAULT);
+        return reconcile(plan, viewAt, expected, attached, now, null, DEFAULT, "");
     }
 
     public Outcome reconcile(RuleIndex.Plan plan, IntFunction<T> viewAt, Set<T> expected,
-                             Predicate<T> attached, long now, RuleIndex rules, ElementOperation temporary) {
+                             Predicate<T> attached, long now, RuleIndex rules, ElementOperation temporary,
+                             String previewId) {
         long deadline = Long.MAX_VALUE;
         List<Held<T>> next = new ArrayList<>();
         for (Held<T> previous : held) {
@@ -118,9 +113,16 @@ public final class WindowEffects<T> {
             for (int index : plan.previewTargets()) actual.add(viewAt.apply(index));
             preview = actual.size() == expected.size() && actual.containsAll(expected);
         }
-        apply(next, preview ? expected : null, temporary);
+        if (preview) {
+            // Evaluate the candidate with its persisted priority. A losing field cannot
+            // be previewed as a success and then silently disappear after publication.
+            var combined = new ArrayList<>(next);
+            for (T view : expected) combined.add(new Held<>(previewId, view, temporary, new ObservationRetry()));
+            combined.sort(Comparator.comparing(Held::ruleId));
+            apply(combined);
+        } else apply(next);
         if (preview && expected.stream().anyMatch(view -> !applied(view, temporary))) {
-            apply(next, null, null);
+            apply(next);
             preview = false;
         }
         held.clear();

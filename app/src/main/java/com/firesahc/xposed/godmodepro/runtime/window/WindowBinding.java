@@ -221,7 +221,8 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         main.removeCallbacks(retry);
         WindowEffects.Outcome result = effects.reconcile(plan, index -> tree.view(index), selected,
                 view -> view.isAttachedToWindow() && view.getRootView() == session.root(),
-                SystemClock.uptimeMillis(), rules, previewRule == null ? null : previewRule.operation());
+                SystemClock.uptimeMillis(), rules, previewRule == null ? null : previewRule.operation(),
+                previewRule == null ? "" : previewRule.id());
         diagnostics.effects(visibility, false);
         if (result.deadline() != Long.MAX_VALUE) main.postAtTime(retry, result.deadline());
         previewApplied = result.previewApplied();
