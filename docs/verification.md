@@ -1,5 +1,18 @@
 # GodMode Pro 验证记录
 
+## 工具栏互斥操作与直接选图
+
+在 `godmode-pro@080cbb91` 执行 `python -B scripts/verify.py` 通过。Python 检查 4 + 7 项通过。Debug JVM 共 192 项，191 项通过，0 失败，0 错误，1 项仅适用 Release 的用例跳过。使用 Release javac 类与 Debug 测试类单独运行 `ItemExecutionTest.releaseRejectsItemRulesEvenInLabPackage`，1 项通过且无跳过，含选择器准入检查。主应用 Lint 0 错误、13 条警告，独立宿主无问题。开发版 `6.13.1-dev-20261225.1833` 的 Debug、未签名 Release、应用 AndroidTest、宿主和宿主 AndroidTest 五个 APK 均通过校验。
+
+| 场景 | 现有证据 | 设备仍需验证 |
+| --- | --- | --- |
+| 定位与空操作 | RuleCaptureTest、IndexedMatcherTest 检查跨包、窗口证据、未完整观察、空会话和预览要求 | 新选区两项均空，命中数正常。调整条件与范围后选择移除，再切换修改、清除操作、切换元素，逐次核对按钮和高亮 |
+| 表单与反馈 | EditorFeedbackTest 覆盖未选择提示与修改预览。EditorOperationSmoke 已编译 | 运行 `--smoke`。检查输入 0、清空文字、取消切换、提交拒绝、主题重建与收起恢复 |
+| 图片 | ElementEffectsSmoke 增加 PNG 尺寸、透明度、损坏文件检查，已编译 | 从 ImageView 选择图片、更换、取消、移除，检查组合属性预览、保存、重启和旧规则详情 |
+| 选图返回 | EditorCommandsTest 检查会话失效、重复、迟到和取消回调 | 注入宿主分别立即返回、超过 8 秒返回、超过 3 分钟、替换控件、换绑、切换进程、撤权、锁屏和退出工具栏。确认只在原实例复验成功后自动回填，手动载入仍须应用及预览 |
+
+本机未发现 ADB 设备或 AVD，未执行 AndroidTest、实际系统选图和注入联调，未运行托管 CI。以上结果对应合并后的代码状态。
+
 ## 第三版元素操作
 
 - 基线 7308e08f 与选项解耦 cec579af 的 Debug JVM 测试通过。01e9dccf 完整运行 `python -B scripts/verify.py`，五个 APK 通过校验，主应用 Lint 0 错误、13 条警告。181 个 Debug JVM 用例通过 180 个，唯一跳过的 releaseRejectsItemRulesEvenInLabPackage 用 Release javac 类单独调用通过。49479321 增加预览冲突对照后通过 Debug JVM 和 AndroidTest APK 构建。
