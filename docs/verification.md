@@ -1,5 +1,17 @@
 # GodMode Pro 验证记录
 
+## 包装应用识别（2026-12-26）
+
+在 `d96fcd61` 执行 `python -B scripts/verify.py` 通过。常规构建版本为 6.13.1-dev-20261226.1816（643）。Python 检查 11 项通过，Debug JVM 共 199 项，198 项通过，1 项 Release 专用用例跳过并使用 Release 类单独验证通过。主应用 Lint 0 错误、13 条警告。另用本地模拟回调验证普通应用、两种包装场景和宿主抛异常。
+
+在 Android 15 的 23049RAD8C 上，酷安 16.6.5 的包装 Application 在 onCreate 前后均报告空包名，基础上下文与实际 Application 报告正确包名。原版 6.13.1-dev-20261225.1354 在身份校验处提前返回。
+
+使用 `d96fcd61` 的 Debug 包 6.13.1-dev-20261226.1810 临时覆盖测试。为允许无损恢复原包，仅通过本地 Gradle 初始化脚本将测试包 versionCode 设为 638。保留原作用域与已运行的系统服务，未重启设备。
+
+- 冷启动测试宿主，观察到目标注册、窗口接入、快照应用和已有隐藏效果。冷启动酷安，主进程和推送进程均出现连接和诊断线程，系统记录两次注册，目标端记录 Activity 窗口接入与快照应用。
+- 从编辑通知打开工具栏，自动显示「酷安」和「页面 · MainActivity」。切换到测试宿主再返回，系统依次撤销旧授权并授予新目标。关闭工具栏后授权撤销。日志中另有 pipeline.drop 事件，本次未调查其原因。
+- 恢复后原 APK 的 SHA-256 和作用域与测试前一致。再次冷启动，原版酷安接入失败可复现。未向酷安写入规则。未核验手动选择、编辑预览、图片替换、保存撤销、旋转、多窗和设备重启后全链路。
+
 ## 工具栏互斥操作与直接选图
 
 在 `godmode-pro@080cbb91` 执行 `python -B scripts/verify.py` 通过。Python 检查 4 + 7 项通过。Debug JVM 共 192 项，191 项通过，0 失败，0 错误，1 项仅适用 Release 的用例跳过。使用 Release javac 类与 Debug 测试类单独运行 `ItemExecutionTest.releaseRejectsItemRulesEvenInLabPackage`，1 项通过且无跳过，含选择器准入检查。主应用 Lint 0 错误、13 条警告，独立宿主无问题。开发版 `6.13.1-dev-20261225.1833` 的 Debug、未签名 Release、应用 AndroidTest、宿主和宿主 AndroidTest 五个 APK 均通过校验。
