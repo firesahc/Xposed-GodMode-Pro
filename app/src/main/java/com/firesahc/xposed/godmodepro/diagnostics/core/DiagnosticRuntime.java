@@ -78,10 +78,23 @@ public final class DiagnosticRuntime {
         try { Log.e(TAG, message); } catch (Throwable ignored) { }
     }
 
+    static String fallbackLabel(DiagnosticEvent event) {
+        String name = event.code().wireName();
+        if (event.code() != DiagnosticCodes.Code.MODULE_INIT || event.role() != DiagnosticRole.TARGET
+                || event.errorCode() == null) return name;
+        // Direct sink callers can bypass the factory. Only expose validated startup labels.
+        try {
+            DiagnosticCodes.validate(event);
+            return name + " " + event.errorCode();
+        } catch (IllegalArgumentException invalid) {
+            return name;
+        }
+    }
+
     private static final class FallbackSink implements DiagnosticSink {
         @Override public boolean tryEmit(DiagnosticEvent event) {
             if (event != null && event.level().isAtLeast(DiagnosticLevel.WARN))
-                fallback(event.code().wireName(), null);
+                fallback(fallbackLabel(event), null);
             return false;
         }
 
