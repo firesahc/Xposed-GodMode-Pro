@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 
 final class TargetEntry extends ITarget.Stub {
     private final Application app;
+    private final String packageName;
     private final TargetDiagnosticClient diagnostics;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final WindowRuntime runtime;
@@ -52,20 +53,21 @@ final class TargetEntry extends ITarget.Stub {
         });
     };
 
-    static void start(Application app) {
-        TargetEntry entry = new TargetEntry(app);
+    static void start(Application app, String packageName) {
+        TargetEntry entry = new TargetEntry(app, packageName);
         WindowHooks.install(entry.runtime);
-        if (com.firesahc.xposed.godmodepro.rule.ActiveRules.itemLab(app.getPackageName()))
+        if (com.firesahc.xposed.godmodepro.rule.ActiveRules.itemLab(packageName))
             com.firesahc.xposed.godmodepro.platform.xposed.ListHooks.install(app.getClassLoader(), entry.runtime);
         entry.runtime.start();
         entry.connection.execute(() -> entry.connect(0));
     }
 
-    private TargetEntry(Application app) {
+    private TargetEntry(Application app, String packageName) {
         this.app = app;
-        diagnostics = new TargetDiagnosticClient(app.getPackageName());
+        this.packageName = packageName;
+        diagnostics = new TargetDiagnosticClient(packageName);
         DiagnosticRuntime.install(diagnostics);
-        runtime = new WindowRuntime(app);
+        runtime = new WindowRuntime(app, packageName);
         foreground = new ForegroundMonitor(app, runtime, this::report);
     }
 
@@ -74,7 +76,7 @@ final class TargetEntry extends ITarget.Stub {
         connection.execute(() -> {
             if (connected == null) return;
             try {
-                connected.reportFocus(app.getPackageName(), this, state.visible(), state.focused());
+                connected.reportFocus(packageName, this, state.visible(), state.focused());
             } catch (RemoteException | RuntimeException unavailable) {
                 // A manual-only authority has no focus transactions. Rule delivery is independent.
             }
@@ -84,7 +86,7 @@ final class TargetEntry extends ITarget.Stub {
     private void connect(int attempt) {
         try {
             IAuthority authority = Discovery.connect(app);
-            authority.registerTarget(app.getPackageName(), this);
+            authority.registerTarget(packageName, this);
             // Hold the proxy as long as its death recipient is needed.
             connected = authority;
             authority.asBinder().linkToDeath(() -> {
@@ -96,10 +98,10 @@ final class TargetEntry extends ITarget.Stub {
             main.post(foreground::reconnect);
             diagnostics.connect(authority, this);
             DiagnosticRuntime.emit(DiagnosticCodes.Code.TARGET_REGISTER, DiagnosticLevel.INFO,
-                    DiagnosticRole.TARGET, app.getPackageName(), b -> b.phase("target"));
+                    DiagnosticRole.TARGET, packageName, b -> b.phase("target"));
         } catch (Exception unavailable) {
             if (attempt == 0) DiagnosticRuntime.failure(DiagnosticCodes.Code.LINK_LOST,
-                    DiagnosticLevel.WARN, DiagnosticRole.TARGET, app.getPackageName(),
+                    DiagnosticLevel.WARN, DiagnosticRole.TARGET, packageName,
                     "AUTHORITY_UNAVAILABLE", unavailable);
             connection.schedule(() -> connect(attempt + 1), 1L << Math.min(6, attempt), TimeUnit.SECONDS);
         }
@@ -118,11 +120,11 @@ final class TargetEntry extends ITarget.Stub {
                 revision = version;
                 DiagnosticRuntime.revision(version);
                 DiagnosticRuntime.emit(DiagnosticCodes.Code.SNAPSHOT_APPLIED, DiagnosticLevel.INFO,
-                        DiagnosticRole.TARGET, app.getPackageName(), b -> b.revision(version)
+                        DiagnosticRole.TARGET, packageName, b -> b.revision(version)
                                 .count((long) rules.size()).outcome("applied"));
             } catch (RuntimeException failure) {
                 DiagnosticRuntime.failure(DiagnosticCodes.Code.SNAPSHOT_REJECTED, DiagnosticLevel.WARN,
-                        DiagnosticRole.TARGET, app.getPackageName(), "SNAPSHOT_IGNORED", failure);
+                        DiagnosticRole.TARGET, packageName, "SNAPSHOT_IGNORED", failure);
             }
         });
     }
@@ -137,7 +139,7 @@ final class TargetEntry extends ITarget.Stub {
         if (previous == null) return;
         try { previous.reset(); }
         catch (RuntimeException failure) { DiagnosticRuntime.failure(DiagnosticCodes.Code.EFFECT_RESTORE,
-                DiagnosticLevel.WARN, DiagnosticRole.TARGET, app.getPackageName(),
+                DiagnosticLevel.WARN, DiagnosticRole.TARGET, packageName,
                 "SELECTION_CLEAR_FAILED", failure); }
     }
 

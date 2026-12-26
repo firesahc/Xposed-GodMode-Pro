@@ -26,8 +26,8 @@ public final class WindowRuntime implements WindowRegistry.Events {
         if (listener != null) listener.run();
     };
 
-    public WindowRuntime(Application application) {
-        packageName = application.getPackageName();
+    public WindowRuntime(Application application, String packageName) {
+        this.packageName = packageName;
         rules = new RuleIndex(packageName, Collections.emptyList());
         registry = new WindowRegistry(application, this);
     }
