@@ -6,6 +6,7 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -60,10 +61,10 @@ public class RuleCodecTest {
     @Test public void operationsShareSelectorButAffectBehaviorAndRoundTrip() {
         var collapse = new ElementRule(id(1), PKG, DIALOG, ITEM, LABEL, Cardinality.ALL, Target.ELEMENT);
         var reserve = new ElementRule(id(2), PKG, collapse.selector(), new Remove(true));
-        var patch = new Modify(0, 8192, 0.25f, 14.5f, -2, 0, " 新标题 🛰 ", PNG);
+        var patch = new Modify(0, 8192, 0.25f, 14.5f, " 新标题 🛰 ", PNG);
         var modify = new ElementRule(id(3), PKG, collapse.selector(), patch);
         var clear = new ElementRule(id(4), PKG, collapse.selector(),
-                new Modify(null, null, null, null, null, null, "", null));
+                new Modify(null, null, null, null, "", null));
         assertEquals(new Remove(false), collapse.operation());
         assertTrue(collapse.withOperation(patch).sameBehavior(modify));
         assertFalse(modify.operationLabel().contains(PNG));
@@ -74,11 +75,22 @@ public class RuleCodecTest {
                 List.of(encode(collapse.withOperation(patch)), encode(modify))));
     }
 
+    @Test public void modifyEncodesExactlySixFields() {
+        var element = new ElementRule(id(1), PKG, DIALOG, ITEM, LABEL, Cardinality.ALL, Target.ELEMENT);
+        var widthOnly = element.withOperation(new Modify(42, null, null, null, null, null));
+        var decoder = Base64.getUrlDecoder();
+        byte[] row = decoder.decode(encode(widthOnly));
+        // The selector prefix is identical. Remove ends with one boolean.
+        int start = decoder.decode(encode(element)).length - 1;
+        assertArrayEquals(new byte[]{1, 0, 0, 0, 42, 0, 0, 0, 0, 0},
+                Arrays.copyOfRange(row, start, row.length));
+    }
+
     @Test public void rejectsMalformedImageHeadersTruncationAndUnboundedPayloads() {
         for (String value : List.of("", "!?", "A".repeat(4100), PNG.substring(0, 44),
                 PNG.replace("AAAAEAAAAB", "AAAEAAAAAB"), PNG.replace("pfZF", "aaaa"))) {
             assertThrows(IllegalArgumentException.class,
-                    () -> new Modify(null, null, null, null, null, null, null, value));
+                    () -> new Modify(null, null, null, null, null, value));
         }
     }
 
@@ -100,10 +112,10 @@ public class RuleCodecTest {
         rejects(Reason.MALFORMED, () -> decode(valid + "="));
         byte[] bytes = Base64.getUrlDecoder().decode(valid);
         Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
-        assertEquals(3, bytes[0]);
-        bytes[0] = 2;
+        assertEquals(4, bytes[0]);
+        bytes[0] = 3;
         rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
-        bytes[0] = 4;
+        bytes[0] = 5;
         rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
         bytes[0] = SCHEMA;
         bytes[1] = 99;

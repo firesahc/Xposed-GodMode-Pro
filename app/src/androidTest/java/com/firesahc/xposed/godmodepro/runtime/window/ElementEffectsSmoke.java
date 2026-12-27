@@ -70,7 +70,7 @@ public final class ElementEffectsSmoke {
         source.recycle();
         String png = ReplacementImageKt.importIcon(ImageDecoder.createSource(ByteBuffer.wrap(stream.toByteArray())));
         check(png != null, "import icon");
-        new Modify(null, null, null, null, null, null, null, png);
+        new Modify(null, null, null, null, null, png);
         byte[] bytes = Base64.getDecoder().decode(png);
         check(bytes.length <= 3072, "bounded PNG");
         Bitmap result = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
@@ -106,10 +106,10 @@ public final class ElementEffectsSmoke {
         var params = new ViewGroup.MarginLayoutParams(120, 48);
         params.setMargins(12, 9, 4, 5);
         text.setLayoutParams(params);
-        var patch = new Modify(90, 24, 0.25f, 22f, -2, 8, "preview", null);
+        var patch = new Modify(90, 24, 0.25f, 22f, "preview", null);
         check(preview(text, patch) && preview(text, patch), "preview accepted twice");
-        check(params.width == 90 && params.height == 24 && params.leftMargin == 10
-                && params.topMargin == 17, "layout changes do not accumulate");
+        check(params.width == 90 && params.height == 24 && params.leftMargin == 12
+                && params.topMargin == 9, "resizing preserves margins");
         check("preview".contentEquals(text.getText()) && text.getAlpha() == 0.25f, "text and alpha");
         float px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 22f,
                 text.getResources().getDisplayMetrics());
@@ -121,6 +121,10 @@ public final class ElementEffectsSmoke {
                 && params.topMargin == 9, "layout restored");
         check("original".contentEquals(text.getText()) && text.getTextSize() == originalSize
                 && text.getAlpha() == 0.75f, "text and alpha restored");
+        check(preview(text, new Modify(null, null, null, null, "", null))
+                && text.length() == 0, "empty text explicitly clears content");
+        cancel();
+        check("original".contentEquals(text.getText()), "cleared text restored");
         check(preview(text, patch), "second preview");
         text.setText("host changed");
         cancel();
@@ -134,7 +138,7 @@ public final class ElementEffectsSmoke {
         image.setImageDrawable(original);
         String png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
                 + "AAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==";
-        check(preview(image, new Modify(null, null, null, null, null, null, null, png)),
+        check(preview(image, new Modify(null, null, null, null, null, png)),
                 "image preview accepted");
         check(image.getDrawable() instanceof BitmapDrawable drawable
                 && drawable.getBitmap().getWidth() == 1, "image decoded");
@@ -146,7 +150,7 @@ public final class ElementEffectsSmoke {
         TextView text = new TextView(context);
         text.setText("host");
         text.setFilters(new InputFilter[]{(source, start, end, dest, dstart, dend) -> "host"});
-        var patch = new Modify(null, null, 0.25f, null, null, null, "blocked", null);
+        var patch = new Modify(null, null, 0.25f, null, "blocked", null);
         check(!preview(text, patch), "filtered write must reject preview");
         check(text.getAlpha() == 1f && "host".contentEquals(text.getText()),
                 "rejected preview releases successful writes");

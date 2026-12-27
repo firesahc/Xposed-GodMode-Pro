@@ -14,9 +14,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Schema 3 uses unpadded Base64url. Enum names are wire identifiers, never ordinals. */
+/** Schema 4 uses unpadded Base64url. Enum names are wire identifiers, never ordinals. */
 public final class RuleCodec {
-    public static final int SCHEMA = 3;
+    public static final int SCHEMA = 4;
     public static final int MAX_LENGTH = 8192;
     public static final int MAX_SNAPSHOT_LENGTH = 64_000;
     private static final int WINDOW_DISMISS = 1;
@@ -172,8 +172,6 @@ public final class RuleCodec {
             writeInteger(out, modify.height());
             writeFloat(out, modify.alpha());
             writeFloat(out, modify.textSize());
-            writeInteger(out, modify.xOffset());
-            writeInteger(out, modify.yOffset());
             writeString(out, modify.text());
             writeString(out, modify.image());
         }
@@ -183,7 +181,7 @@ public final class RuleCodec {
         if (action == ELEMENT_REMOVE) return new Remove(in.readBoolean());
         if (action == ELEMENT_MODIFY) {
             return new Modify(readInteger(in), readInteger(in), readFloat(in), readFloat(in),
-                    readInteger(in), readInteger(in), readString(in), readString(in));
+                    readString(in), readString(in));
         }
         throw new Failure(Reason.MALFORMED);
     }

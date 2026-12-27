@@ -45,8 +45,6 @@ public final class WindowEffects<T> {
         var result = new EnumMap<Key, Object>(Key.class);
         if (m.width() != null) result.put(Key.WIDTH, m.width());
         if (m.height() != null) result.put(Key.HEIGHT, m.height());
-        if (m.xOffset() != null) result.put(Key.X, m.xOffset());
-        if (m.yOffset() != null) result.put(Key.Y, m.yOffset());
         if (m.alpha() != null) result.put(Key.ALPHA, m.alpha());
         if (m.text() != null) result.put(Key.TEXT, m.text());
         if (m.textSize() != null) result.put(Key.SIZE, m.textSize());

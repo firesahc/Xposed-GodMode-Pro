@@ -52,24 +52,20 @@ public class RuleTest {
 
     @Test public void modifyRequiresBoundedNonEmptyPatch() {
         assertThrows(IllegalArgumentException.class,
-                () -> new Modify(null, null, null, null, null, null, null, null));
+                () -> new Modify(null, null, null, null, null, null));
         for (float invalid : new float[]{Float.NaN, Float.POSITIVE_INFINITY, -0.01f, 1.1f})
             assertThrows(IllegalArgumentException.class,
-                    () -> new Modify(null, null, invalid, null, null, null, null, null));
+                    () -> new Modify(null, null, invalid, null, null, null));
         for (float invalid : new float[]{Float.NaN, Float.NEGATIVE_INFINITY, 0f, 513f})
             assertThrows(IllegalArgumentException.class,
-                    () -> new Modify(null, null, null, invalid, null, null, null, null));
+                    () -> new Modify(null, null, null, invalid, null, null));
         assertThrows(IllegalArgumentException.class,
-                () -> new Modify(-1, null, null, null, null, null, null, null));
+                () -> new Modify(-1, null, null, null, null, null));
         assertThrows(IllegalArgumentException.class,
-                () -> new Modify(null, 8193, null, null, null, null, null, null));
+                () -> new Modify(null, 8193, null, null, null, null));
         assertThrows(IllegalArgumentException.class,
-                () -> new Modify(null, null, null, null, Integer.MIN_VALUE, null, null, null));
-        assertThrows(IllegalArgumentException.class,
-                () -> new Modify(null, null, null, null, null, 8193, null, null));
-        assertThrows(IllegalArgumentException.class,
-                () -> new Modify(null, null, null, null, null, null, "a".repeat(513), null));
-        assertEquals(Float.valueOf(0f), new Modify(0, 0, -0f, 512f, 8192, -8192, "", null).alpha());
+                () -> new Modify(null, null, null, null, "a".repeat(513), null));
+        assertEquals(Float.valueOf(0f), new Modify(0, 0, -0f, 512f, "", null).alpha());
     }
 
     @Test public void rejectEmptyAndInvalidConditionsAndFreezePath() {

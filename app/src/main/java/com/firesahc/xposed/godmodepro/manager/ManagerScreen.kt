@@ -211,8 +211,6 @@ private fun Details(entry: Entry, model: ManagerModel) {
             if (op is Rule.Modify) {
                 op.width()?.let { Preference(stringResource(R.string.op_width), it.toString()) }
                 op.height()?.let { Preference(stringResource(R.string.op_height), it.toString()) }
-                op.xOffset()?.let { Preference(stringResource(R.string.op_x), it.toString()) }
-                op.yOffset()?.let { Preference(stringResource(R.string.op_y), it.toString()) }
                 op.alpha()?.let { Preference(stringResource(R.string.op_alpha), it.toString()) }
                 op.textSize()?.let { Preference(stringResource(R.string.op_size), it.toString()) }
                 op.text()?.let { Preference(stringResource(if (it.isEmpty()) R.string.op_clear else R.string.element_text), it) }

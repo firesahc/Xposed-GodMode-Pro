@@ -10,8 +10,15 @@ public class OperationCommandTest {
     @Test public void preservesRemovalModesAndSparsePatches() {
         roundTrip(new Rule.Remove(true));
         roundTrip(new Rule.Remove(false));
-        roundTrip(new Rule.Modify(null, null, 0f, null, null, null, "", null));
-        roundTrip(new Rule.Modify(0, 8192, 1f, 13.25f, -24, 15, "中文:🥝\n标题", null));
+        roundTrip(new Rule.Modify(null, null, 0f, null, "", null));
+        roundTrip(new Rule.Modify(0, 8192, 1f, 13.25f, "中文:🥝\n标题", null));
+    }
+
+    @Test public void rejectsLegacyOffsetsEvenAlongsideValidChanges() {
+        for (String key : new String[]{"xOffset", "yOffset"}) {
+            String command = encode("{\"width\":42,\"" + key + "\":0}");
+            assertThrows(IllegalArgumentException.class, () -> OperationCommand.decode(command));
+        }
     }
 
     @Test public void invalidInputCannotAccidentallyBecomeRemoval() {

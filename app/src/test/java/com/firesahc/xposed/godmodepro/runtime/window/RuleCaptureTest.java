@@ -55,7 +55,7 @@ public class RuleCaptureTest {
 
     @Test public void locationIsIndependentOfOperationAndChecksWindowEvidence() {
         var page = panel(Kind.ACTIVITY, "", "VIP", "A", "B");
-        var patch = new Modify(null, null, 0.4f, null, null, null, "Custom", null);
+        var patch = new Modify(null, null, 0.4f, null, "Custom", null);
         var initial = RuleCapture.select(page, 2, -1, null);
         assertEquals("A", initial.selector().element().text().value());
         var all = new ElementSelectionOptions(null, null, false, false, true);
@@ -91,7 +91,7 @@ public class RuleCaptureTest {
         var single = new ElementSelectionOptions(null, null, false, false, false);
         var all = new ElementSelectionOptions(null, null, false, false, true);
         var item = new ElementSelectionOptions(null, null, false, false, false, true, false, false);
-        var modify = new Modify(null, null, null, null, null, null, "", null);
+        var modify = new Modify(null, null, null, null, "", null);
         assertFalse(EditSession.needsPreview(all, null));
         assertFalse(EditSession.needsPreview(item, null));
         assertTrue(EditSession.needsPreview(single, modify));

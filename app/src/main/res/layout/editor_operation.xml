@@ -18,14 +18,6 @@
                 android:importantForAutofill="no" android:id="@+id/heightPx"
                 android:hint="@string/op_height" android:inputType="number" android:maxLength="12"/>
         </LinearLayout>
-        <LinearLayout style="@style/ToolRow">
-            <EditText style="@style/ToolField" android:layout_width="0dp" android:layout_weight="1"
-                android:importantForAutofill="no" android:id="@+id/horizontal"
-                android:hint="@string/op_x" android:inputType="numberSigned" android:maxLength="12"/>
-            <EditText style="@style/ToolField" android:layout_width="0dp" android:layout_weight="1"
-                android:importantForAutofill="no" android:id="@+id/vertical"
-                android:hint="@string/op_y" android:inputType="numberSigned" android:maxLength="12"/>
-        </LinearLayout>
         <TextView style="@style/ToolSection" android:text="@string/op_appearance"/>
         <LinearLayout style="@style/ToolRow">
             <EditText style="@style/ToolField" android:layout_width="0dp" android:layout_weight="1"

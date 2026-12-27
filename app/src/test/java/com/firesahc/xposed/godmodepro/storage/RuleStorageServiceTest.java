@@ -91,7 +91,7 @@ public class RuleStorageServiceTest {
         var button = new ElementRule(uuid(), APP, dialog("A").window(), null,
                 new ElementSelector("Button", APP + ":id/open", null, null, null, null),
                 Cardinality.UNIQUE, Target.ELEMENT);
-        var patch = new Modify(null, null, 0.5f, null, null, null, null, null);
+        var patch = new Modify(null, null, 0.5f, null, null, null);
         var modify = new ElementRule(uuid(), APP, button.selector(), patch);
         add(button).apply(rules, null);
         add(modify).apply(rules, null);

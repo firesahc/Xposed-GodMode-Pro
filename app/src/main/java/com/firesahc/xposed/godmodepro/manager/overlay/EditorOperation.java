@@ -35,7 +35,7 @@ final class EditorOperation {
             try {
                 String text = ui.replacement.getText().toString();
                 var modification = new Rule.Modify(integer(ui.widthPx), integer(ui.heightPx),
-                        decimal(ui.opacity), decimal(ui.fontSize), integer(ui.horizontal), integer(ui.vertical),
+                        decimal(ui.opacity), decimal(ui.fontSize),
                         ui.clearText.isChecked() ? "" : text.isEmpty() ? null : text, image);
                 action = OperationCommand.encode(modification);
             } catch (IllegalArgumentException invalid) {
@@ -99,8 +99,6 @@ final class EditorOperation {
         set(ui.heightPx, m == null ? null : m.height());
         set(ui.opacity, m == null ? null : m.alpha());
         set(ui.fontSize, m == null ? null : m.textSize());
-        set(ui.horizontal, m == null ? null : m.xOffset());
-        set(ui.vertical, m == null ? null : m.yOffset());
         set(ui.replacement, m == null ? null : m.text());
         ui.clearText.setChecked(m != null && "".equals(m.text()));
         setImage(m == null ? null : m.image());

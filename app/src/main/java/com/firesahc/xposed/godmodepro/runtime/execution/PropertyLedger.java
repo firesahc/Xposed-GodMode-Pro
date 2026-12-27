@@ -9,10 +9,10 @@ import java.util.function.Predicate;
 
 /** Per binding, remember both the host baseline and the actual value after a successful write. */
 public final class PropertyLedger<T> {
-    public enum Key { WIDTH, HEIGHT, X, Y, ALPHA, CLICKABLE, TEXT, SIZE, IMAGE }
+    public enum Key { WIDTH, HEIGHT, ALPHA, CLICKABLE, TEXT, SIZE, IMAGE }
     public interface Access<T> {
         Object read(T view, Key key);
-        Object resolve(T view, Key key, Object baseline, Object request);
+        Object resolve(T view, Key key, Object request);
         void write(T view, Key key, Object value);
     }
     private record Entry(Object baseline, Object request, Object applied) {}
@@ -60,7 +60,7 @@ public final class PropertyLedger<T> {
                     }
                     if (previous != null && previous.request.equals(request)) return;
                     Object baseline = previous == null ? actual : previous.baseline;
-                    Object desired = access.resolve(view, key, baseline, request);
+                    Object desired = access.resolve(view, key, request);
                     if (!Objects.equals(actual, desired)) {
                         // Record the intended value before calling host code. A custom setter may
                         // mutate the property and then throw, leaving no successful return to log.

@@ -108,11 +108,9 @@
     <string name="op_appearance">外观</string>
     <string name="op_text_section">文字</string>
     <string name="modify_element">修改元素</string>
-    <string name="op_hint">仅填写要修改的属性。尺寸 0–8192 px，偏移 ±8192 px，字号大于 0 且不超过 512 sp。</string>
+    <string name="op_hint">仅填写要修改的属性。尺寸 0–8192 px，字号大于 0 且不超过 512 sp。</string>
     <string name="op_width">宽度 px</string>
     <string name="op_height">高度 px</string>
-    <string name="op_x">水平偏移 px</string>
-    <string name="op_y">垂直偏移 px</string>
     <string name="op_size">字号 sp</string>
     <string name="op_alpha">透明度 0–1</string>
     <string name="op_text">替换文字（最多 512 字）</string>

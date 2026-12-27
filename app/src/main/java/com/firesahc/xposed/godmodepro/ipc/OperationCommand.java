@@ -12,7 +12,7 @@ import java.util.Set;
 public final class OperationCommand {
     private static final String PREFIX = "op:modify:";
     private static final Set<String> KEYS = Set.of("width", "height", "alpha", "textSize",
-            "xOffset", "yOffset", "text", "image");
+            "text", "image");
 
     private OperationCommand() {}
 
@@ -22,7 +22,6 @@ public final class OperationCommand {
         try {
             JSONObject o = new JSONObject().put("width", m.width()).put("height", m.height())
                     .put("alpha", m.alpha()).put("textSize", m.textSize())
-                    .put("xOffset", m.xOffset()).put("yOffset", m.yOffset())
                     .put("text", m.text()).put("image", m.image());
             return PREFIX + Base64.getEncoder().encodeToString(o.toString().getBytes(StandardCharsets.UTF_8));
         } catch (JSONException invalid) {
@@ -43,8 +42,8 @@ public final class OperationCommand {
                 if (!KEYS.contains(key) || o.isNull(key)) throw new IllegalArgumentException("Invalid field");
             }
             return new Modify((Integer) o.opt("width"), (Integer) o.opt("height"),
-                    decimal(o, "alpha"), decimal(o, "textSize"), (Integer) o.opt("xOffset"),
-                    (Integer) o.opt("yOffset"), (String) o.opt("text"), (String) o.opt("image"));
+                    decimal(o, "alpha"), decimal(o, "textSize"),
+                    (String) o.opt("text"), (String) o.opt("image"));
         } catch (JSONException | ClassCastException invalid) {
             throw new IllegalArgumentException("Invalid modification", invalid);
         }

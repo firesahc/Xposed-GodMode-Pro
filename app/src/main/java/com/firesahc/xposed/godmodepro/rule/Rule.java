@@ -121,17 +121,15 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
 
     /** A sparse patch. Layout values are px, text size is sp. Empty text explicitly clears the text. */
     record Modify(Integer width, Integer height, Float alpha, Float textSize,
-                  Integer xOffset, Integer yOffset, String text, String image) implements ElementOperation {
+                  String text, String image) implements ElementOperation {
         public Modify {
             require(width != null || height != null || alpha != null || textSize != null
-                    || xOffset != null || yOffset != null || text != null || image != null);
+                    || text != null || image != null);
             require(width == null || width >= 0 && width <= 8192);
             require(height == null || height >= 0 && height <= 8192);
             require(alpha == null || alpha >= 0f && alpha <= 1f);
             if (alpha != null && alpha == 0f) alpha = 0f; // canonicalize negative zero
             require(textSize == null || textSize > 0f && textSize <= 512f);
-            require(xOffset == null || xOffset >= -8192 && xOffset <= 8192);
-            require(yOffset == null || yOffset >= -8192 && yOffset <= 8192);
             require(text == null || text.length() <= 512);
             if (image != null) RuleImage.validate(image);
         }
@@ -142,7 +140,6 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
             if (height != null) properties.add("高度");
             if (alpha != null) properties.add("透明度");
             if (textSize != null) properties.add("字号");
-            if (xOffset != null || yOffset != null) properties.add("位置");
             if (text != null) properties.add("文本");
             if (image != null) properties.add("图片");
             return "修改元素 · " + String.join("、", properties);

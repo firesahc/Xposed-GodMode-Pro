@@ -24,8 +24,8 @@ public class PropertyLedgerTest {
             if (key == failReads && failedReads > 0) { failedReads--; throw new IllegalStateException("read failed"); }
             return host.get(key);
         }
-        public Object resolve(Object v, Key key, Object baseline, Object request) {
-            return key == Key.X ? (Object) ((int) baseline + (int) request) : request;
+        public Object resolve(Object v, Key key, Object request) {
+            return request;
         }
         public void write(Object v, Key key, Object value) {
             if (key == refused) throw new IllegalArgumentException();
@@ -35,18 +35,18 @@ public class PropertyLedgerTest {
         }
     });
 
-    @Test public void textMatchesAgainstHostAndOffsetsNeverAccumulate() {
-        host.put(Key.X, 5);
+    @Test public void textMatchesAgainstHostAndRepeatedWritesPreserveOriginalWidth() {
+        host.put(Key.WIDTH, 5);
         host.put(Key.TEXT, "before");
         for (int i = 0; i < 5; i++)
-            ledger.reconcile(Map.of(view, Map.of(Key.TEXT, "after", Key.X, 7)));
-        assertEquals(12, host.get(Key.X));
+            ledger.reconcile(Map.of(view, Map.of(Key.TEXT, "after", Key.WIDTH, 7)));
+        assertEquals(7, host.get(Key.WIDTH));
         assertEquals("before", ledger.original(view, Key.TEXT, "after"));
         host.put(Key.TEXT, "host");
         assertEquals("host", ledger.original(view, Key.TEXT, "host"));
         ledger.reconcile(Map.of());
         assertEquals("host", host.get(Key.TEXT));
-        assertEquals(5, host.get(Key.X));
+        assertEquals(5, host.get(Key.WIDTH));
     }
 
     @Test public void partialFailureAndRebindingRestoreOnlyOwnedFields() {
@@ -104,9 +104,9 @@ public class PropertyLedgerTest {
         var selector = new ElementSelector("Label", null, null, null, null, null);
         var target = new ElementTargetSelector(window, null, selector, Cardinality.UNIQUE, Target.ELEMENT);
         String first = RuleCodec.encode(new ElementRule("00000000-0000-0000-0000-000000000001", pkg, target,
-                new Modify(null, null, 0.3f, null, null, null, "new", null)));
+                new Modify(null, null, 0.3f, null, "new", null)));
         String second = RuleCodec.encode(new ElementRule("00000000-0000-0000-0000-000000000002", pkg, target,
-                new Modify(null, null, 0.8f, null, null, null, null, null)));
+                new Modify(null, null, 0.8f, null, null, null)));
         var snapshot = new WindowSnapshot(pkg, Kind.ACTIVITY, window.host(), "Panel", "", "", List.of(
                 new WindowSnapshot.Node(-1, -1, "Root", "", "", "", null, false),
                 new WindowSnapshot.Node(0, 0, "Label", "", "host", "", null, false)), true);
@@ -136,7 +136,7 @@ public class PropertyLedgerTest {
         refused = Key.WIDTH;
         var effects = new WindowEffects<Object>(new VisibilityLedger<>(null), ledger);
         var plan = new RuleIndex.Plan(false, Map.of(), Set.of(), List.of(1));
-        var modify = new Modify(20, null, 0.5f, null, null, null, null, null);
+        var modify = new Modify(20, null, 0.5f, null, null, null);
         var result = effects.reconcile(plan, i -> view, Set.of(view), v -> true, 0, modify, "preview");
         assertFalse(result.previewApplied());
         assertEquals(1f, host.get(Key.ALPHA));

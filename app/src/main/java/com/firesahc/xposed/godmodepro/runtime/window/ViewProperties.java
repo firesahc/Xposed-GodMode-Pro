@@ -8,7 +8,6 @@ import android.text.SpannedString;
 import android.util.Base64;
 import android.util.TypedValue;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.TextView;
 
@@ -20,8 +19,6 @@ final class ViewProperties implements PropertyLedger.Access<View> {
         return switch (key) {
             case WIDTH -> v.getLayoutParams().width;
             case HEIGHT -> v.getLayoutParams().height;
-            case X -> ((ViewGroup.MarginLayoutParams) v.getLayoutParams()).leftMargin;
-            case Y -> ((ViewGroup.MarginLayoutParams) v.getLayoutParams()).topMargin;
             case ALPHA -> v.getAlpha();
             case CLICKABLE -> v.isClickable();
             case TEXT -> {
@@ -33,7 +30,7 @@ final class ViewProperties implements PropertyLedger.Access<View> {
         };
     }
 
-    @Override public Object resolve(View v, Key key, Object baseline, Object request) {
+    @Override public Object resolve(View v, Key key, Object request) {
         return switch (key) {
             case TEXT -> {
                 TextView label = (TextView) v;
@@ -42,7 +39,6 @@ final class ViewProperties implements PropertyLedger.Access<View> {
                     throw new IllegalArgumentException("Host controls text");
                 yield request;
             }
-            case X, Y -> Math.addExact((int) baseline, (int) request);
             case SIZE -> {
                 if (((TextView) v).getAutoSizeTextType() != TextView.AUTO_SIZE_TEXT_TYPE_NONE)
                     throw new IllegalArgumentException("Host controls text size");
@@ -61,15 +57,10 @@ final class ViewProperties implements PropertyLedger.Access<View> {
 
     @Override public void write(View v, Key key, Object value) {
         switch (key) {
-            case WIDTH, HEIGHT, X, Y -> {
+            case WIDTH, HEIGHT -> {
                 var params = v.getLayoutParams();
-                int number = (int) value;
-                switch (key) {
-                    case WIDTH -> params.width = number;
-                    case HEIGHT -> params.height = number;
-                    case X -> ((ViewGroup.MarginLayoutParams) params).leftMargin = number;
-                    case Y -> ((ViewGroup.MarginLayoutParams) params).topMargin = number;
-                }
+                if (key == Key.WIDTH) params.width = (int) value;
+                else params.height = (int) value;
                 v.setLayoutParams(params);
             }
             case ALPHA -> v.setAlpha((float) value);
