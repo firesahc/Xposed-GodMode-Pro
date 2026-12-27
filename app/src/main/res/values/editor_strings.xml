@@ -108,7 +108,7 @@
     <string name="op_appearance">外观</string>
     <string name="op_text_section">文字</string>
     <string name="modify_element">修改元素</string>
-    <string name="op_hint">仅填写要修改的属性。尺寸 0–8192 px，字号大于 0 且不超过 512 sp。</string>
+    <string name="op_hint">仅填写要修改的属性，点击「预览」后才会在目标上显示效果。尺寸 0–8192 px，字号大于 0 且不超过 512 sp。</string>
     <string name="op_width">宽度 px</string>
     <string name="op_height">高度 px</string>
     <string name="op_size">字号 sp</string>
