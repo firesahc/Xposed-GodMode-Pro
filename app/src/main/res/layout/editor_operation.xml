@@ -9,28 +9,30 @@
     </LinearLayout>
     <LinearLayout style="@style/ToolStack" android:id="@+id/modifyForm">
         <TextView style="@style/ToolNote" android:text="@string/op_hint"/>
-        <TextView style="@style/ToolSection" android:text="@string/op_layout"/>
-        <LinearLayout style="@style/ToolRow">
-            <EditText style="@style/ToolField" android:layout_width="0dp" android:layout_weight="1"
-                android:importantForAutofill="no" android:id="@+id/widthPx"
-                android:hint="@string/op_width" android:inputType="number" android:maxLength="12"/>
-            <EditText style="@style/ToolField" android:layout_width="0dp" android:layout_weight="1"
-                android:importantForAutofill="no" android:id="@+id/heightPx"
-                android:hint="@string/op_height" android:inputType="number" android:maxLength="12"/>
+        <LinearLayout style="@style/ToolRow" android:baselineAligned="false">
+            <LinearLayout style="@style/ToolStack" android:layout_width="0dp" android:layout_weight="1" android:layout_marginEnd="4dp">
+                <TextView style="@style/ToolSection" android:labelFor="@+id/widthPx" android:text="@string/op_width"/>
+                <EditText style="@style/ToolField" android:id="@id/widthPx" android:importantForAutofill="no"
+                    android:inputType="number" android:maxLength="12"/>
+            </LinearLayout>
+            <LinearLayout style="@style/ToolStack" android:layout_width="0dp" android:layout_weight="1" android:layout_marginStart="4dp">
+                <TextView style="@style/ToolSection" android:labelFor="@+id/heightPx" android:text="@string/op_height"/>
+                <EditText style="@style/ToolField" android:id="@id/heightPx" android:importantForAutofill="no"
+                    android:inputType="number" android:maxLength="12"/>
+            </LinearLayout>
         </LinearLayout>
-        <TextView style="@style/ToolSection" android:text="@string/op_appearance"/>
-        <LinearLayout style="@style/ToolRow">
-            <EditText style="@style/ToolField" android:layout_width="0dp" android:layout_weight="1"
-                android:importantForAutofill="no" android:id="@+id/opacity"
-                android:hint="@string/op_alpha" android:inputType="numberDecimal" android:maxLength="12"/>
-            <EditText style="@style/ToolField" android:layout_width="0dp" android:layout_weight="1"
-                android:importantForAutofill="no" android:id="@+id/fontSize"
-                android:hint="@string/op_size" android:inputType="numberDecimal" android:maxLength="12"/>
+        <TextView style="@style/ToolSection" android:labelFor="@+id/opacity" android:text="@string/op_percent"/>
+        <EditText style="@style/ToolField" android:id="@id/opacity" android:importantForAutofill="no"
+            android:inputType="numberDecimal" android:maxLength="12"/>
+        <LinearLayout style="@style/ToolStack" android:id="@+id/textSection">
+            <TextView style="@style/ToolSection" android:labelFor="@+id/fontSize" android:text="@string/op_size"/>
+            <EditText style="@style/ToolField" android:id="@id/fontSize" android:importantForAutofill="no"
+                android:inputType="numberDecimal" android:maxLength="12"/>
+            <TextView style="@style/ToolSection" android:text="@string/op_text_section"/>
+            <EditText style="@style/ToolField" android:importantForAutofill="no" android:id="@+id/replacement"
+                android:hint="@string/op_text" android:inputType="textMultiLine|textNoSuggestions" android:maxLines="4" android:maxLength="512"/>
+            <TextView style="@style/ToolNote" android:id="@+id/textHint" android:text="@string/op_text_hint"/>
         </LinearLayout>
-        <TextView style="@style/ToolSection" android:text="@string/op_text_section"/>
-        <EditText style="@style/ToolField" android:importantForAutofill="no" android:id="@+id/replacement"
-            android:hint="@string/op_text" android:inputType="textNoSuggestions" android:maxLength="512"/>
-        <CheckBox style="@style/ToolSwitch" android:id="@+id/clearText" android:text="@string/op_clear"/>
         <LinearLayout style="@style/ToolStack" android:id="@+id/imageSection">
             <TextView style="@style/ToolSection" android:text="@string/op_image"/>
             <TextView style="@style/ToolNote" android:id="@+id/dimensions"

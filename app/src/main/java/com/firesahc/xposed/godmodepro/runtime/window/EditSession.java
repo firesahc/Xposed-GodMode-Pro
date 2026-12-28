@@ -1,6 +1,7 @@
 package com.firesahc.xposed.godmodepro.runtime.window;
 
 import android.view.View;
+import android.widget.TextView;
 
 import com.firesahc.xposed.godmodepro.preview.CapturedPreview;
 import com.firesahc.xposed.godmodepro.rule.ActiveRules;
@@ -48,6 +49,15 @@ public final class EditSession implements View.OnAttachStateChangeListener {
         return target instanceof android.widget.ImageView && (scope == null
                 || scope.views.stream().allMatch(android.widget.ImageView.class::isInstance));
     }
+    private static boolean textTarget(View view) {
+        return view instanceof TextView label && !(label instanceof android.widget.EditText)
+                && !label.onCheckIsTextEditor() && !WindowTree.password(label);
+    }
+
+    public boolean textCapable() {
+        return textTarget(target) && (scope == null || scope.views.stream().allMatch(EditSession::textTarget));
+    }
+
     public View evidence() { return evidence; }
     public Rule.ElementSelector marker() { return marker; }
     public Selection selection() { return selection; }
@@ -73,6 +83,8 @@ public final class EditSession implements View.OnAttachStateChangeListener {
         if (stale || selection == null || previewing()) throw new IllegalArgumentException();
         if (next instanceof Rule.Modify m && m.image() != null && !imageCapable())
             throw new IllegalArgumentException("Unsupported image target");
+        if (next instanceof Rule.Modify m && (m.text() != null || m.textSize() != null) && !textCapable())
+            throw new IllegalArgumentException("Unsupported text target");
         if (scope != null) scope = elementScope(scope.selector, scope.views, scope.witnesses, next);
         operation = next;
     }

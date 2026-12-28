@@ -89,7 +89,7 @@ final class WindowTree {
         });
     }
 
-    private static boolean password(TextView label) {
+    static boolean password(TextView label) {
         if (label.getTransformationMethod() instanceof PasswordTransformationMethod) return true;
         int type = label.getInputType() & (InputType.TYPE_MASK_CLASS | InputType.TYPE_MASK_VARIATION);
         return type == (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)

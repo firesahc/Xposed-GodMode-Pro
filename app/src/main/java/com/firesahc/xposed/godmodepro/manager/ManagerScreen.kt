@@ -210,7 +210,10 @@ private fun Details(entry: Entry, model: ManagerModel) {
             if (op is Rule.Modify) {
                 op.width()?.let { Preference(stringResource(R.string.op_width), it.toString()) }
                 op.height()?.let { Preference(stringResource(R.string.op_height), it.toString()) }
-                op.alpha()?.let { Preference(stringResource(R.string.op_alpha), it.toString()) }
+                op.alpha()?.let {
+                    val percent = it.toString().toBigDecimal().movePointRight(2).stripTrailingZeros().toPlainString()
+                    Preference(stringResource(R.string.op_alpha), "$percent%")
+                }
                 op.textSize()?.let { Preference(stringResource(R.string.op_size), it.toString()) }
                 op.text()?.let { Preference(stringResource(if (it.isEmpty()) R.string.op_clear else R.string.element_text), it) }
                 op.image()?.let { ReplacementThumbnail(it) }

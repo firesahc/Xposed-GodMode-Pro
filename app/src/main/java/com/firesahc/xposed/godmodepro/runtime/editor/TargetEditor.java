@@ -478,7 +478,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if (editing && selection != null) {
             out.putBoolean("editable", true);
             out.putBoolean("located", edit.located());
-            out.putBoolean("imageCapable", edit.imageCapable());
+            putOriginals(out);
             out.putString("selectionId", edit.selectionId());
             if (edit.operation() != null) out.putString("operation", OperationCommand.encode(edit.operation()));
             out.putBoolean("parent", options.parent());
@@ -508,6 +508,24 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         out.putBoolean("canPreview", editing && edit.draft() != null && selection != null);
         out.putBoolean("canSave", (whole || editing) && edit.draft() != null && (!edit.needsPreview() || edit.previewing()));
         return out;
+    }
+
+    private void putOriginals(Bundle out) {
+        View target = edit.target();
+        if (target == null || edit.stale() || edit.previewing()) return;
+        out.putInt("originalWidth", target.getWidth());
+        out.putInt("originalHeight", target.getHeight());
+        float alpha = target.getAlpha();
+        if (Float.isFinite(alpha)) out.putFloat("originalAlpha", alpha);
+        out.putBoolean("imageCapable", edit.imageCapable());
+        if (!edit.textCapable()) return;
+        var label = (android.widget.TextView) target;
+        out.putBoolean("textCapable", true);
+        float size = label.getTextSize();
+        if (Float.isFinite(size)) out.putFloat("originalTextSize", size);
+        CharSequence text = label.getText();
+        if (text != null && text.length() <= 512 && !(text instanceof android.text.Editable))
+            out.putString("originalText", text.toString());
     }
 
     private static String listConditions(Rule.ItemScope item) {

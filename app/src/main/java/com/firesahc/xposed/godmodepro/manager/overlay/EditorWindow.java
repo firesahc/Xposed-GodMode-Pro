@@ -223,7 +223,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     private void openOperation(boolean remove) {
         if (busy || latest == null || navigator.tracking()) return;
         try {
-            operation.load(latest.getString(OPERATION), remove, latest.getBoolean("imageCapable"));
+            operation.load(latest.getString(OPERATION), remove, latest);
         } catch (IllegalArgumentException invalid) {
             ui.status.setText(R.string.op_error);
             return;
