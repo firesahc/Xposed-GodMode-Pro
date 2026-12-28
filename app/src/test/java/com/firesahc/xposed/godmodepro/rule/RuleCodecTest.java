@@ -36,22 +36,22 @@ public class RuleCodecTest {
     @Test public void roundTripAllActionsScopesAndNullableViewType() {
         List<Rule> rules = List.of(new WindowRule(id(1), PKG, DIALOG),
                 new ElementRule(id(2), PKG, new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, LABEL),
-                        null, LABEL, Cardinality.UNIQUE, Target.ELEMENT),
-                new ElementRule(id(3), PKG, DIALOG, ITEM, LABEL, Cardinality.ALL, Target.ITEM_ROOT),
+                        null, LABEL, Target.ELEMENT),
+                new ElementRule(id(3), PKG, DIALOG, ITEM, LABEL, Target.ITEM_ROOT),
                 new ElementRule(id(4), PKG, DIALOG, new ItemScope(ITEM.container(), null, null),
-                        LABEL, Cardinality.ALL, Target.ITEM_ROOT));
+                        LABEL, Target.ITEM_ROOT));
         List<String> rows = new ArrayList<>();
         for (Rule rule : rules) rows.add(encode(rule));
         assertEquals(rules, decodeSnapshot(PKG, rows));
         assertEquals("版本更新 🛰", DIALOG.title().value());
     }
 
-    @Test public void separateIdentityAndBehaviorIncludingQuantityAndTarget() {
-        String unique = encode(new ElementRule(id(1), PKG, DIALOG, ITEM, LABEL, Cardinality.UNIQUE, Target.ELEMENT));
-        String all = encode(new ElementRule(id(2), PKG, DIALOG, ITEM, LABEL, Cardinality.ALL, Target.ELEMENT));
-        String root = encode(new ElementRule(id(3), PKG, DIALOG, ITEM, LABEL, Cardinality.ALL, Target.ITEM_ROOT));
-        assertEquals(3, decodeSnapshot(PKG, List.of(unique, all, root)).size());
-        String same = encode(new ElementRule(id(4), PKG, DIALOG, ITEM, LABEL, Cardinality.ALL, Target.ITEM_ROOT));
+    @Test public void separateIdentityAndBehaviorIncludingScopeAndTarget() {
+        String unique = encode(new ElementRule(id(1), PKG, DIALOG, null, LABEL, Target.ELEMENT));
+        String feed = encode(new ElementRule(id(2), PKG, DIALOG, ITEM, LABEL, Target.ELEMENT));
+        String root = encode(new ElementRule(id(3), PKG, DIALOG, ITEM, LABEL, Target.ITEM_ROOT));
+        assertEquals(3, decodeSnapshot(PKG, List.of(unique, feed, root)).size());
+        String same = encode(new ElementRule(id(4), PKG, DIALOG, ITEM, LABEL, Target.ITEM_ROOT));
         rejects(Reason.DUPLICATE_BEHAVIOR, () -> decodeSnapshot(PKG, List.of(root, same)));
         String other = encode(new WindowRule(id(1), PKG, DIALOG));
         rejects(Reason.DUPLICATE_ID, () -> decodeSnapshot(PKG, List.of(unique, other)));
@@ -59,7 +59,7 @@ public class RuleCodecTest {
     }
 
     @Test public void operationsShareSelectorButAffectBehaviorAndRoundTrip() {
-        var collapse = new ElementRule(id(1), PKG, DIALOG, ITEM, LABEL, Cardinality.ALL, Target.ELEMENT);
+        var collapse = new ElementRule(id(1), PKG, DIALOG, ITEM, LABEL, Target.ELEMENT);
         var reserve = new ElementRule(id(2), PKG, collapse.selector(), new Remove(true));
         var patch = new Modify(0, 8192, 0.25f, 14.5f, " 新标题 🛰 ", PNG);
         var modify = new ElementRule(id(3), PKG, collapse.selector(), patch);
@@ -76,7 +76,7 @@ public class RuleCodecTest {
     }
 
     @Test public void modifyEncodesExactlySixFields() {
-        var element = new ElementRule(id(1), PKG, DIALOG, ITEM, LABEL, Cardinality.ALL, Target.ELEMENT);
+        var element = new ElementRule(id(1), PKG, DIALOG, ITEM, LABEL, Target.ELEMENT);
         var widthOnly = element.withOperation(new Modify(42, null, null, null, null, null));
         var decoder = Base64.getUrlDecoder();
         byte[] row = decoder.decode(encode(widthOnly));
@@ -112,10 +112,10 @@ public class RuleCodecTest {
         rejects(Reason.MALFORMED, () -> decode(valid + "="));
         byte[] bytes = Base64.getUrlDecoder().decode(valid);
         Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
-        assertEquals(4, bytes[0]);
-        bytes[0] = 3;
+        assertEquals(5, bytes[0]);
+        bytes[0] = 4;
         rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
-        bytes[0] = 5;
+        bytes[0] = 6;
         rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
         bytes[0] = SCHEMA;
         bytes[1] = 99;
@@ -134,7 +134,7 @@ public class RuleCodecTest {
         WindowSelector popup = new WindowSelector(Kind.POPUP, HOST + index + "a".repeat(extra),
                 name, null, null, selector);
         return new ElementRule(id(index), PKG, popup, new ItemScope(selector, name, null),
-                selector, Cardinality.ALL, Target.ELEMENT);
+                selector, Target.ELEMENT);
     }
 
     private static ElementRule sized(int index, int rawBytes) {

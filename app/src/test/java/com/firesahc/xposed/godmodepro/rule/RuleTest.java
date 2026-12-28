@@ -43,11 +43,11 @@ public class RuleTest {
         WindowSelector popup = new WindowSelector(Kind.POPUP, HOST, null, null, null, null);
         ElementSelector button = resource(PKG + ":id/close");
         assertThrows(IllegalArgumentException.class, () -> new WindowRule(ID, PKG, popup));
-        new ElementRule(ID, PKG, popup, null, button, Cardinality.UNIQUE, Target.ELEMENT);
+        new ElementRule(ID, PKG, popup, null, button, Target.ELEMENT);
         assertThrows(IllegalArgumentException.class, () ->
-                new ElementRule(ID, PKG, popup, null, button, Cardinality.ALL, Target.ITEM_ROOT));
+                new ElementRule(ID, PKG, popup, null, button, Target.ITEM_ROOT));
         assertThrows(IllegalArgumentException.class, () ->
-                new ElementRule(ID, "other", popup, null, button, Cardinality.UNIQUE, Target.ELEMENT));
+                new ElementRule(ID, "other", popup, null, button, Target.ELEMENT));
     }
 
     @Test public void modifyRequiresBoundedNonEmptyPatch() {

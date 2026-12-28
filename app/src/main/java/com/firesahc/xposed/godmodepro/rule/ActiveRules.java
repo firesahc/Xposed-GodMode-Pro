@@ -7,12 +7,6 @@ import java.util.List;
 public final class ActiveRules {
     private ActiveRules() {}
 
-    /** Pending device verification of holder lifecycle and host visibility writes. */
-    public static boolean itemLab(String pkg) {
-        return com.firesahc.xposed.godmodepro.BuildConfig.DEBUG
-                && "com.firesahc.xposed.godmodepro.testtarget".equals(pkg);
-    }
-
     public static Rule decode(String row) {
         return validate(RuleCodec.decode(row));
     }
@@ -25,7 +19,7 @@ public final class ActiveRules {
 
     public static Rule validate(Rule rule) {
         WindowSelector w = rule.window();
-        if (rule instanceof ElementRule r) validate(r.packageName(), r.selector());
+        if (rule instanceof ElementRule r) validate(r.selector());
         else {
             validateWindow(w);
             if (w.contains() != null
@@ -36,10 +30,19 @@ public final class ActiveRules {
         return rule;
     }
 
-    public static void validate(String packageName, ElementTargetSelector selector) {
+    public static void validate(ElementTargetSelector selector) {
         validateWindow(selector.window());
-        if (selector.item() != null && !itemLab(packageName)) {
-            throw new IllegalArgumentException("Unsupported element conditions");
+        ItemScope item = selector.item();
+        if (item == null) return;
+        ElementSelector list = item.container();
+        ElementSelector anchor = selector.element();
+        if (item.rootClass() == null || item.viewType() == null || list.viewClass() == null
+                || (list.resource() == null && list.path() == null)) {
+            throw new IllegalArgumentException("Missing feed container or card identity");
+        }
+        if (anchor.viewClass() == null || (anchor.path() == null && anchor.resource() == null
+                && anchor.text() == null && anchor.description() == null && anchor.parentClass() == null)) {
+            throw new IllegalArgumentException("Missing card anchor");
         }
     }
 

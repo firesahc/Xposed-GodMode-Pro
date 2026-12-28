@@ -23,13 +23,13 @@ import java.util.function.Predicate;
  * effects. Only this session can change the selected instances, draft and preview request.
  */
 public final class EditSession implements View.OnAttachStateChangeListener {
-    public record Selection(int count, boolean itemAvailable, Integer viewType,
-                            int targetCount, int ambiguousGroups) {}
+    public record Selection(int count, String availability, Rule.ItemScope item,
+                            int targetCount, int ambiguousGroups, int attached, int eligible, int incomplete) {}
     private record Scope(Rule.ElementTargetSelector selector, Rule rule, String encoded, Set<View> views, Set<View> witnesses) {}
 
     private final WindowRuntime runtime;
     private WindowSession window;
-    private View selected, evidence;
+    private View selected, evidence, target, container;
     private Rule.ElementSelector marker;
     private Selection selection;
     private ElementSelectionOptions options;
@@ -43,6 +43,11 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     EditSession(WindowRuntime runtime) { this.runtime = runtime; }
 
     public View selected() { return selected; }
+    public View target() { return target; }
+    public boolean imageCapable() {
+        return target instanceof android.widget.ImageView && (scope == null
+                || scope.views.stream().allMatch(android.widget.ImageView.class::isInstance));
+    }
     public View evidence() { return evidence; }
     public Rule.ElementSelector marker() { return marker; }
     public Selection selection() { return selection; }
@@ -60,12 +65,14 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     }
 
     static boolean needsPreview(ElementSelectionOptions options, Rule.ElementOperation operation) {
-        return operation != null && options != null && (options.all() || options.item() || operation instanceof Rule.Modify);
+        return operation != null && options != null && (options.item() || operation instanceof Rule.Modify);
     }
 
     /** A new operation changes no selection evidence. Rejected values leave the old draft intact. */
     public void configure(Rule.ElementOperation next) {
         if (stale || selection == null || previewing()) throw new IllegalArgumentException();
+        if (next instanceof Rule.Modify m && m.image() != null && !imageCapable())
+            throw new IllegalArgumentException("Unsupported image target");
         if (scope != null) scope = elementScope(scope.selector, scope.views, scope.witnesses, next);
         operation = next;
     }
@@ -98,7 +105,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
 
     public void clearSelection() {
         if (selected != null && selected != evidence) selected.removeOnAttachStateChangeListener(this);
-        selected = null;
+        selected = target = container = null;
         selection = null;
         options = null;
         operation = null;
@@ -152,10 +159,16 @@ public final class EditSession implements View.OnAttachStateChangeListener {
 
     public boolean select(View view, ElementSelectionOptions requested) {
         if (requested != null && view != selected) return false;
-        return select(view, requested, null);
+        return select(view, requested, null, null);
     }
 
-    private boolean select(View view, ElementSelectionOptions requested, String restoredId) {
+    public boolean changeMode(ElementSelectionOptions.Mode mode) {
+        if (selection == null || selected == null || stale || previewing()) return false;
+        if (options.mode() == mode) return true;
+        return select(selected, options, null, mode);
+    }
+
+    private boolean select(View view, ElementSelectionOptions requested, String restoredId, ElementSelectionOptions.Mode next) {
         if (view == null || stale || previewing()) return false;
         if (view != selected) {
             clearSelection();
@@ -169,26 +182,39 @@ public final class EditSession implements View.OnAttachStateChangeListener {
         int index = tree.index(view);
         if (index < 1) return false;
         try {
-            var result = RuleCapture.select(tree.snapshot(), index, tree.index(evidence), requested);
-            int root = RuleCapture.itemRoot(tree.snapshot(), index);
-            boolean available = root > 0 && runtime.itemsEnabled();
-            if (requested != null && requested.item() && !available) return false;
+            var snapshot = tree.snapshot();
+            int root = RuleCapture.itemRoot(snapshot, index);
+            var feed = runtime.itemsEnabled() ? RuleCapture.feed(snapshot, index, root)
+                    : new RuleCapture.Feed("UNSUPPORTED", null);
+            if (next != null) {
+                Rule.TextCondition automatic = null;
+                if (next == ElementSelectionOptions.Mode.UNIQUE) {
+                    var initial = RuleCapture.select(snapshot, index, tree.index(evidence), null).selector();
+                    if (initial != null) automatic = initial.element().text();
+                }
+                requested = options.switchTo(next, snapshot.nodes().get(index), automatic);
+                operation = null;
+            }
+            boolean inFeed = requested != null && requested.item();
+            if (inFeed && feed.item() == null) return false;
+            var result = RuleCapture.select(snapshot, index, tree.index(evidence), requested, feed);
+            container = inFeed ? tree.view(snapshot.nodes().get(root).parentIndex()) : null;
+            target = inFeed && requested.itemRoot() ? tree.view(root) : view;
             if (result.selector() != null) {
                 Set<View> views = instances(tree, result.targets());
                 Set<View> witnesses = result.selector().target() == Rule.Target.ITEM_ROOT
-                        ? instances(tree, RuleCapture.targets(RuleCapture.evidenceSelector(result.selector()), tree.snapshot()))
+                        ? instances(tree, result.summary().mappedAnchors())
                         : Set.of();
                 scope = elementScope(result.selector(), views, witnesses, operation);
             }
-            selection = new Selection(result.count(), available,
-                    root > 0 ? tree.snapshot().nodes().get(root).viewType() : null,
-                    result.targets().size(), result.ambiguousGroups());
+            var stats = result.summary();
+            selection = new Selection(result.count(), feed.availability(), feed.item(),
+                    result.targets().size(), result.ambiguousGroups(), stats == null ? 0 : stats.attachedItemCount(),
+                    stats == null ? 0 : stats.eligibleItemCount(), stats == null ? 0 : stats.incompleteGroups());
             options = requested;
             if (options == null) {
                 Rule.ElementSelector initial = result.selector() == null ? null : result.selector().element();
-                options = new ElementSelectionOptions(initial == null ? null : initial.text(),
-                        initial == null ? null : initial.description(), initial != null && initial.parentClass() != null,
-                        initial != null && initial.path() != null, false);
+                options = ElementSelectionOptions.unique(initial == null ? null : initial.text());
             }
             return true;
         } catch (IllegalArgumentException invalid) {
@@ -218,8 +244,14 @@ public final class EditSession implements View.OnAttachStateChangeListener {
         var summary = ReferenceMatcher.locate(runtime.packageName(), expected.selector, tree.snapshot());
         if (summary.incomplete() || summary.evidenceCount() != selection.count
                 || summary.ambiguousGroups() != selection.ambiguousGroups) return false;
+        if (expected.selector.item() != null) {
+            int index = tree.index(selected);
+            int root = RuleCapture.itemRoot(tree.snapshot(), index);
+            if (root == 0 || tree.view(tree.snapshot().nodes().get(root).parentIndex()) != container
+                    || (options.itemRoot() && tree.view(root) != target)) return false;
+        }
         if (!expected.witnesses.isEmpty()) {
-            var hits = RuleCapture.targets(RuleCapture.evidenceSelector(expected.selector), tree.snapshot());
+            var hits = summary.mappedAnchors();
             if (!expected.witnesses.equals(instances(tree, hits))) return false;
         }
         return expected.views.equals(instances(tree, summary.targets())) && scope == expected;
@@ -227,7 +259,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
 
     // A one-shot picker may outlive the grant. Never retain a live View, preview or authorization.
     public record Bookmark(long windowId, long revision, String id, WeakReference<View> selected,
-                           WeakReference<View> evidence, Rule.ElementSelector marker,
+                           WeakReference<View> evidence, WeakReference<View> container, Rule.ElementSelector marker,
                            ElementSelectionOptions options, Rule.ElementOperation operation,
                            Rule.ElementTargetSelector selector, Selection selection,
                            List<WeakReference<View>> targets, List<WeakReference<View>> witnesses) {}
@@ -241,7 +273,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     public Bookmark bookmark() {
         if (window == null || selected == null || stale || previewing()) return null;
         return new Bookmark(window.id(), window.bindingRevision(), selectionId,
-                new WeakReference<>(selected), new WeakReference<>(evidence), marker, options, operation,
+                new WeakReference<>(selected), new WeakReference<>(evidence), new WeakReference<>(container), marker, options, operation,
                 selector(), selection, scope == null ? List.of() : references(scope.views),
                 scope == null ? List.of() : references(scope.witnesses));
     }
@@ -259,8 +291,8 @@ public final class EditSession implements View.OnAttachStateChangeListener {
                 || view == null || !view.isAttachedToWindow()) return false;
         View pinned = saved.evidence.get();
         if (saved.marker != null && (pinned == null || !pinEvidence(pinned, saved.marker))) return false;
-        if (!select(view, saved.options, saved.id)
-                || !Objects.equals(saved.selector, selector()) || !saved.selection.equals(selection)
+        if (!select(view, saved.options, saved.id, null)
+                || container != saved.container.get() || !Objects.equals(saved.selector, selector()) || !saved.selection.equals(selection)
                 || window == null || window.bindingRevision() != saved.revision) return false;
         if (scope != null && (!sameViews(saved.targets, scope.views)
                 || !sameViews(saved.witnesses, scope.witnesses))) return false;

@@ -22,7 +22,8 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         ViewTreeObserver.OnGlobalLayoutListener {
     private View writing;
     boolean moduleWrite(View view) { return writing == view; }
-    private java.util.function.Function<View, Integer> itemType;
+    boolean tracksVisibility(View view) { return visibility.tracks(view); }
+    private WindowRuntime.Items itemType;
     private final VisibilityLedger.Access<View> access = new VisibilityLedger.Access<>() {
         @Override public boolean visible(View v) { return v.getVisibility() == View.VISIBLE; }
         @Override public boolean hidden(View v) { return v.getVisibility() == View.GONE; }
@@ -64,7 +65,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private RuleIndex rules;
 
     WindowBinding(WindowSession session, WindowRegistry registry, Handler main,
-                  java.util.function.Function<View, Integer> itemType) {
+                  WindowRuntime.Items itemType) {
         this.itemType = itemType;
         this.session = session;
         diagnostics = new WindowDiagnostics(session.id());
@@ -73,29 +74,51 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     }
 
     WindowTree inspect() {
+        return inspect(true);
+    }
+
+    private WindowTree inspect(boolean observeItems) {
         if (!registry.contains(session)) return null;
         try {
-            return new WindowTree(session, visibility, properties, itemType);
+            return new WindowTree(session, visibility, properties, observeItems ? itemType : null);
         } catch (RuntimeException ignored) {
             diagnostics.failure(WindowDiagnostics.Failure.INSPECTION_FAILED);
             return null;
         }
     }
 
+    void enableItems(WindowRuntime.Items reader) { itemType = reader; }
+
     void disableItems() {
         itemType = null;
-        invalidate(null, v -> true, true, true);
+        if (previewRule != null && previewRule.item() != null) invalidatePreview();
+        // Drop feed targets by re-evaluating without item roots, preserving unrelated rules.
+        if (observer != null) {
+            dirty = true;
+            session.root().postInvalidateOnAnimation();
+        }
     }
 
-    void invalidate(View root, java.util.function.Predicate<View> affected, boolean restore, boolean stale) {
-        if (observer == null) return;
-        effects.invalidate(restore ? affected : v -> v == root, restore);
+    void hostVisibility(View view) {
+        effects.invalidate(v -> v == view, false);
         diagnostics.effects(visibility, false);
-        if (stale) {
-            selected = null;
-            previewRule = null;
-            previewApplied = false;
-        }
+        dirty = true;
+    }
+
+    void invalidatePreview() {
+        // A same-value host write may not schedule a traversal to restore the other cards.
+        if (previewRule != null) session.root().postInvalidateOnAnimation();
+        selected = null;
+        previewRule = null;
+        previewApplied = false;
+        dirty = true;
+    }
+
+    void endBinding(java.util.function.Predicate<View> affected, boolean stale) {
+        if (observer == null) return;
+        effects.endBinding(affected);
+        diagnostics.effects(visibility, false);
+        if (stale) invalidatePreview();
         // Binding callbacks run inside the host layout. Wait for its next pre-draw to read the new tree.
         dirty = true;
     }
@@ -185,7 +208,8 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         nextScan = SystemClock.uptimeMillis() + 200;
         try {
             RuleIndex current = rules;
-            WindowTree tree = inspect();
+            boolean observeItems = current.hasItems() || previewRule != null && previewRule.item() != null;
+            WindowTree tree = inspect(observeItems);
             if (current != rules || !registry.contains(session)) return false;
             RuleIndex.Plan plan = match(current, tree);
             if (plan != null && plan.closeMatched()) {
@@ -200,7 +224,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
                     diagnostics.failure(WindowDiagnostics.Failure.CLOSE_FAILED);
                     // A custom owner can throw or synchronously replace content in dismiss().
                     if (!registry.contains(session) || current != rules) return false;
-                    tree = inspect();
+                    tree = inspect(observeItems);
                     plan = match(current, tree);
                 }
             }
@@ -247,7 +271,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             observer.removeOnGlobalLayoutListener(this);
         }
         observer = null;
-        properties.invalidate(view -> true);
+        properties.endBinding(view -> true);
         visibility.dispose();
         diagnostics.effects(visibility, true);
         diagnostics.summary();

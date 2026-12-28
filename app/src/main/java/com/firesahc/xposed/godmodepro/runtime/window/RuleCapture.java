@@ -65,7 +65,36 @@ final class RuleCapture {
         return matches(ActiveRules.validate(rule), snapshot, -1) ? rule : null;
     }
 
-    record Draft(ElementTargetSelector selector, int count, List<Integer> targets, int ambiguousGroups) {}
+    record Draft(ElementTargetSelector selector, ReferenceMatcher.Summary summary) {
+        int count() { return summary == null ? 0 : summary.evidenceCount(); }
+        int ambiguousGroups() { return summary == null ? 0 : summary.ambiguousGroups(); }
+        List<Integer> targets() { return selector == null ? List.of() : summary.targets(); }
+    }
+
+    record Feed(String availability, ItemScope item) {}
+
+    static Feed feed(WindowSnapshot snapshot, int selected, int root) {
+        if (!snapshot.complete()) return new Feed("INCOMPLETE", null);
+        if (root == 0) return new Feed("NOT_IN_LIST", null);
+        if (selected == root) return new Feed("ROOT_SELECTED", null);
+        var card = snapshot.nodes().get(root);
+        int listIndex = card.parentIndex();
+        if (listIndex < 1 || card.viewType() == null || card.viewClass() == null)
+            return new Feed("BINDING_UNKNOWN", null);
+        var list = snapshot.nodes().get(listIndex);
+        if (list.viewClass() == null) return new Feed("INCOMPLETE", null);
+        String id = available(list.resource());
+        var container = new ElementSelector(list.viewClass(), id, null, null,
+                id == null ? path(snapshot, listIndex, 0) : null, null);
+        var status = ReferenceMatcher.containerStatus(container, snapshot);
+        if (status == ReferenceMatcher.Status.AMBIGUOUS) {
+            container = new ElementSelector(list.viewClass(), id, null, null, path(snapshot, listIndex, 0), null);
+            status = ReferenceMatcher.containerStatus(container, snapshot);
+        }
+        if (status != MATCHED)
+            return new Feed(status == ReferenceMatcher.Status.INCOMPLETE ? "INCOMPLETE" : "CONTAINER_AMBIGUOUS", null);
+        return new Feed("AVAILABLE", new ItemScope(container, card.viewClass(), card.viewType()));
+    }
 
     static int itemRoot(WindowSnapshot snapshot, int selected) {
         for (int i = selected; i > 0; i = snapshot.nodes().get(i).parentIndex())
@@ -82,51 +111,42 @@ final class RuleCapture {
     }
 
     static Draft select(WindowSnapshot snapshot, int selected, int evidence, ElementSelectionOptions options) {
+        Feed feed = options != null && options.item() && selected > 0 && selected < snapshot.nodes().size()
+                ? feed(snapshot, selected, itemRoot(snapshot, selected)) : null;
+        return select(snapshot, selected, evidence, options, feed);
+    }
+
+    static Draft select(WindowSnapshot snapshot, int selected, int evidence, ElementSelectionOptions options, Feed feed) {
         WindowSelector w = window(snapshot, evidence);
-        Draft empty = new Draft(null, 0, List.of(), 0);
+        Draft empty = new Draft(null, null);
         if (w == null || selected < 1 || selected >= snapshot.nodes().size()) return empty;
         var node = snapshot.nodes().get(selected);
         if (options == null) {
-            Draft initial = select(snapshot, selected, evidence, new ElementSelectionOptions(null, null, false, false, false));
+            Draft initial = select(snapshot, selected, evidence, ElementSelectionOptions.unique(null));
             if (initial.selector() != null || available(node.text()) == null) return initial;
             Draft refined = select(snapshot, selected, evidence,
-                    new ElementSelectionOptions(exact(node.text()), null, false, false, false));
+                    ElementSelectionOptions.unique(exact(node.text())));
             return refined.selector() == null ? initial : refined;
         }
         String resource = available(node.resource());
         if (resource == null && options.text() == null && options.description() == null
                 && !options.path() && !options.parent()) return empty;
         int root = options.item() ? itemRoot(snapshot, selected) : 0;
-        ItemScope item = null;
-        if (options.item()) {
-            if (root == 0 || options.path() && selected == root) return empty;
-            var card = snapshot.nodes().get(root);
-            if (card.parentIndex() < 1 || options.matchType() && card.viewType() == null) return empty;
-            var list = snapshot.nodes().get(card.parentIndex());
-            String id = available(list.resource());
-            var container = new ElementSelector(list.viewClass(), id, null, null,
-                    id == null ? path(snapshot, card.parentIndex(), 0) : null, null);
-            item = new ItemScope(container, card.viewClass(), options.matchType() ? card.viewType() : null);
-        }
+        ItemScope item = options.item() && feed != null ? feed.item() : null;
+        if (options.item() && item == null) return empty;
         List<Integer> path = options.path() ? path(snapshot, selected, root) : null;
         String parent = options.parent() ? snapshot.nodes().get(node.parentIndex()).viewClass() : null;
         if (options.parent() && parent == null) return empty;
         ElementSelector element = new ElementSelector(node.viewClass(), resource, options.text(),
                 options.description(), path, parent);
         ElementTargetSelector selector = new ElementTargetSelector(w, item, element,
-                options.all() ? Cardinality.ALL : Cardinality.UNIQUE, options.itemRoot() ? Target.ITEM_ROOT : Target.ELEMENT);
+                options.itemRoot() ? Target.ITEM_ROOT : Target.ELEMENT);
         var summary = ReferenceMatcher.locate(snapshot.packageName(), selector, snapshot);
         boolean selectedMatches = summary.targets().contains(options.itemRoot() ? root : selected)
-                && (!options.itemRoot() || targets(evidenceSelector(selector), snapshot).contains(selected));
+                && (!options.itemRoot() || summary.mappedAnchors().contains(selected));
         if (summary.incomplete() || !selectedMatches)
-            return new Draft(null, summary.evidenceCount(), List.of(), summary.ambiguousGroups());
-        return new Draft(selector, summary.evidenceCount(), summary.targets(), summary.ambiguousGroups());
-    }
-
-    static ElementTargetSelector evidenceSelector(ElementTargetSelector selector) {
-        if (selector.target() == Target.ELEMENT) return selector;
-        return new ElementTargetSelector(selector.window(), selector.item(), selector.element(),
-                selector.cardinality(), Target.ELEMENT);
+            return new Draft(null, summary);
+        return new Draft(selector, summary);
     }
 
     static List<Integer> targets(ElementTargetSelector selector, WindowSnapshot snapshot) {

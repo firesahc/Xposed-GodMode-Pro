@@ -93,11 +93,21 @@ public final class PropertyLedger<T> {
     }
 
     public void invalidate(Predicate<T> affected) {
+        release(affected, false);
+    }
+
+    /** A recycled view can have the same values in its next row. Never retry past this boundary. */
+    public void endBinding(Predicate<T> affected) {
+        release(affected, true);
+    }
+
+    private void release(Predicate<T> affected, boolean terminal) {
         for (T view : new ArrayList<>(entries.keySet())) {
             if (!affected.test(view)) continue;
-            var values = entries.get(view);
+            var values = terminal ? entries.remove(view) : entries.get(view);
+            if (values == null) continue;
             for (Key key : new ArrayList<>(values.keySet())) restore(view, key, values);
-            if (values.isEmpty()) entries.remove(view);
+            if (!terminal && values.isEmpty()) entries.remove(view);
         }
     }
 }

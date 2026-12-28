@@ -5,13 +5,13 @@ import android.os.Handler;
 import android.os.Looper;
 
 import android.view.View;
-import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import com.firesahc.xposed.godmodepro.runtime.execution.RuleIndex;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.function.Predicate;
 
 /** The target process owns one main-thread runtime for all its windows. */
 public final class WindowRuntime implements WindowRegistry.Events {
@@ -32,7 +32,22 @@ public final class WindowRuntime implements WindowRegistry.Events {
         registry = new WindowRegistry(application, this);
     }
 
-    public void start() { registry.start(); }
+    private Runnable installItems;
+
+    public void start(Runnable installItems) {
+        this.installItems = installItems;
+        registry.start();
+    }
+
+    /** No list hooks in targets until the first editor or information-feed rule. */
+    private void ensureItems() {
+        Runnable install = installItems;
+        if (install == null) return;
+        installItems = null;
+        install.run();
+    }
+
+    public boolean hasItemRules() { return rules.hasItems(); }
 
     public void stop() {
         edit.reset();
@@ -51,6 +66,7 @@ public final class WindowRuntime implements WindowRegistry.Events {
         } catch (IllegalArgumentException malformed) {
             return false; // Keep the last validated snapshot.
         }
+        if (rules.hasItems()) ensureItems();
         for (WindowBinding b : new ArrayList<>(bindings.values())) b.refresh(rules);
         return true;
     }
@@ -68,7 +84,10 @@ public final class WindowRuntime implements WindowRegistry.Events {
         return session.bindingRevision() == revision ? sequence : ElementSequence.incomplete(revision);
     }
 
-    public EditSession editSession() { return edit; }
+    public EditSession editSession() {
+        ensureItems();
+        return edit;
+    }
     String packageName() { return packageName; }
     boolean itemsEnabled() { return itemType != null; }
     WindowBinding binding(WindowSession session) { return bindings.get(session); }
@@ -78,46 +97,60 @@ public final class WindowRuntime implements WindowRegistry.Events {
         return b == null ? null : b.inspect();
     }
 
-    private java.util.function.Function<View, Integer> itemType;
+    public interface Items {
+        boolean isRoot(View view);
+        Integer viewType(View view);
+    }
 
-    public void enableItems(java.util.function.Function<View, Integer> reader) {
-        if (ActiveRules.itemLab(packageName)) itemType = reader;
+    private Items itemType;
+
+    public void enableItems(Items reader) {
+        itemType = reader;
+        for (WindowBinding b : bindings.values()) b.enableItems(reader);
     }
 
     public void disableItems() {
         itemType = null;
-        edit.invalidate(v -> true);
-        for (WindowBinding b : bindings.values()) b.disableItems();
+        if (edit.options() != null && edit.options().item()) edit.invalidate(v -> true);
+        for (WindowBinding b : new ArrayList<>(bindings.values())) b.disableItems();
     }
 
     public void beforeItemChange(View root) {
-        if (root != null && itemType != null) {
-            // A recycled holder can be rebound before it has a parent. In that case no frozen
-            // slider in this process can prove that its old coordinates still identify the row.
-            View window = root.isAttachedToWindow() ? root.getRootView() : null;
-            for (WindowSession session : bindings.keySet())
-                if (window == null || session.root() == window) {
-                    session.bindingChanged();
-                    if (window != null) bindings.get(session).rebind();
-                }
+        if (root == null || itemType == null || bindings.isEmpty()) return;
+        // A recycled holder can be rebound before it has a parent. In that case no frozen
+        // slider in this process can prove that its old coordinates still identify the row.
+        View window = root.isAttachedToWindow() ? root.getRootView() : null;
+        Predicate<View> affected = subtree(root);
+        WindowBinding stale = edit.invalidate(affected);
+        for (WindowSession session : new ArrayList<>(bindings.keySet())) {
+            if (window != null && session.root() != window) continue;
+            WindowBinding binding = bindings.get(session);
+            if (binding == null) continue; // A host setter may detach another window.
+            session.bindingChanged();
+            if (window != null) binding.rebind();
+            binding.endBinding(affected, binding == stale);
         }
-        invalidate(root, true);
-    }
-    public void hostVisibility(View view) {
-        for (WindowBinding b : bindings.values()) if (b.moduleWrite(view)) return;
-        invalidate(view, false);
     }
 
-    private void invalidate(View root, boolean restore) {
-        if (itemType == null || root == null) return;
-        java.util.function.Predicate<View> affected = view -> {
+    public void hostVisibility(View view) {
+        if (itemType == null || bindings.isEmpty()) return;
+        WindowBinding owner = null;
+        for (WindowBinding b : bindings.values()) {
+            if (b.moduleWrite(view)) return;
+            if (b.tracksVisibility(view)) owner = b;
+        }
+        if (owner == null && edit.selected() == null && edit.evidence() == null) return;
+        WindowBinding stale = edit.invalidate(subtree(view));
+        if (owner != null) owner.hostVisibility(view);
+        if (stale != null) stale.invalidatePreview();
+    }
+
+    private static Predicate<View> subtree(View root) {
+        return view -> {
             for (View v = view; v != null; v = v.getParent() instanceof View parent ? parent : null)
                 if (v == root) return true;
             return false;
         };
-        WindowBinding stalePreview = edit.invalidate(affected);
-        for (WindowBinding b : bindings.values())
-            b.invalidate(root, affected, restore, b == stalePreview);
     }
 
     @Override public void changed(WindowSession session) {

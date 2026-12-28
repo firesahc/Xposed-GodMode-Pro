@@ -1,6 +1,6 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     style="@style/ToolStack" android:id="@+id/filters" android:visibility="gone">
-    <TextView style="@style/ToolSection" android:text="@string/editor_element_filters"/>
+    <TextView android:id="@+id/filtersTitle" style="@style/ToolSection" android:text="@string/editor_element_filters"/>
     <TextView style="@style/ToolNote" android:id="@+id/noRule" android:text="@string/no_element_rule"/>
     <include android:id="@+id/autoClass" layout="@layout/editor_property"/>
     <include android:id="@+id/autoResource" layout="@layout/editor_property"/>

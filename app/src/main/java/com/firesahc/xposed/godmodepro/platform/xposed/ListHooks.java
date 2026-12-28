@@ -11,15 +11,18 @@ import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.function.BooleanSupplier;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
-/** Only installed in the independent debug lab. Resolve AndroidX in the host class loader. */
+/** Installed on demand in the selected target process. Resolve AndroidX in its own class loader. */
 public final class ListHooks {
     private ListHooks() {}
 
-    public static void install(ClassLoader loader, WindowRuntime runtime) {
+    public static void install(ClassLoader loader, WindowRuntime runtime, BooleanSupplier active) {
+        var installed = new ArrayList<XC_MethodHook.Unhook>(3);
         try {
             String name = "androidx.recyclerview.widget.RecyclerView";
             Class<?> list = loader.loadClass(name);
@@ -27,36 +30,59 @@ public final class ListHooks {
             Class<?> adapter = loader.loadClass(name + "$Adapter");
             Field root = holder.getField("itemView");
             Method type = holder.getMethod("getItemViewType");
+            Method position = holder.getMethod("getAdapterPosition");
             Method child = list.getMethod("getChildViewHolder", View.class);
             Method bind = adapter.getMethod("bindViewHolder", holder, int.class);
             Method detach = list.getDeclaredMethod("dispatchChildDetached", View.class);
             Method visibility = View.class.getMethod("setVisibility", int.class);
-            XC_MethodHook observer = new XC_MethodHook() {
+            class Observer extends XC_MethodHook {
+                boolean ready;
+
                 @Override protected void beforeHookedMethod(MethodHookParam call) {
-                    if (Looper.myLooper() != Looper.getMainLooper()) return;
+                    if (!ready || Looper.myLooper() != Looper.getMainLooper() || !active.getAsBoolean()) return;
                     try {
                         if (call.method.equals(visibility)) runtime.hostVisibility((View) call.thisObject);
                         else runtime.beforeItemChange(call.method.equals(bind)
                                 ? (View) root.get(call.args[0]) : (View) call.args[0]);
-                    } catch (ReflectiveOperationException | RuntimeException failure) {
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+                        ready = false;
                         runtime.disableItems();
+                        DiagnosticRuntime.failure(DiagnosticCodes.Code.HOOK_INSTALL, DiagnosticLevel.WARN,
+                                DiagnosticRole.TARGET, null, "LIST_OBSERVER_DISABLED", failure);
                     }
                 }
-            };
-            XposedBridge.hookMethod(bind, observer);
-            XposedBridge.hookMethod(detach, observer);
-            XposedBridge.hookMethod(visibility, observer);
-            runtime.enableItems(view -> {
-                if (!list.isInstance(view.getParent())) return null;
-                try {
-                    Object owner = child.invoke(view.getParent(), view);
-                    if (owner == null || root.get(owner) != view) throw new IllegalStateException();
-                    return (Integer) type.invoke(owner);
-                } catch (ReflectiveOperationException invalid) {
-                    throw new IllegalStateException(invalid);
+            }
+            var observer = new Observer();
+            for (Method method : new Method[]{bind, detach, visibility}) {
+                var handle = XposedBridge.hookMethod(method, observer);
+                if (handle == null) throw new IllegalStateException("List observer unavailable");
+                installed.add(handle);
+            }
+            runtime.enableItems(new WindowRuntime.Items() {
+                @Override public boolean isRoot(View view) {
+                    return list.isInstance(view.getParent());
+                }
+
+                @Override public Integer viewType(View view) {
+                    try {
+                        Object owner = child.invoke(view.getParent(), view);
+                        // Position is only a liveness check. It is never stored or used as identity.
+                        if (owner == null || root.get(owner) != view || (int) position.invoke(owner) < 0)
+                            return null;
+                        return (Integer) type.invoke(owner);
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                        return null;
+                    }
                 }
             });
+            observer.ready = true;
+        } catch (ClassNotFoundException absent) {
+            // No AndroidX RecyclerView in this host. Unique matching is still available.
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            for (var handle : installed) {
+                try { handle.unhook(); }
+                catch (RuntimeException | LinkageError ignored) { /* Observer remains inert. */ }
+            }
             DiagnosticRuntime.failure(DiagnosticCodes.Code.HOOK_INSTALL, DiagnosticLevel.WARN,
                     DiagnosticRole.TARGET, null, "LIST_HOOK_UNAVAILABLE", unavailable);
         }

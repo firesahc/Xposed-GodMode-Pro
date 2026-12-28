@@ -70,7 +70,7 @@ public class RuleStorageServiceTest {
                 assertThrows(RuleCodec.Failure.class, () -> add(dialog("A")).apply(rules, null)).reason());
         var button = new ElementRule(uuid(), APP, first.window(), null,
                 new ElementSelector("Button", "example.target:id/open", null, null, null, null),
-                Cardinality.UNIQUE, Target.ELEMENT);
+                Target.ELEMENT);
         add(button).apply(rules, null);
         assertEquals(List.of(encode(first), encode(button)), rules);
     }
@@ -90,7 +90,7 @@ public class RuleStorageServiceTest {
     @Test public void undoModificationKeepsRemovalWithSameSelector() {
         var button = new ElementRule(uuid(), APP, dialog("A").window(), null,
                 new ElementSelector("Button", APP + ":id/open", null, null, null, null),
-                Cardinality.UNIQUE, Target.ELEMENT);
+                Target.ELEMENT);
         var patch = new Modify(null, null, 0.5f, null, null, null);
         var modify = new ElementRule(uuid(), APP, button.selector(), patch);
         add(button).apply(rules, null);
@@ -114,7 +114,7 @@ public class RuleStorageServiceTest {
         var future = new ElementRule(uuid(), APP, first.window(),
                 new ItemScope(new ElementSelector("List", null, null, null, null, null), null, null),
                 new ElementSelector("Button", "example.target:id/open", null, null, null, null),
-                Cardinality.ALL, Target.ELEMENT);
+                Target.ELEMENT);
         assertThrows(IllegalArgumentException.class, () -> add(future));
         assertEquals(original, rules);
     }

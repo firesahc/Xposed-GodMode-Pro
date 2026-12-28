@@ -20,13 +20,19 @@ import java.util.Set;
 public final class RuleIndex {
     private record Scope(Rule.Kind kind, String host) {}
     private final Map<Scope, List<Rule>> candidates = new HashMap<>();
+    private final boolean hasItems;
 
     public RuleIndex(String packageName, List<String> snapshot) {
+        boolean items = false;
         for (Rule rule : ActiveRules.decodeSnapshot(packageName, snapshot)) {
+            if (rule instanceof ElementRule element && element.item() != null) items = true;
             Scope key = new Scope(rule.window().kind(), rule.window().host());
             candidates.computeIfAbsent(key, ignored -> new ArrayList<>()).add(rule);
         }
+        hasItems = items;
     }
+
+    public boolean hasItems() { return hasItems; }
 
     public boolean watches(Rule.Kind kind, String host) {
         return candidates.containsKey(new Scope(kind, host));
@@ -80,7 +86,7 @@ public final class RuleIndex {
         if (window != Status.MATCHED || summary == null) return new Match(rule.id(), window, reason, null, 0);
         Status element = !summary.targets().isEmpty() ? Status.MATCHED
                 : summary.incomplete() ? Status.INCOMPLETE
-                : summary.ambiguousGroups() > 0 ? Status.AMBIGUOUS : Status.NOT_MATCHED;
+                : (summary.containerAmbiguous() || summary.ambiguousGroups() > 0) ? Status.AMBIGUOUS : Status.NOT_MATCHED;
         return new Match(rule.id(), window, reason, element, summary.evidenceCount());
     }
 
@@ -112,7 +118,9 @@ public final class RuleIndex {
         if (preview == null) return new Plan(close, targets, incomplete, List.of(),
                 0, 0, operations);
         ReferenceMatcher.Summary temporary = matcher.evaluate(ActiveRules.validate(preview)).summary();
-        return new Plan(close, targets, incomplete, temporary.targets(),
+        // A preview must describe the whole observed scope, even when the remaining
+        // confirmed rows happen to have the same identities as the previous preview.
+        return new Plan(close, targets, incomplete, temporary.incomplete() ? List.of() : temporary.targets(),
                 temporary.evidenceCount(), temporary.ambiguousGroups(), operations);
     }
 }

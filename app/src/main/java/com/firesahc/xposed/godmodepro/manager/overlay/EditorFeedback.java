@@ -8,17 +8,21 @@ final class EditorFeedback {
 
     static String summary(Bundle state) {
         String message = state.getString("message", "");
-        if (!message.isEmpty()) return message;
-        if (!state.containsKey("candidateCount")) return state.getString("scope", "");
+        if (!message.isEmpty() && !previewSummary(state, message)) return message;
+        if (!state.containsKey("candidateCount")) return "";
         return result(state).summary(state.getString("operation"));
     }
 
     static boolean warning(Bundle state) {
         String message = state.getString("message", "");
-        if (!message.isEmpty()) return isWarningMessage(message);
+        if (!message.isEmpty() && !previewSummary(state, message)) return isWarningMessage(message);
         if (state.getBoolean("whole")) return !state.getBoolean("canSave");
         return state.getBoolean("editable") && (!state.getBoolean("located")
-                || state.getInt("ambiguousGroups") > 0);
+                || state.getInt("ambiguousGroups") > 0 || state.getInt("incompleteGroups") > 0);
+    }
+
+    private static boolean previewSummary(Bundle state, String message) {
+        return state.containsKey("candidateCount") && state.getBoolean("previewing") && message.startsWith("预览中");
     }
 
     // Existing target and storage replies contain free-form messages without a severity field.
@@ -30,28 +34,29 @@ final class EditorFeedback {
 
     private static Result result(Bundle state) {
         return new Result(state.getInt("candidateCount"), state.getInt("targetCount"), state.getInt("ambiguousGroups"),
-                state.getBoolean("located"), state.getBoolean("previewing"), state.getBoolean("all"),
-                state.getBoolean("item"), state.getBoolean("itemRoot"));
+                state.getInt("incompleteGroups"), state.getBoolean("located"), state.getBoolean("previewing"),
+                state.getString("selectionMode"), state.getBoolean("needsPreview"));
     }
 
-    record Result(int candidates, int targets, int skipped, boolean valid, boolean preview, boolean all,
-                  boolean item, boolean itemRoot) {
+    record Result(int candidates, int targets, int ambiguous, int incomplete, boolean valid, boolean preview,
+                  String mode, boolean needsPreview) {
         String summary(String operation) {
+            boolean feed = EditorRange.feed(mode);
             if (!valid) {
-                if (item) return "未定位所选项 · 请调整条件";
-                if (candidates > 1 && !all) return "候选 " + candidates + " 个 · 请限定条件";
+                if (incomplete > 0) return "有 " + incomplete + " 张卡片读取不完整 · 请重新选择";
+                if (feed) return "未定位基准元素 · 请调整条件";
+                if (candidates > 1) return "候选 " + candidates + " 个 · 请限定条件";
                 return "无法定位 · 请调整条件";
             }
-            String count = targets + (itemRoot ? " 项" : " 个");
-            boolean modifying = operation != null && operation.startsWith("op:modify:");
-            if (preview) return (modifying ? "预览中 · 已修改 " : "预览中 · 已隐藏 ") + count;
-            if (operation == null || operation.isEmpty()) {
-                String skippedHint = skipped > 0 ? " · 跳过 " + skipped + " 项" : "";
-                return "命中 " + count + skippedHint + " · 请选择移除或修改";
+            String count = targets + (EditorRange.ROOT.equals(mode) ? " 张卡片" : feed ? " 个元素" : " 个");
+            if (ambiguous > 0) count += " · 跳过 " + ambiguous + " 张歧义卡片";
+            if (incomplete > 0) count += " · " + incomplete + " 张读取不完整";
+            if (preview) {
+                boolean modifying = operation != null && operation.startsWith("op:modify:");
+                return (modifying ? "预览中 · 已修改 " : "预览中 · 已隐藏 ") + count;
             }
-            if (skipped > 0) return "命中 " + count + " · 跳过 " + skipped + " 项 · 请先预览";
-            if (all || item) return (item ? "逐项" : "全部") + "命中 " + count + " · 请先预览";
-            if (modifying) return "命中 " + count + " · 请先预览";
+            if (operation == null || operation.isEmpty()) return "命中 " + count + " · 请选择移除或修改";
+            if (needsPreview) return "命中 " + count + " · 请先预览";
             return "唯一匹配 · 命中 " + count;
         }
     }

@@ -206,7 +206,6 @@ private fun Details(entry: Entry, model: ManagerModel) {
         Toggle(stringResource(R.string.rule_enabled), entry.enabled(), !model.saving) { model.change(entry, it) }
         Preference(stringResource(R.string.effect), rule.operationLabel())
         if (rule is Rule.ElementRule) {
-            if (rule.target() == Rule.Target.ITEM_ROOT) Preference(stringResource(R.string.whole_item))
             val op = rule.operation()
             if (op is Rule.Modify) {
                 op.width()?.let { Preference(stringResource(R.string.op_width), it.toString()) }
@@ -230,15 +229,16 @@ private fun Details(entry: Entry, model: ManagerModel) {
         }
         if (rule is Rule.ElementRule) {
             val item = rule.item()
-            val all = rule.cardinality() == Rule.Cardinality.ALL
             if (item == null) {
-                Section(stringResource(if (all) R.string.all_elements else R.string.unique_element))
+                Section(stringResource(R.string.unique_element))
             } else {
                 Section(stringResource(R.string.item_container))
                 ElementConditions(item.container())
                 item.rootClass()?.let { Preference(stringResource(R.string.item_root_class), it) }
                 item.viewType()?.let { Preference(stringResource(R.string.item_type), it.toString()) }
-                Section(stringResource(if (all) R.string.all_in_item else R.string.unique_in_item))
+                val target = if (rule.target() == Rule.Target.ITEM_ROOT) R.string.feed_card else R.string.feed_element
+                Preference(stringResource(R.string.feed_operation_target), stringResource(target))
+                Section(stringResource(R.string.feed_anchor))
             }
             ElementConditions(rule.element(), relative = item != null)
         }

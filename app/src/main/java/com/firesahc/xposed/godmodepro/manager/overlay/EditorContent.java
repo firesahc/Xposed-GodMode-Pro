@@ -134,8 +134,10 @@ final class EditorContent {
         String automatic = context.getString(R.string.editor_auto);
         property(filters.autoClass, R.string.element_type, automatic, type, true);
         property(filters.autoResource, R.string.editor_resource, automatic, resource, true);
-        optional(filters.listStructure, state.getString("ruleList", state.getString("ruleStructure")));
-        filters.matchPath.setText(state.getBoolean("item") ? R.string.relative_path : R.string.absolute_path);
+        optional(filters.listStructure, state.getString("ruleList"));
+        boolean feed = EditorRange.feed(state.getString("selectionMode"));
+        filters.filtersTitle.setText(feed ? R.string.range_anchor : R.string.editor_element_filters);
+        filters.matchPath.setText(feed ? R.string.relative_path : R.string.absolute_path);
         filters.matchParentType.setChecked(state.getBoolean("parent"));
         filters.matchPath.setChecked(state.getBoolean("path"));
         optional(filters.parentValue, state.getString("ruleParent"));
@@ -145,16 +147,18 @@ final class EditorContent {
     }
 
     private void showCondition(Bundle state, EditorPropertyBinding row, String key, int label, boolean enabled) {
-        String mode = state.getString(key + "Mode", "");
-        int description = switch (mode) {
+        boolean active = !state.getString(key + "Mode", "").isEmpty();
+        entry(row, label, conditionLabel(state, key), active ? state.getString(key + "Value") : null,
+                enabled && (active || state.getString(key) != null), active);
+    }
+
+    static int conditionLabel(Bundle state, String key) {
+        return switch (state.getString(key + "Mode", "")) {
             case "EXACT" -> R.string.mode_exact;
             case "CONTAINS" -> R.string.mode_contains;
             case "PREFIX" -> R.string.mode_prefix;
             case "SUFFIX" -> R.string.mode_suffix;
             default -> state.getString(key) == null ? R.string.condition_unavailable : R.string.condition_ignored;
         };
-        boolean active = !mode.isEmpty();
-        entry(row, label, description, active ? state.getString(key + "Value") : null,
-                enabled && (active || state.getString(key) != null), active);
     }
 }

@@ -98,11 +98,28 @@ public class PropertyLedgerTest {
         assertEquals(0.2f, host.get(Key.ALPHA));
     }
 
+    @Test public void failedRestoreNeverLeaksOldTextIntoAnotherBindingWithTheSameValue() {
+        var effects = new WindowEffects<Object>(new VisibilityLedger<>(null), ledger);
+        host.put(Key.TEXT, "old row");
+        host.put(Key.ALPHA, 1f);
+        ledger.reconcile(Map.of(view, Map.of(Key.TEXT, "common", Key.ALPHA, 0.4f)));
+        refused = Key.TEXT;
+        effects.endBinding(v -> v == view);
+        assertEquals(1f, host.get(Key.ALPHA));
+        assertFalse(ledger.owns(view, Map.of(Key.TEXT, "common")));
+        refused = null;
+        host.put(Key.TEXT, "common");
+        assertEquals("common", ledger.original(view, Key.TEXT, host.get(Key.TEXT)));
+        ledger.reconcile(Map.of(view, Map.of(Key.TEXT, "new edit")));
+        ledger.reconcile(Map.of());
+        assertEquals("common", host.get(Key.TEXT));
+    }
+
     @Test public void ruleOrderDoesNotAffectConflictsOrRestoration() {
         String pkg = "example.app";
         var window = new WindowSelector(Kind.ACTIVITY, pkg + "/Main", null, null, null, null);
         var selector = new ElementSelector("Label", null, null, null, null, null);
-        var target = new ElementTargetSelector(window, null, selector, Cardinality.UNIQUE, Target.ELEMENT);
+        var target = new ElementTargetSelector(window, null, selector, Target.ELEMENT);
         String first = RuleCodec.encode(new ElementRule("00000000-0000-0000-0000-000000000001", pkg, target,
                 new Modify(null, null, 0.3f, null, "new", null)));
         String second = RuleCodec.encode(new ElementRule("00000000-0000-0000-0000-000000000002", pkg, target,

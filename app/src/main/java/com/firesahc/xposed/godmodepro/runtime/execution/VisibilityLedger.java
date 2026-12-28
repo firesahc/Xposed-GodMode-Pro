@@ -39,6 +39,9 @@ public final class VisibilityLedger<T> {
         catch (RuntimeException ignored) { return false; }
     }
 
+    /** A host write can transfer ownership even when it sets the same visibility. */
+    public boolean tracks(T item) { return owned.contains(item); }
+
     public void reconcile(Set<T> wanted) {
         reconcile(wanted, Collections.emptySet());
     }
@@ -84,12 +87,22 @@ public final class VisibilityLedger<T> {
     }
 
     void invalidate(Predicate<T> affected, boolean restore) {
+        release(affected, restore, false);
+    }
+
+    void endBinding(Predicate<T> affected) {
+        release(affected, true, true);
+    }
+
+    private void release(Predicate<T> affected, boolean restore, boolean terminal) {
         for (T item : new ArrayList<>(owned)) {
-            if (!affected.test(item)) continue;
+            if (!affected.test(item) || !owned.contains(item)) continue;
             boolean mode = invisible.contains(item);
-            if (!restore) {
+            if (!restore || terminal) {
                 owned.remove(item);
                 invisible.remove(item);
+            }
+            if (!restore) {
                 record(Change.HOST_WRITE);
                 continue;
             }
@@ -108,7 +121,7 @@ public final class VisibilityLedger<T> {
                 }
             } catch (RuntimeException ignored) {
                 record(Change.RESTORE_FAILED);
-                // Keep the obligation while this binding is alive. dispose() is the final boundary.
+                // Only same-binding invalidations may retry. A recycled row has no old baseline.
             }
         }
     }

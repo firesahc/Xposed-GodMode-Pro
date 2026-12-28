@@ -39,6 +39,13 @@ public final class WindowEffects<T> {
         if (properties != null) properties.invalidate(affected);
     }
 
+    /** Called synchronously before the host reuses or detaches this subtree. */
+    public void endBinding(Predicate<T> affected) {
+        held.removeIf(effect -> affected.test(effect.view()));
+        visibility.endBinding(affected);
+        if (properties != null) properties.endBinding(affected);
+    }
+
     private static Map<Key, Object> fields(ElementOperation operation) {
         if (operation instanceof Remove) return Map.of(Key.ALPHA, 0f, Key.CLICKABLE, false);
         Modify m = (Modify) operation;

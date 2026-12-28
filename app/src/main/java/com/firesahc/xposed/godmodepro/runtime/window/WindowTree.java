@@ -24,18 +24,19 @@ final class WindowTree {
     private final WindowSnapshot snapshot;
 
     WindowTree(WindowSession session, VisibilityLedger<View> visibility, PropertyLedger<View> properties,
-               java.util.function.Function<View, Integer> itemType) {
+               WindowRuntime.Items itemType) {
         String host = session.host();
         int slash = host.indexOf('/');
         String pkg = slash > 0 ? host.substring(0, slash) : "";
         snapshot = WindowSnapshot.capture(pkg, session.ruleKind(), host, session.ownerClass(),
                 session.root(), new WindowSnapshot.Source<View>() {
-            private Integer type;
+            private boolean itemRoot;
             @Override public Integer viewType(View v) {
-                type = itemType == null ? null : itemType.apply(v);
-                return type;
+                // Unknown type must still delimit this item, especially inside nested lists.
+                itemRoot = itemType != null && itemType.isRoot(v);
+                return itemRoot ? itemType.viewType(v) : null;
             }
-            @Override public boolean itemRoot(View v) { return type != null; }
+            @Override public boolean itemRoot(View v) { return itemRoot; }
             private String resource;
             private String title = "";
             private boolean headingSeen;

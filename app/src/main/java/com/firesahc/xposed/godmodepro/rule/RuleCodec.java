@@ -14,9 +14,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Schema 4 uses unpadded Base64url. Enum names are wire identifiers, never ordinals. */
+/** Schema 5 uses unpadded Base64url. Enum names are wire identifiers, never ordinals. */
 public final class RuleCodec {
-    public static final int SCHEMA = 4;
+    public static final int SCHEMA = 5;
     public static final int MAX_LENGTH = 8192;
     public static final int MAX_SNAPSHOT_LENGTH = 64_000;
     private static final int WINDOW_DISMISS = 1;
@@ -111,7 +111,6 @@ public final class RuleCodec {
                     if (item.viewType() != null) out.writeInt(item.viewType());
                 }
                 writeElement(out, element.element());
-                out.writeUTF(element.cardinality().name());
                 out.writeUTF(element.target().name());
                 writeOperation(out, element.operation());
             }
@@ -141,7 +140,7 @@ public final class RuleCodec {
                 ItemScope item = in.readBoolean() ? new ItemScope(readElement(in), readString(in),
                         in.readBoolean() ? in.readInt() : null) : null;
                 ElementTargetSelector selector = new ElementTargetSelector(window, item, readElement(in),
-                        Cardinality.valueOf(in.readUTF()), Target.valueOf(in.readUTF()));
+                        Target.valueOf(in.readUTF()));
                 rule = new ElementRule(id, pkg, selector, readOperation(in, action));
             } else {
                 throw new Failure(Reason.MALFORMED);

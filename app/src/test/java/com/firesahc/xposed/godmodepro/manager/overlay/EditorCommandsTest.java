@@ -59,6 +59,23 @@ public class EditorCommandsTest {
         for (String action : actions) assertEquals(action, commands.poll());
     }
 
+    @Test public void scopeCommandsSetAnExplicitModeForTheAcknowledgedSelection() {
+        String feed = EditorRange.command("id", "UNIQUE", "FEED_ELEMENT", "AVAILABLE");
+        assertEquals("scope:set:id:FEED_ELEMENT", feed);
+        String card = EditorRange.command("id", "FEED_ELEMENT", "FEED_ROOT", "AVAILABLE");
+        assertEquals("scope:set:id:FEED_ROOT", card);
+        assertNull(EditorRange.command("id", "FEED_ROOT", "FEED_ROOT", "AVAILABLE"));
+        assertNull(EditorRange.command(null, "UNIQUE", "FEED_ROOT", "AVAILABLE"));
+        assertNull(EditorRange.command("id", "UNIQUE", "FEED_ROOT", "UNSUPPORTED"));
+        assertNull(EditorRange.command("id", "UNIQUE", "FEED_ELEMENT", "ROOT_SELECTED"));
+        assertEquals("scope:set:id:UNIQUE", EditorRange.command("id", "FEED_ROOT", "UNIQUE", "STALE"));
+        commands.offer(feed);
+        commands.offer(card);
+        assertTrue(commands.hasBarrier());
+        assertEquals(feed, commands.poll());
+        assertEquals(card, commands.poll());
+    }
+
     @Test public void switchDropsQueuedWorkAndInvalidatesInFlightReply() {
         long first = commands.session();
         commands.offer("save");

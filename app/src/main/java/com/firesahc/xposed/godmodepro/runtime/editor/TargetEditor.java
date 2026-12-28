@@ -244,6 +244,23 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 return state("操作参数无效或超出规则限制");
             }
         }
+        if (action.startsWith("scope:set:")) {
+            String prefix = "scope:set:" + edit.selectionId() + ":";
+            if (edit.selection() == null || edit.previewing() || !action.startsWith(prefix))
+                return state("选区已变化，请重新选择控件");
+            ElementSelectionOptions.Mode mode;
+            try {
+                mode = ElementSelectionOptions.Mode.valueOf(action.substring(prefix.length()));
+            } catch (IllegalArgumentException invalid) {
+                return state("未知匹配范围");
+            }
+            if (mode == edit.options().mode()) return state("");
+            if (mode != ElementSelectionOptions.Mode.UNIQUE && edit.selection().item() == null)
+                return state("请先选择可识别的卡片内元素");
+            boolean reset = edit.operation() != null;
+            if (!edit.changeMode(mode)) return stale("卡片或窗口已变化，请重新选择");
+            return state(reset ? "作用范围已更改，请重新选择移除或修改" : "");
+        }
         if (action.startsWith("condition:")) {
             if (edit.selection() == null || edit.previewing()) return state("请先选择可编辑的控件");
             return configure(action.substring(10));
@@ -258,11 +275,11 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             if (!edit.located()) return state("请先调整匹配条件");
             if (!edit.valid()) return stale("范围已变化，请重新选择并预览");
             boolean applied = edit.preview(captureImage
-                    ? PreviewCapture.draw(session.root(), edit.selected(), false, outline) : null);
+                    ? PreviewCapture.draw(session.root(), edit.target(), false, outline) : null);
             report(applied ? Edit.PREVIEW_APPLIED : Edit.PREVIEW_FAILED);
             return state(applied ? (edit.operation() instanceof Rule.Modify ? "预览中 · 已修改 " : "预览中 · 已隐藏 ")
                     + edit.selection().targetCount()
-                    + (edit.options().itemRoot() ? " 个列表项" : " 个控件") : "预览失败，请检查目标是否支持该操作");
+                    + (edit.options().itemRoot() ? " 张卡片" : " 个控件") : "预览失败，请检查目标是否支持该操作");
         }
         return state("未知指令");
     }
@@ -368,49 +385,18 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
 
     private Bundle configure(String command) {
         var options = edit.options();
-        var selection = edit.selection();
-        var text = options.text();
-        var description = options.description();
-        boolean parent = options.parent(), path = options.path(), all = options.all();
-        boolean item = options.item(), itemRoot = options.itemRoot(), matchType = options.matchType();
-        switch (command) {
-            case "item" -> {
-                if (!selection.itemAvailable()) return state("当前列表无法验证绑定");
-                item = !item;
-                if (item && text == null && description == null) {
-                    if (edit.selected() == null || current() != edit.selected()) return stale("控件已变化，请重新选择");
-                    ElementInfo observed = ElementInfo.from(sequence.at(position).node());
-                    if (observed.text() != null) text = new Rule.TextCondition(Rule.Mode.EXACT, observed.text());
-                    else if (observed.description() != null)
-                        description = new Rule.TextCondition(Rule.Mode.EXACT, observed.description());
-                }
-                itemRoot = false;
-                matchType = false;
-                path = false;
-            }
-            case "itemRoot" -> {
-                if (!item || !selection.itemAvailable()) return state("请先开启逐项匹配");
-                itemRoot = !itemRoot;
-            }
-            case "matchType" -> {
-                if (!item || !selection.itemAvailable() || selection.viewType() == null)
-                    return state("无法确认列表项类型");
-                matchType = !matchType;
-            }
-            case "parent" -> parent = !parent;
-            case "path" -> path = !path;
-            case "all" -> all = !all;
-            default -> {
-                String[] parts = command.split(":", 3);
-                if (parts.length != 3) return state("条件格式错误");
-                Rule.TextCondition condition = "IGNORE".equals(parts[1]) ? null
-                        : new Rule.TextCondition(Rule.Mode.valueOf(parts[1]), parts[2]);
-                if ("text".equals(parts[0])) text = condition;
-                else if ("description".equals(parts[0])) description = condition;
-                else return state("未知条件");
-            }
+        if ("parent".equals(command) || "path".equals(command))
+            return update(edit.selected(), options.structure("path".equals(command)));
+        String[] parts = command.split(":", 3);
+        if (parts.length != 3 || !("text".equals(parts[0]) || "description".equals(parts[0])))
+            return state("未知条件");
+        try {
+            Rule.TextCondition condition = "IGNORE".equals(parts[1]) ? null
+                    : new Rule.TextCondition(Rule.Mode.valueOf(parts[1]), parts[2]);
+            return update(edit.selected(), options.condition("text".equals(parts[0]), condition));
+        } catch (IllegalArgumentException invalid) {
+            return state("条件格式错误");
         }
-        return update(edit.selected(), new ElementSelectionOptions(text, description, parent, path, all, item, itemRoot, matchType));
     }
 
     private Bundle update(View view, ElementSelectionOptions requested) {
@@ -425,7 +411,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         return page == Page.ELEMENTS && edit.selection() != null && edit.operation() == null;
     }
 
-    /** Even UNIQUE can affect multiple rows when applied per item. */
+    /** The session verifies the preview and selected instances immediately before save. */
     public String capture() {
         if (page == Page.WINDOWS || browsing || choosingEvidence) return null;
         String encoded = edit.capture();
@@ -438,7 +424,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if (edit.draft() == null || session == null) return null;
         View root = session.root();
         boolean whole = page == Page.WHOLE;
-        View target = whole ? root : edit.selected();
+        View target = whole ? root : edit.target();
         CapturedPreview image = edit.previewing() ? edit.takeImage() : PreviewCapture.draw(root, target, whole, outline);
         CapturedPreview result = PreviewCapture.validated(root, target, image);
         if (result == null) report(Edit.IMAGE_UNAVAILABLE);
@@ -492,41 +478,28 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if (editing && selection != null) {
             out.putBoolean("editable", true);
             out.putBoolean("located", edit.located());
-            out.putBoolean("imageCapable", edit.selected() instanceof android.widget.ImageView);
+            out.putBoolean("imageCapable", edit.imageCapable());
             out.putString("selectionId", edit.selectionId());
             if (edit.operation() != null) out.putString("operation", OperationCommand.encode(edit.operation()));
             out.putBoolean("parent", options.parent());
             out.putBoolean("path", options.path());
-            out.putBoolean("all", options.all());
-            out.putBoolean("itemAvailable", selection.itemAvailable());
-            out.putBoolean("item", options.item());
-            out.putBoolean("itemRoot", options.itemRoot());
-            out.putBoolean("matchType", options.matchType());
-            if (selection.viewType() != null) out.putInt("viewType", selection.viewType());
+            out.putString("selectionMode", options.mode().name());
+            out.putString("feedAvailability", selection.availability());
+            var item = selection.item();
+            if (item != null) {
+                out.putString("containerClass", item.container().viewClass());
+                out.putString("containerResource", item.container().resource());
+                out.putString("itemRootClass", item.rootClass());
+                out.putInt("viewType", item.viewType());
+            }
+            out.putInt("attachedItemCount", selection.attached());
+            out.putInt("eligibleItemCount", selection.eligible());
+            out.putInt("incompleteGroups", selection.incomplete());
             putCondition(out, "text", observed.text(), options.text());
             putCondition(out, "description", observed.description(), options.description());
             out.putInt("candidateCount", selection.count());
             out.putInt("targetCount", selection.targetCount());
             out.putInt("ambiguousGroups", selection.ambiguousGroups());
-            // Older toolbars display this field directly. New clients also use it for range details.
-            String scope;
-            if (options.item()) {
-                scope = (options.all() ? "逐项全部" : "逐项唯一") + " · 证据 " + selection.count()
-                        + (options.itemRoot() ? " · 目标列表项 " : " · 目标控件 ") + selection.targetCount();
-                if (selection.ambiguousGroups() > 0) scope += " · 跳过歧义项 " + selection.ambiguousGroups();
-                if (!edit.located()) scope += " · 未定位所选项，请调整条件";
-                else if (edit.operation() == null) scope += " · 请选择移除或修改";
-                else scope += edit.previewing() ? " · 预览中" : " · 须预览后保存";
-            } else {
-                scope = "候选 " + selection.count() + " 个";
-                if (!edit.located()) scope += selection.count() > 1 && !options.all()
-                        ? " · 不唯一，请限定条件或选择全部" : " · 无法定位，请调整条件";
-                else if (edit.operation() == null) scope += " · 请选择移除或修改";
-                else if (options.all()) scope += edit.previewing() ? " · 全部预览中" : " · 全部匹配，须预览后保存";
-                else if (edit.needsPreview()) scope += edit.previewing() ? " · 修改预览中" : " · 修改须预览后保存";
-                else scope += " · 唯一匹配";
-            }
-            out.putString("scope", scope);
         }
         out.putString("message", message);
         out.putBoolean("whole", whole);

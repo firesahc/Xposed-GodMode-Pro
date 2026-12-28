@@ -10,7 +10,6 @@ import java.util.UUID;
 public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
     enum Kind { ACTIVITY, DIALOG, POPUP }
     enum Mode { EXACT, CONTAINS, PREFIX, SUFFIX }
-    enum Cardinality { UNIQUE, ALL }
     enum Target { ELEMENT, ITEM_ROOT }
 
     String id();
@@ -34,7 +33,8 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
                 : s.viewClass() != null ? s.viewClass() : "元素";
         if (this instanceof ElementRule e) {
             String verb = e.operation() instanceof Remove ? "移除" : "修改";
-            return verb + (e.cardinality() == Cardinality.ALL ? "全部 · " : " · ") + name;
+            if (e.item() == null) return verb + " · " + name;
+            return "信息流 · " + verb + (e.target() == Target.ITEM_ROOT ? "整张卡片" : "对应元素") + " · " + name;
         }
         return "关闭 · " + (window().title() == null ? "" : window().title().value() + " · ") + name;
     }
@@ -103,9 +103,9 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
 
     /** A null item scope means the entire window. Target resolves the node before any operation. */
     record ElementTargetSelector(WindowSelector window, ItemScope item, ElementSelector element,
-                                 Cardinality cardinality, Target target) {
+                                 Target target) {
         public ElementTargetSelector {
-            require(window != null && element != null && cardinality != null && target != null);
+            require(window != null && element != null && target != null);
             require(item != null || target == Target.ELEMENT);
         }
     }
@@ -154,15 +154,14 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
         }
 
         public ElementRule(String id, String packageName, WindowSelector window, ItemScope item,
-                           ElementSelector element, Cardinality cardinality, Target target) {
-            this(id, packageName, new ElementTargetSelector(window, item, element, cardinality, target),
+                           ElementSelector element, Target target) {
+            this(id, packageName, new ElementTargetSelector(window, item, element, target),
                     new Remove(false));
         }
 
         @Override public WindowSelector window() { return selector.window(); }
         public ItemScope item() { return selector.item(); }
         public ElementSelector element() { return selector.element(); }
-        public Cardinality cardinality() { return selector.cardinality(); }
         public Target target() { return selector.target(); }
 
         public ElementRule withOperation(ElementOperation next) {

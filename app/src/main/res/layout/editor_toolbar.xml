@@ -36,7 +36,7 @@
                     <Button style="@style/ToolEntry" android:id="@+id/conditions" android:text="@string/conditions"/>
                     <View android:layout_width="1dp" android:layout_height="20dp" android:background="@color/tool_divider"
                         android:importantForAccessibility="no"/>
-                    <Button style="@style/ToolEntry" android:id="@+id/range" android:text="@string/target_range"/>
+                    <Button style="@style/ToolEntry" android:id="@+id/range" android:text="@string/match_unique"/>
                 </LinearLayout>
                 <LinearLayout style="@style/ToolRow" android:id="@+id/operationPanel">
                     <Button style="@style/ToolEntry" android:id="@+id/remove" android:text="@string/remove"/>

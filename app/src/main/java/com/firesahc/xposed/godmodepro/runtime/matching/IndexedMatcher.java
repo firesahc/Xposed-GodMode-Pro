@@ -36,7 +36,7 @@ public final class IndexedMatcher {
             }
         }
         for (int i : resources.getOrDefault(resource, List.of())) visitor.accept(i);
-        // An unreadable ID can block uniqueness or ALL unless another condition excludes it.
+        // An unreadable ID can block uniqueness unless another condition excludes it.
         for (int i : resources.getOrDefault(null, List.of())) visitor.accept(i);
     }
 }

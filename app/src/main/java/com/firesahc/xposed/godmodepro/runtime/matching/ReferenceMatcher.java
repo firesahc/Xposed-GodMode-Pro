@@ -8,9 +8,7 @@ import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot.Node;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.function.IntConsumer;
 
 /** Exhaustive oracle for one validated rule. All indices are local to this observation. */
@@ -19,16 +17,25 @@ public final class ReferenceMatcher {
 
     public enum Status { MATCHED, NOT_MATCHED, INCOMPLETE, AMBIGUOUS, UNAVAILABLE }
 
-    /** Root 0 denotes the whole window, including failure to locate a unique list. */
-    public record Group(int root, Status status, int candidateCount, List<Integer> targets) {
+    public enum Unit { WINDOW, CONTAINER, CARD, EXCLUDED_CARD }
+
+    /** Excluded cards count towards the observed total but supply no anchor candidates. */
+    public record Group(Unit unit, int root, Status status, int candidateCount, List<Integer> targets, int mappedAnchor) {
+        public Group(Unit unit, int root, Status status, int candidateCount, List<Integer> targets) {
+            this(unit, root, status, candidateCount, targets, -1);
+        }
+
         public Group {
             targets = Collections.unmodifiableList(new ArrayList<>(targets));
         }
     }
 
     /** Evidence includes ambiguous candidates, but only successful groups contribute targets. */
-    public record Summary(List<Integer> targets, int evidenceCount, int ambiguousGroups, boolean incomplete) {
+    public record Summary(List<Integer> targets, int evidenceCount, int ambiguousGroups, boolean incomplete,
+                          boolean containerAmbiguous, int attachedItemCount, int eligibleItemCount,
+                          int incompleteGroups, List<Integer> mappedAnchors) {
         public Summary {
+            mappedAnchors = List.copyOf(mappedAnchors);
             targets = Collections.unmodifiableList(new ArrayList<>(targets));
         }
     }
@@ -40,17 +47,34 @@ public final class ReferenceMatcher {
         }
 
         public Summary summary() {
-            if (window != Status.MATCHED) return new Summary(List.of(), 0, 0, window == Status.INCOMPLETE);
-            Set<Integer> targets = new LinkedHashSet<>();
-            int evidence = 0, ambiguous = 0;
-            boolean incomplete = false;
+            if (window != Status.MATCHED)
+                return new Summary(List.of(), 0, 0, window == Status.INCOMPLETE, false, 0, 0, 0, List.of());
+            List<Integer> targets = new ArrayList<>();
+            List<Integer> anchors = new ArrayList<>();
+            int evidence = 0, ambiguous = 0, attached = 0, eligible = 0, incompleteGroups = 0;
+            boolean incomplete = false, containerAmbiguous = false;
             for (Group group : groups) {
+                if (group.unit() == Unit.CONTAINER) {
+                    containerAmbiguous = group.status() == Status.AMBIGUOUS;
+                    incomplete = group.status() == Status.INCOMPLETE;
+                    continue;
+                }
+                if (group.unit() == Unit.CARD || group.unit() == Unit.EXCLUDED_CARD) {
+                    attached++;
+                    if (group.unit() == Unit.CARD) eligible++;
+                    if (group.status() == Status.INCOMPLETE) incompleteGroups++;
+                }
                 evidence += group.candidateCount();
-                if (group.status() == Status.MATCHED) targets.addAll(group.targets());
+                // Each matched group owns one distinct card or the single window target.
+                if (group.status() == Status.MATCHED) {
+                    targets.addAll(group.targets());
+                    if (group.mappedAnchor() >= 0) anchors.add(group.mappedAnchor());
+                }
                 if (group.status() == Status.AMBIGUOUS) ambiguous++;
                 if (group.status() == Status.INCOMPLETE) incomplete = true;
             }
-            return new Summary(new ArrayList<>(targets), evidence, ambiguous, incomplete);
+            return new Summary(targets, evidence, ambiguous, incomplete,
+                    containerAmbiguous, attached, eligible, incompleteGroups, anchors);
         }
     }
 
@@ -72,7 +96,7 @@ public final class ReferenceMatcher {
 
     /** Authoring runs the same admission and scope checks before an operation has been chosen. */
     public static Summary locate(String packageName, ElementTargetSelector selector, WindowSnapshot snapshot) {
-        ActiveRules.validate(packageName, selector);
+        ActiveRules.validate(selector);
         Status window = matchWindow(packageName, selector.window(), false, snapshot, null);
         if (window != Status.MATCHED) return new Result(window, List.of()).summary();
         return matchElement(selector, snapshot);
@@ -91,7 +115,7 @@ public final class ReferenceMatcher {
                                             ResourceIndex index) {
         if (element.item() == null) {
             Candidates candidates = scan(nodes, element.element(), index);
-            return List.of(candidates.finish(0, element.cardinality(), element.target()));
+            return List.of(candidates.finish(Unit.WINDOW, 0, element.target()));
         }
         return matchItems(nodes, element, index);
     }
@@ -132,9 +156,25 @@ public final class ReferenceMatcher {
         return candidates;
     }
 
+    public static Status containerStatus(ElementSelector container, WindowSnapshot snapshot) {
+        if (!snapshot.complete()) return Status.INCOMPLETE;
+        return matchContainer(snapshot.nodes(), container, null).status();
+    }
+
+    private static Group matchContainer(List<Node> nodes, ElementSelector selector, ResourceIndex index) {
+        Group match = scan(nodes, selector, index).finish(Unit.CONTAINER, 0, Target.ELEMENT);
+        if (match.status() != Status.MATCHED) return match;
+        // A unique ID or window path can identify the same slot after an outer card is
+        // rebound. A single ItemScope cannot identify the owner of a nested list.
+        for (int i = match.targets().get(0); i > 0; i = nodes.get(i).parentIndex()) {
+            if (nodes.get(i).itemRoot()) return new Group(Unit.CONTAINER, 0, Status.UNAVAILABLE, 0, List.of());
+        }
+        return match;
+    }
+
     private static List<Group> matchItems(List<Node> nodes, ElementTargetSelector rule, ResourceIndex index) {
         ItemScope scope = rule.item();
-        Group container = scan(nodes, scope.container(), index).finish(0, Cardinality.UNIQUE, Target.ELEMENT);
+        Group container = matchContainer(nodes, scope.container(), index);
         if (container.status() != Status.MATCHED) return List.of(container);
         int list = container.targets().get(0);
         List<Group> groups = new ArrayList<>();
@@ -149,13 +189,13 @@ public final class ReferenceMatcher {
         for (int i = 1; i < nodes.size(); i++) {
             Node node = nodes.get(i);
             if (node.itemRoot() && node.parentIndex() == list) {
-                items[i] = new Candidates();
                 Status eligible = and(same(scope.rootClass(), node.viewClass()),
                         same(scope.viewType(), node.viewType()));
-                if (eligible != Status.MATCHED) {
-                    items[i].incomplete = eligible == Status.INCOMPLETE;
-                    continue;
-                }
+                items[i] = new Candidates();
+                if (eligible == Status.MATCHED) nearestItem[i] = i;
+                else items[i].excluded = eligible;
+                // A card root is only an action target, never its own anchor.
+                continue;
             }
             if (containerRoot[i] && !node.itemRoot()) continue;
             int root = node.itemRoot() ? i : nearestItem[node.parentIndex()];
@@ -165,7 +205,7 @@ public final class ReferenceMatcher {
             }
         }
         for (int i = 1; i < items.length; i++) {
-            if (items[i] != null) groups.add(items[i].finish(i, rule.cardinality(), rule.target()));
+            if (items[i] != null) groups.add(items[i].finish(Unit.CARD, i, rule.target()));
         }
         return groups;
     }
@@ -210,27 +250,33 @@ public final class ReferenceMatcher {
     }
 
     private static final class Candidates {
-        final List<Integer> hits = new ArrayList<>();
+        int count;
+        int first;
+        Status excluded;
         boolean incomplete;
 
         void add(int index, Status status) {
-            if (status == Status.MATCHED) hits.add(index);
+            if (status == Status.MATCHED) {
+                if (count == 0) first = index;
+                count++;
+            }
             if (status == Status.INCOMPLETE) incomplete = true;
         }
 
         Status existence() {
-            if (!hits.isEmpty()) return Status.MATCHED;
+            if (count > 0) return Status.MATCHED;
             return incomplete ? Status.INCOMPLETE : Status.NOT_MATCHED;
         }
 
-        Group finish(int root, Cardinality cardinality, Target target) {
-            int count = hits.size();
-            if (incomplete) return new Group(root, Status.INCOMPLETE, count, List.of());
-            if (count == 0) return new Group(root, Status.NOT_MATCHED, 0, List.of());
-            if (cardinality == Cardinality.UNIQUE && count > 1) {
-                return new Group(root, Status.AMBIGUOUS, count, List.of());
+        Group finish(Unit unit, int root, Target target) {
+            if (excluded != null) return new Group(Unit.EXCLUDED_CARD, root, excluded, 0, List.of());
+            if (incomplete) return new Group(unit, root, Status.INCOMPLETE, count, List.of());
+            if (count == 0) return new Group(unit, root, Status.NOT_MATCHED, 0, List.of());
+            if (count > 1) {
+                return new Group(unit, root, Status.AMBIGUOUS, count, List.of());
             }
-            return new Group(root, Status.MATCHED, count, target == Target.ITEM_ROOT ? List.of(root) : hits);
+            if (target == Target.ITEM_ROOT) return new Group(unit, root, Status.MATCHED, count, List.of(root), first);
+            return new Group(unit, root, Status.MATCHED, count, List.of(first));
         }
     }
 }

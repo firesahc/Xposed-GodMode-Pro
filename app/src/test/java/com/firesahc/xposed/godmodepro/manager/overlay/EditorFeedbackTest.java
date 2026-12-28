@@ -4,41 +4,41 @@ import com.firesahc.xposed.godmodepro.manager.overlay.EditorFeedback.Result;
 
 import org.junit.Test;
 
+import static com.firesahc.xposed.godmodepro.manager.overlay.EditorRange.*;
 import static org.junit.Assert.*;
 
 public class EditorFeedbackTest {
     @Test public void candidatesAreNotTargetsUntilSelectionIsValid() {
-        assertEquals("候选 3 个 · 请限定条件", new Result(3, 0, 0, false, false, false, false, false).summary("op:gone"));
-        assertEquals("无法定位 · 请调整条件", new Result(1, 0, 0, false, false, false, false, false).summary("op:gone"));
-        assertEquals("唯一匹配 · 命中 1 个", new Result(1, 1, 0, true, false, false, false, false).summary("op:gone"));
+        assertEquals("候选 3 个 · 请限定条件", new Result(3, 0, 0, 0, false, false, UNIQUE, false).summary("op:gone"));
+        assertEquals("无法定位 · 请调整条件", new Result(1, 0, 0, 0, false, false, UNIQUE, false).summary(null));
+        assertEquals("未定位基准元素 · 请调整条件", new Result(3, 1, 1, 0, false, false, ROOT, true).summary(null));
+        assertEquals("有 2 张卡片读取不完整 · 请重新选择", new Result(3, 1, 0, 2, false, false, ELEMENT, true).summary(null));
     }
 
-    @Test public void previewPersistsAcrossPollsForUniqueAndBatch() {
-        assertEquals("预览中 · 已隐藏 1 个", new Result(1, 1, 0, true, true, false, false, false).summary("op:gone"));
-        assertEquals("全部命中 3 个 · 请先预览", new Result(3, 3, 0, true, false, true, false, false).summary("op:gone"));
-        assertEquals("预览中 · 已隐藏 3 个", new Result(3, 3, 0, true, true, true, false, false).summary("op:gone"));
+    @Test public void uniqueRemovalDoesNotRequirePreviewButModificationDoes() {
+        assertEquals("唯一匹配 · 命中 1 个", new Result(1, 1, 0, 0, true, false, UNIQUE, false).summary("op:gone"));
+        assertEquals("预览中 · 已隐藏 1 个", new Result(1, 1, 0, 0, true, true, UNIQUE, false).summary("op:gone"));
+        assertEquals("命中 1 个 · 请先预览", new Result(1, 1, 0, 0, true, false, UNIQUE, true).summary("op:modify:payload"));
     }
 
-    @Test public void perItemReportsDistinctTargetsAndSkippedRows() {
-        assertEquals("命中 2 项 · 跳过 1 项 · 请先预览", new Result(4, 2, 1, true, false, false, true, true).summary("op:gone"));
-        assertEquals("预览中 · 已隐藏 2 项", new Result(4, 2, 1, true, true, true, true, true).summary("op:gone"));
-        assertEquals("逐项命中 2 个 · 请先预览", new Result(2, 2, 0, true, false, false, true, false).summary("op:gone"));
+    @Test public void feedReportsDistinctTargetsAndSkippedCardsEvenWhilePreviewing() {
+        var cards = new Result(4, 2, 1, 0, true, false, ROOT, true);
+        assertEquals("命中 2 张卡片 · 跳过 1 张歧义卡片 · 请先预览", cards.summary("op:gone"));
+        assertEquals("命中 2 张卡片 · 跳过 1 张歧义卡片 · 请选择移除或修改", cards.summary(null));
+        var preview = new Result(4, 2, 1, 0, true, true, ROOT, true);
+        assertEquals("预览中 · 已隐藏 2 张卡片 · 跳过 1 张歧义卡片", preview.summary("op:gone"));
+        assertEquals("命中 2 个元素 · 请先预览", new Result(2, 2, 0, 0, true, false, ELEMENT, true).summary("op:gone"));
     }
 
     @Test public void locatedWithoutOperationIsNotAMissingMatch() {
-        var located = new Result(1, 1, 0, true, false, false, false, false);
+        var located = new Result(1, 1, 0, 0, true, false, UNIQUE, false);
         assertEquals("命中 1 个 · 请选择移除或修改", located.summary(null));
-        assertEquals("命中 1 个 · 请先预览", located.summary("op:modify:payload"));
-        var ambiguous = new Result(2, 0, 0, false, false, false, false, false);
-        assertEquals("候选 2 个 · 请限定条件", ambiguous.summary(null));
-        var items = new Result(4, 2, 1, true, false, false, true, true);
-        assertEquals("命中 2 项 · 跳过 1 项 · 请选择移除或修改", items.summary(null));
     }
 
     @Test public void modificationPreviewDoesNotReportHiddenTargets() {
-        var preview = new Result(2, 2, 0, true, true, true, false, false);
-        assertEquals("预览中 · 已修改 2 个", preview.summary("op:modify:payload"));
-        assertEquals("预览中 · 已隐藏 2 个", preview.summary("op:invisible"));
+        var preview = new Result(2, 2, 0, 0, true, true, ELEMENT, true);
+        assertEquals("预览中 · 已修改 2 个元素", preview.summary("op:modify:payload"));
+        assertEquals("预览中 · 已隐藏 2 个元素", preview.summary("op:invisible"));
     }
 
     @Test public void successfulOperationsAreNotWarnings() {

@@ -18,6 +18,7 @@ import com.firesahc.xposed.godmodepro.ipc.IResult;
 import com.firesahc.xposed.godmodepro.ipc.ITarget;
 import com.firesahc.xposed.godmodepro.ipc.PreviewPixels;
 import com.firesahc.xposed.godmodepro.platform.xposed.WindowHooks;
+import com.firesahc.xposed.godmodepro.platform.xposed.ListHooks;
 import com.firesahc.xposed.godmodepro.runtime.window.ForegroundMonitor;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime;
 import com.firesahc.xposed.godmodepro.runtime.editor.TargetEditor;
@@ -56,9 +57,9 @@ final class TargetEntry extends ITarget.Stub {
     static void start(Application app, String packageName) {
         TargetEntry entry = new TargetEntry(app, packageName);
         WindowHooks.install(entry.runtime);
-        if (com.firesahc.xposed.godmodepro.rule.ActiveRules.itemLab(packageName))
-            com.firesahc.xposed.godmodepro.platform.xposed.ListHooks.install(app.getClassLoader(), entry.runtime);
-        entry.runtime.start();
+        // Keep binding revisions current during picker hand-off, even across editing grants.
+        entry.runtime.start(() -> ListHooks.install(app.getClassLoader(), entry.runtime,
+                () -> entry.editor != null || entry.pick != null || entry.runtime.hasItemRules()));
         entry.connection.execute(() -> entry.connect(0));
     }
 
@@ -181,7 +182,8 @@ final class TargetEntry extends ITarget.Stub {
                 // The toolbar's text field can transiently own focus even after Apply. Only
                 // draft configuration and status are safe during this handoff.
                 if (automatic && !state.focused() && !"status".equals(action)
-                        && (action == null || !action.startsWith("condition:") && !action.startsWith("op:")
+                        && (action == null || !action.startsWith("condition:") && !action.startsWith("scope:")
+                        && !action.startsWith("op:")
                         && !action.equals("cancelPreview"))) throw new SecurityException();
                 main.removeCallbacks(expire);
                 main.postDelayed(expire, 8000);

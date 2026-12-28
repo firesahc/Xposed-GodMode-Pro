@@ -142,15 +142,12 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         ui.filters.matchDescription.getRoot().setOnClickListener(v -> openInput("description"));
         bindSwitch(ui.filters.matchParentType, "parent");
         bindSwitch(ui.filters.matchPath, "path");
-        ui.rangePanel.matchUnique.setOnClickListener(v -> {
-            if (latest.getBoolean("all")) service.runCommand("condition:all");
+        ui.rangePanel.matchUnique.setOnClickListener(v -> chooseRange(EditorRange.UNIQUE));
+        ui.rangePanel.matchFeed.setOnClickListener(v -> {
+            if (latest != null && !EditorRange.feed(latest.getString("selectionMode"))) chooseRange(EditorRange.ELEMENT);
         });
-        ui.rangePanel.matchAll.setOnClickListener(v -> {
-            if (!latest.getBoolean("all")) service.runCommand("condition:all");
-        });
-        bindSwitch(ui.rangePanel.byItem, "item");
-        bindSwitch(ui.rangePanel.itemRoot, "itemRoot");
-        bindSwitch(ui.rangePanel.matchType, "matchType");
+        ui.rangePanel.feedElement.setOnClickListener(v -> chooseRange(EditorRange.ELEMENT));
+        ui.rangePanel.feedRoot.setOnClickListener(v -> chooseRange(EditorRange.ROOT));
         ui.conditionEditor.cancelCondition.setOnClickListener(v -> cancelInput());
         ui.conditionEditor.ignore.setOnClickListener(v -> apply("IGNORE"));
         ui.conditionEditor.exact.setOnClickListener(v -> apply("EXACT"));
@@ -159,6 +156,15 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         ui.conditionEditor.suffix.setOnClickListener(v -> apply("SUFFIX"));
         ui.undo.setOnClickListener(v -> service.runCommand("undo"));
         ui.save.setOnClickListener(v -> service.runCommand("save"));
+    }
+
+    private void chooseRange(String next) {
+        if (busy || latest == null || latest.getBoolean("previewing") || pages.panel() != Panel.RANGE) return;
+        String action = EditorRange.command(latest.getString("selectionId"), latest.getString("selectionMode"),
+                next, latest.getString("feedAvailability"));
+        // RadioButton checks itself before onClick. Keep the acknowledged choice until the reply.
+        EditorRange.render(ui.rangePanel, latest, true);
+        if (action != null) service.runCommand(action);
     }
 
     private void bindSwitch(CompoundButton button, String key) {
@@ -695,6 +701,9 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         markOperation(ui.remove, R.string.remove, "op:gone".equals(command) || "op:invisible".equals(command));
         markOperation(ui.modify, R.string.modify, command.startsWith("op:modify:"));
         ui.conditions.setEnabled(enabled);
+        ui.range.setText(EditorRange.feed(state.getString("selectionMode")) ? R.string.match_feed : R.string.match_unique);
+        ui.range.setContentDescription(context.getString(R.string.condition_label,
+                context.getString(R.string.target_range), ui.range.getText()));
         ui.range.setEnabled(enabled);
         if (filters) content.renderConditions(state, enabled);
         if (range) EditorRange.render(ui.rangePanel, state, enabled);

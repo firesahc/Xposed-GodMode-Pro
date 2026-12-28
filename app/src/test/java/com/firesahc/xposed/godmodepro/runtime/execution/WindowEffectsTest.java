@@ -134,6 +134,23 @@ public class WindowEffectsTest {
         assertEquals(Long.MAX_VALUE, apply(null, null, 10).deadline());
     }
 
+    @Test public void failedRestoreReleasesOnlyRecycledRowsAndCannotRetryAgainstNewBinding() {
+        var plan = new RuleIndex.Plan(false, Map.of("ad", List.of(1, 2)), Set.of(), List.of());
+        apply(plan, null, 0);
+        a.refuseRestore = true;
+        effects.endBinding(item -> item == a);
+        assertEquals(1, ledger.drain(VisibilityLedger.Change.RESTORE_FAILED));
+        assertFalse(ledger.owns(a));
+        assertTrue(ledger.owns(b));
+        a.refuseRestore = false;
+        a.hidden = true; // The next row happens to be hidden by its host.
+        assertEquals(210, apply(null, null, 10).deadline());
+        apply(null, null, 210);
+        assertTrue(a.hidden);
+        assertEquals(1, a.writes);
+        assertFalse(b.hidden);
+    }
+
     @Test public void failedInvalidationRestoreRemainsOwnedUntilNextPass() {
         ledger.reconcile(Set.of(a));
         a.refuseRestore = true;

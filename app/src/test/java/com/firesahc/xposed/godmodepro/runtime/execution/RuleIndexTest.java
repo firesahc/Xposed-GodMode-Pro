@@ -47,7 +47,7 @@ public class RuleIndexTest {
     }
 
     private static ElementRule hide(WindowSelector window) {
-        return new ElementRule(id(), PKG, window, null, LEFT, Cardinality.UNIQUE, Target.ELEMENT);
+        return new ElementRule(id(), PKG, window, null, LEFT, Target.ELEMENT);
     }
 
     @Test public void closeOnlyWhenExpectedTitleAndWindowMatch() {
@@ -99,26 +99,27 @@ public class RuleIndexTest {
         assertTrue(result.incomplete().isEmpty());
     }
 
-    @Test public void allAndWindowEvidenceAreIndependentOfRuleOrderAndRequireCompleteObservation() {
+    @Test public void ambiguityAndWindowEvidenceAreIndependentOfRuleOrderAndRequireCompleteObservation() {
         WindowSelector scope = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
         ElementSelector marker = new ElementSelector("Label", PKG + ":id/source", null, null, null, null);
         WindowSelector narrowed = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, marker);
-        ElementRule all = new ElementRule(id(), PKG, narrowed, null, LEFT, Cardinality.ALL, Target.ELEMENT);
-        ElementRule evidence = new ElementRule(id(), PKG, scope, null, marker, Cardinality.UNIQUE, Target.ELEMENT);
+        ElementRule ambiguous = new ElementRule(id(), PKG, narrowed, null, LEFT, Target.ELEMENT);
+        ElementRule evidence = new ElementRule(id(), PKG, scope, null, marker, Target.ELEMENT);
         List<Node> nodes = List.of(ROOT, BUTTON,
                 new Node(0, 1, "Button", LEFT.resource(), "other", "", null, false),
                 new Node(0, 2, "Label", marker.resource(), "source", "", null, false));
-        String first = RuleCodec.encode(all), second = RuleCodec.encode(evidence);
+        String first = RuleCodec.encode(ambiguous), second = RuleCodec.encode(evidence);
         RuleIndex index = new RuleIndex(PKG, List.of(first, second));
         WindowSnapshot snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", nodes, true);
-        RuleIndex.Plan plan = index.evaluate(snapshot, all);
-        assertEquals(Map.of(all.id(), List.of(1, 2), evidence.id(), List.of(3)), plan.targets());
-        assertEquals(plan.targets().get(all.id()), plan.previewTargets());
-        assertEquals(plan, new RuleIndex(PKG, List.of(second, first)).evaluate(snapshot, all));
-        assertTrue(index.evaluate(panel(Kind.ACTIVITY, ""), all).targets().isEmpty());
+        RuleIndex.Plan plan = index.evaluate(snapshot, ambiguous);
+        assertEquals(Map.of(evidence.id(), List.of(3)), plan.targets());
+        assertTrue(plan.previewTargets().isEmpty());
+        assertEquals(1, plan.previewAmbiguousGroups());
+        assertEquals(plan, new RuleIndex(PKG, List.of(second, first)).evaluate(snapshot, ambiguous));
+        assertTrue(index.evaluate(panel(Kind.ACTIVITY, ""), ambiguous).targets().isEmpty());
         RuleIndex.Plan partial = index.evaluate(new WindowSnapshot(PKG, Kind.ACTIVITY, HOST,
-                "", "", "", nodes, false), all);
-        assertEquals(Set.of(all.id(), evidence.id()), partial.incomplete());
+                "", "", "", nodes, false), ambiguous);
+        assertEquals(Set.of(ambiguous.id(), evidence.id()), partial.incomplete());
         assertTrue(partial.targets().isEmpty());
         assertTrue(partial.previewTargets().isEmpty());
     }
