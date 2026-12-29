@@ -89,7 +89,7 @@ public final class WindowRuntime implements WindowRegistry.Events {
         return edit;
     }
     String packageName() { return packageName; }
-    boolean itemsEnabled() { return itemType != null; }
+    public boolean itemsEnabled() { return itemType != null; }
     WindowBinding binding(WindowSession session) { return bindings.get(session); }
 
     WindowTree inspect(WindowSession session) {
@@ -111,8 +111,10 @@ public final class WindowRuntime implements WindowRegistry.Events {
 
     public void disableItems() {
         itemType = null;
-        if (edit.options() != null && edit.options().item()) edit.invalidate(v -> true);
+        edit.disableItems();
         for (WindowBinding b : new ArrayList<>(bindings.values())) b.disableItems();
+        // An editor-only window may have no rule observer to request a redraw.
+        if (edit.selected() != null) edit.selected().postInvalidateOnAnimation();
     }
 
     public void beforeItemChange(View root) {

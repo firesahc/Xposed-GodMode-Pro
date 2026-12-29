@@ -118,13 +118,14 @@ final class WindowTree {
         ElementSequence<View> sequence = new ElementSequence<>(revision, snapshot.title());
         android.graphics.Rect visible = new android.graphics.Rect();
         boolean[] shown = new boolean[views.size()];
+        boolean[] feedHints = RuleCapture.feedHints(snapshot);
         for (int i = 0; i < views.size(); i++) {
             View view = views.get(i);
             var node = snapshot.nodes().get(i);
             shown[i] = (i == 0 || shown[node.parentIndex()])
                     && view.getVisibility() == View.VISIBLE && view.getAlpha() > 0;
             if (i > 0 && shown[i] && view.getGlobalVisibleRect(visible) && !visible.isEmpty())
-                sequence.add(view, views.get(node.parentIndex()), node);
+                sequence.add(view, views.get(node.parentIndex()), node, feedHints[i]);
         }
         return sequence;
     }

@@ -17,7 +17,7 @@ public class ElementSequenceTest {
 
     private static ElementSequence<Object> sequence(long revision, Object... views) {
         var sequence = new ElementSequence<>(revision, "");
-        for (int i = 0; i < views.length; i++) sequence.add(views[i], PARENT, node(i, "old"));
+        for (int i = 0; i < views.length; i++) sequence.add(views[i], PARENT, node(i, "old"), false);
         return sequence;
     }
 
@@ -52,8 +52,8 @@ public class ElementSequenceTest {
             assertNotEquals(initial.version(), refreshed.version());
         }
         var shifted = new ElementSequence<>(3, "");
-        shifted.add(FIRST, PARENT, node(2, "old"));
-        shifted.add(SECOND, PARENT, node(3, "old"));
+        shifted.add(FIRST, PARENT, node(2, "old"), false);
+        shifted.add(SECOND, PARENT, node(3, "old"), false);
         shifted.inheritVersion(initial, -1);
         assertNotEquals(initial.version(), shifted.version());
     }
@@ -61,13 +61,29 @@ public class ElementSequenceTest {
     @Test public void refreshedTextKeepsCoordinatesButEvidenceMustBeRechecked() {
         var original = sequence(0, FIRST);
         var current = new ElementSequence<>(0, "");
-        current.add(FIRST, PARENT, node(0, "new"));
+        current.add(FIRST, PARENT, node(0, "new"), false);
         current.inheritVersion(original, 0);
         assertNotEquals(original.version(), current.version());
         current.inheritVersion(original, -1);
         assertEquals(original.version(), current.version());
         assertNotEquals(original.at(0).marker(), current.at(0).marker());
-        current.add(SECOND, PARENT, node(1, null));
+        current.add(SECOND, PARENT, node(1, null), false);
         assertNull(current.at(1).marker());
+    }
+
+    @Test public void inheritedSliderVersionDoesNotReuseOldFeedHints() {
+        var initial = sequence(0, FIRST, SECOND);
+        var available = new ElementSequence<>(0, "");
+        available.add(FIRST, PARENT, node(0, "old"), true);
+        available.add(SECOND, PARENT, node(1, "old"), false);
+        available.inheritVersion(initial, -1);
+        assertEquals(initial.version(), available.version());
+        assertTrue(available.at(0).feedAvailable());
+        assertFalse(available.at(1).feedAvailable());
+
+        var unavailable = sequence(0, FIRST, SECOND);
+        unavailable.inheritVersion(available, -1);
+        assertEquals(initial.version(), unavailable.version());
+        assertFalse(unavailable.at(0).feedAvailable());
     }
 }

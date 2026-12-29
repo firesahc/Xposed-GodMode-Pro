@@ -16,7 +16,7 @@ public final class ElementSequence<T> {
     private final String title;
     private final boolean complete;
 
-    public record Entry<T>(T view, T parent, Node node) {
+    public record Entry<T>(T view, T parent, Node node, boolean feedAvailable) {
         public Rule.ElementSelector marker() {
             try { return RuleCapture.marker(node); }
             catch (IllegalArgumentException unavailable) { return null; }
@@ -43,7 +43,9 @@ public final class ElementSequence<T> {
         this.title = title;
     }
 
-    void add(T view, T parent, Node node) { entries.add(new Entry<>(view, parent, node)); }
+    void add(T view, T parent, Node node, boolean feedAvailable) {
+        entries.add(new Entry<>(view, parent, node, feedAvailable));
+    }
 
     public boolean complete() { return complete; }
     public int size() { return entries.size(); }
@@ -61,7 +63,7 @@ public final class ElementSequence<T> {
         return Math.max(0, Math.min(current + delta, size() - 1));
     }
 
-    /** A refreshed observation may keep the slider coordinates, never the old text or description. */
+    /** Only slider coordinates survive a refresh. Content and feed hints always use the new snapshot. */
     public void inheritVersion(ElementSequence<T> previous, int evidencePosition) {
         if (!complete || previous == null || !previous.complete || previous.bindingRevision != bindingRevision || previous.size() != size()) return;
         for (int i = 0; i < size(); i++) if (!at(i).samePlace(previous.at(i))) return;

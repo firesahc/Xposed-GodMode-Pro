@@ -8,7 +8,9 @@ import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static com.firesahc.xposed.godmodepro.runtime.matching.ReferenceMatcher.Status.MATCHED;
@@ -72,17 +74,77 @@ final class RuleCapture {
     }
 
     record Feed(String availability, ItemScope item) {}
+    private record Container(String availability, ElementSelector selector) {}
 
     static Feed feed(WindowSnapshot snapshot, int selected, int root) {
         if (!snapshot.complete()) return new Feed("INCOMPLETE", null);
         if (root == 0) return new Feed("NOT_IN_LIST", null);
         if (selected == root) return new Feed("ROOT_SELECTED", null);
+        var lists = listRoots(snapshot);
+        for (int i = selected; i != root; i = snapshot.nodes().get(i).parentIndex()) {
+            if (lists[i]) return new Feed("CONTAINER_AMBIGUOUS", null);
+        }
+        return cardFeed(snapshot, root, null);
+    }
+
+    /** Match the boundary in ReferenceMatcher.matchItems, even for a holder with an unknown type. */
+    private static boolean[] listRoots(WindowSnapshot snapshot) {
+        var nodes = snapshot.nodes();
+        boolean[] lists = new boolean[nodes.size()];
+        for (int i = 1; i < nodes.size(); i++) {
+            var node = nodes.get(i);
+            if (node.itemRoot()) lists[node.parentIndex()] = true;
+        }
+        return lists;
+    }
+
+    /** Parents precede children. A nested card starts its own scope even when its binding is unknown. */
+    static boolean[] feedHints(WindowSnapshot snapshot) {
+        var nodes = snapshot.nodes();
+        boolean[] hints = new boolean[nodes.size()];
+        if (!snapshot.complete()) return hints;
+        boolean[] lists = listRoots(snapshot);
+        boolean[] cards = new boolean[nodes.size()];
+        var containers = new HashMap<Integer, Container>();
+        for (int i = 1; i < nodes.size(); i++) {
+            var node = nodes.get(i);
+            if (node.itemRoot()) {
+                cards[i] = cardFeed(snapshot, i, containers).item() != null;
+            } else if (!lists[i]) {
+                int parent = node.parentIndex();
+                hints[i] = cards[parent] || hints[parent];
+            }
+        }
+        return hints;
+    }
+
+    private static Feed cardFeed(WindowSnapshot snapshot, int root, Map<Integer, Container> containers) {
         var card = snapshot.nodes().get(root);
         int listIndex = card.parentIndex();
         if (listIndex < 1 || card.viewType() == null || card.viewClass() == null)
             return new Feed("BINDING_UNKNOWN", null);
+        var list = containers == null ? container(snapshot, listIndex)
+                : containers.computeIfAbsent(listIndex, index -> container(snapshot, index));
+        if (list.selector() == null) return new Feed(list.availability(), null);
+        try {
+            return new Feed("AVAILABLE", new ItemScope(list.selector(), card.viewClass(), card.viewType()));
+        } catch (IllegalArgumentException invalidCard) {
+            return new Feed("BINDING_UNKNOWN", null);
+        }
+    }
+
+    private static Container container(WindowSnapshot snapshot, int listIndex) {
+        try {
+            return resolveContainer(snapshot, listIndex);
+        } catch (IllegalArgumentException invalidSelector) {
+            // A path or resource outside the rule format must not prevent browsing other lists.
+            return new Container("INCOMPLETE", null);
+        }
+    }
+
+    private static Container resolveContainer(WindowSnapshot snapshot, int listIndex) {
         var list = snapshot.nodes().get(listIndex);
-        if (list.viewClass() == null) return new Feed("INCOMPLETE", null);
+        if (list.viewClass() == null) return new Container("INCOMPLETE", null);
         String id = available(list.resource());
         var container = new ElementSelector(list.viewClass(), id, null, null,
                 id == null ? path(snapshot, listIndex, 0) : null, null);
@@ -92,8 +154,8 @@ final class RuleCapture {
             status = ReferenceMatcher.containerStatus(container, snapshot);
         }
         if (status != MATCHED)
-            return new Feed(status == ReferenceMatcher.Status.INCOMPLETE ? "INCOMPLETE" : "CONTAINER_AMBIGUOUS", null);
-        return new Feed("AVAILABLE", new ItemScope(container, card.viewClass(), card.viewType()));
+            return new Container(status == ReferenceMatcher.Status.INCOMPLETE ? "INCOMPLETE" : "CONTAINER_AMBIGUOUS", null);
+        return new Container("AVAILABLE", container);
     }
 
     static int itemRoot(WindowSnapshot snapshot, int selected) {

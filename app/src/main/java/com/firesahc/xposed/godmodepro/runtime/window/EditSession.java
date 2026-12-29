@@ -25,7 +25,13 @@ import java.util.function.Predicate;
  */
 public final class EditSession implements View.OnAttachStateChangeListener {
     public record Selection(int count, String availability, Rule.ItemScope item,
-                            int targetCount, int ambiguousGroups, int attached, int eligible, int incomplete) {}
+                            int targetCount, int ambiguousGroups, int attached, int eligible, int incomplete) {
+        public boolean feedAvailable() { return item != null; }
+
+        Selection withoutItems() {
+            return new Selection(count, "UNSUPPORTED", null, targetCount, ambiguousGroups, 0, 0, 0);
+        }
+    }
     private record Scope(Rule.ElementTargetSelector selector, Rule rule, String encoded, Set<View> views, Set<View> witnesses) {}
 
     private final WindowRuntime runtime;
@@ -69,6 +75,11 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     public boolean stale() { return stale; }
     public boolean previewing() { return preview != null; }
     public Rule.ElementOperation operation() { return operation; }
+
+    void disableItems() {
+        if (options != null && options.item()) invalidate(v -> true);
+        else if (selection != null) selection = selection.withoutItems();
+    }
 
     public boolean needsPreview() {
         return needsPreview(options, operation);
