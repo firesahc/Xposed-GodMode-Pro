@@ -6,11 +6,13 @@ import android.view.View;
 
 /** One non-interactive drawable in the selected window, never a sibling window or a touch layer. */
 final class EditorHighlight extends ColorDrawable {
+    private static final int NORMAL_COLOR = 0x96FF0000;
+    private static final int FEED_COLOR = 0x96FFC107;
     private final Rect visible = new Rect();
     private View root;
 
     EditorHighlight() {
-        super(0x96FF0000); // Original editor's translucent red selection.
+        super(NORMAL_COLOR);
     }
 
     void attach(View host) {
@@ -20,7 +22,7 @@ final class EditorHighlight extends ColorDrawable {
         host.getOverlay().add(this);
     }
 
-    void show(View target) {
+    void show(View target, boolean feedAvailable) {
         // Both the global visible rectangle and ViewOverlay use root-local coordinates.
         // Adding a screen offset would displace dialogs and popups a second time.
         if (root == null || target == null || !target.isAttachedToWindow()
@@ -30,6 +32,9 @@ final class EditorHighlight extends ColorDrawable {
             hide();
             return;
         }
+        // A card and its child can occupy exactly the same rectangle.
+        int color = feedAvailable ? FEED_COLOR : NORMAL_COLOR;
+        if (getColor() != color) setColor(color);
         if (!visible.equals(getBounds())) setBounds(visible);
     }
 

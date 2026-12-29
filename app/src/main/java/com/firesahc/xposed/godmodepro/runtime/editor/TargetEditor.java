@@ -175,6 +175,12 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 position = sequence.position(cursor);
                 if (cursor == null && sequence.size() > 0) return move(0);
                 if (cursor != null && position < 0) return stale("控件已离开可见区域，请重新选择");
+                // A refreshed sequence can retain its coordinates while list eligibility changes.
+                if (!choosingEvidence && cursor != null && cursor == edit.selected() && edit.selection() != null
+                        && sequence.at(position).feedAvailable() != edit.selection().feedAvailable()) {
+                    if (edit.options().item()) return stale("卡片已变化，请重新选择");
+                    return update(cursor, edit.options());
+                }
             } else if (!edit.previewing()) windowTitle = runtime.title(session);
             if (page == Page.WHOLE && !choosingEvidence && edit.draft() == null) return restoreTarget();
             return state("");
@@ -255,7 +261,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 return state("未知匹配范围");
             }
             if (mode == edit.options().mode()) return state("");
-            if (mode != ElementSelectionOptions.Mode.UNIQUE && edit.selection().item() == null)
+            if (mode != ElementSelectionOptions.Mode.UNIQUE && !edit.selection().feedAvailable())
                 return state("请先选择可识别的卡片内元素");
             boolean reset = edit.operation() != null;
             if (!edit.changeMode(mode)) return stale("卡片或窗口已变化，请重新选择");
@@ -556,9 +562,25 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
 
     private void highlight() {
         if (session == null) return;
-        View v = !navigating() ? session.root() : choosingEvidence || browsing ? current() : edit.selected();
-        if (picking || edit.stale() || edit.previewing() || v == null || !v.isAttachedToWindow()) outline.hide();
-        else outline.show(v);
+        if (picking || edit.stale() || edit.previewing()) {
+            outline.hide();
+            return;
+        }
+        if (!navigating()) {
+            outline.show(session.root(), false);
+        } else if (browsing || choosingEvidence) {
+            // A drag moves independently of the confirmed selection. Never reuse its feed hint.
+            var entry = sequence == null ? null : sequence.at(position);
+            if (entry == null || sequence.bindingRevision() != session.bindingRevision()
+                    || entry.view().getParent() != entry.parent()) {
+                outline.hide();
+                return;
+            }
+            outline.show(entry.view(), !choosingEvidence && runtime.itemsEnabled() && entry.feedAvailable());
+        } else {
+            var selection = edit.selection();
+            outline.show(edit.selected(), selection != null && selection.feedAvailable());
+        }
     }
 
     public void reset() {

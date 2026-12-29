@@ -19,6 +19,7 @@ import com.firesahc.xposed.godmodepro.manager.overlay.EditorOperationSmoke;
 import com.firesahc.xposed.godmodepro.rule.Rule.ElementOperation;
 import com.firesahc.xposed.godmodepro.rule.Rule.Modify;
 import com.firesahc.xposed.godmodepro.rule.Rule.Remove;
+import com.firesahc.xposed.godmodepro.runtime.editor.EditorHighlightSmoke;
 import com.firesahc.xposed.godmodepro.runtime.execution.PropertyLedger;
 import com.firesahc.xposed.godmodepro.runtime.execution.RuleIndex;
 import com.firesahc.xposed.godmodepro.runtime.execution.VisibilityLedger;
@@ -51,6 +52,7 @@ public final class ElementEffectsSmoke {
         var task = new FutureTask<Void>(() -> {
             Context context = instrumentation.getTargetContext();
             EditorOperationSmoke.verify(context, icon);
+            EditorHighlightSmoke.verify(context);
             var test = new ElementEffectsSmoke();
             test.textAndLayout(context);
             test.replacementImage(context);
