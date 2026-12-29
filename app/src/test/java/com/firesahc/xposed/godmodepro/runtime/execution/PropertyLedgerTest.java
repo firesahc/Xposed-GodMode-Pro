@@ -19,7 +19,18 @@ public class PropertyLedgerTest {
     private Key failReads;
     private int failedReads;
     private boolean failAfterWrite;
+    private Object params = new Object();
+    private int layouts;
+    private Runnable onLayout;
     private final PropertyLedger<Object> ledger = new PropertyLedger<>(new PropertyLedger.Access<>() {
+        public Object sizeOwner(Object v) { return params; }
+        public void writeSize(Object v, Object owner, Integer width, Integer height) {
+            assertSame(params, owner);
+            layouts++;
+            if (width != null) write(v, Key.WIDTH, width);
+            if (height != null) write(v, Key.HEIGHT, height);
+            if (onLayout != null) onLayout.run();
+        }
         public Object read(Object v, Key key) {
             if (key == failReads && failedReads > 0) { failedReads--; throw new IllegalStateException("read failed"); }
             return host.get(key);
@@ -34,6 +45,96 @@ public class PropertyLedgerTest {
             if (key == throwAfterWrite) throw new IllegalStateException("write failed after mutation");
         }
     });
+
+    @Test public void dimensionsCommitTogetherAndRestorePerAxis() {
+        host.put(Key.WIDTH, -1);
+        host.put(Key.HEIGHT, -2);
+        for (int i = 0; i < 100; i++)
+            ledger.reconcile(Map.of(view, Map.of(Key.WIDTH, 0, Key.HEIGHT, 0)));
+        assertEquals(1, layouts);
+        assertEquals(-1, ledger.original(view, Key.WIDTH, 0));
+        assertEquals(-2, ledger.original(view, Key.HEIGHT, 0));
+        host.put(Key.HEIGHT, 350);
+        ledger.reconcile(Map.of());
+        assertEquals(2, layouts);
+        assertEquals(-1, host.get(Key.WIDTH));
+        assertEquals(350, host.get(Key.HEIGHT));
+    }
+
+    @Test public void transientSizeReadFailureKeepsTheOriginalBaseline() {
+        host.put(Key.HEIGHT, -2);
+        failReads = Key.HEIGHT;
+        failAfterWrite = true;
+        ledger.reconcile(Map.of(view, Map.of(Key.HEIGHT, 0)));
+        assertEquals(0, host.get(Key.HEIGHT));
+        ledger.reconcile(Map.of());
+        assertEquals(-2, host.get(Key.HEIGHT));
+    }
+
+    @Test public void replacementParametersCannotInheritEqualSizeBaselines() {
+        assertTrue(ledger.supportsSize(view));
+        host.put(Key.WIDTH, 100);
+        host.put(Key.HEIGHT, 200);
+        ledger.reconcile(Map.of(view, Map.of(Key.WIDTH, 0, Key.HEIGHT, 0)));
+        params = new Object();
+        assertFalse(ledger.owns(view, Map.of(Key.HEIGHT, 0)));
+        assertEquals(0, ledger.original(view, Key.WIDTH, 0));
+        host.put(Key.HEIGHT, 300);
+        ledger.reconcile(Map.of(view, Map.of(Key.WIDTH, 0, Key.HEIGHT, 0)));
+        ledger.invalidate(v -> true);
+        assertEquals(0, host.get(Key.WIDTH));
+        assertEquals(300, host.get(Key.HEIGHT));
+        params = null;
+        assertFalse(ledger.supportsSize(view));
+    }
+
+    @Test public void sizeSetterReplacingParametersCannotRestoreIntoNewOwner() {
+        host.put(Key.WIDTH, 100);
+        host.put(Key.HEIGHT, 200);
+        onLayout = () -> params = new Object();
+        ledger.reconcile(Map.of(view, Map.of(Key.WIDTH, 0, Key.HEIGHT, 0)));
+        ledger.endBinding(v -> true);
+        assertEquals(1, layouts);
+        assertEquals(0, host.get(Key.WIDTH));
+        assertEquals(0, host.get(Key.HEIGHT));
+    }
+
+    @Test public void reentrantRecycleStopsRemainingFieldsAndRestoresBothDimensions() {
+        host.put(Key.WIDTH, 100);
+        host.put(Key.HEIGHT, 200);
+        host.put(Key.ALPHA, 1f);
+        onLayout = () -> {
+            onLayout = null;
+            ledger.endBinding(v -> true);
+        };
+        ledger.reconcile(Map.of(view, Map.of(Key.WIDTH, 0, Key.HEIGHT, 0, Key.ALPHA, 0f)));
+        assertEquals(100, host.get(Key.WIDTH));
+        assertEquals(200, host.get(Key.HEIGHT));
+        assertEquals(1f, host.get(Key.ALPHA));
+        assertFalse(ledger.owns(view, Map.of(Key.WIDTH, 0)));
+    }
+
+    @Test public void throwingSizeSetterRestoresAndFailedReleaseRetriesOnlyWithinBinding() {
+        host.put(Key.WIDTH, 100);
+        host.put(Key.HEIGHT, 200);
+        throwAfterWrite = Key.HEIGHT;
+        ledger.reconcile(Map.of(view, Map.of(Key.WIDTH, 0, Key.HEIGHT, 0)));
+        assertEquals(100, host.get(Key.WIDTH));
+        assertEquals(200, host.get(Key.HEIGHT));
+        throwAfterWrite = null;
+        ledger.reconcile(Map.of(view, Map.of(Key.HEIGHT, 0)));
+        refused = Key.HEIGHT;
+        ledger.invalidate(v -> true);
+        refused = null;
+        ledger.reconcile(Map.of());
+        assertEquals(200, host.get(Key.HEIGHT));
+        ledger.reconcile(Map.of(view, Map.of(Key.HEIGHT, 0)));
+        refused = Key.HEIGHT;
+        ledger.endBinding(v -> true);
+        refused = null;
+        ledger.reconcile(Map.of());
+        assertEquals(0, host.get(Key.HEIGHT));
+    }
 
     @Test public void textMatchesAgainstHostAndRepeatedWritesPreserveOriginalWidth() {
         host.put(Key.WIDTH, 5);

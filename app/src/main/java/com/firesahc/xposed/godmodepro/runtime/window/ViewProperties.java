@@ -15,6 +15,16 @@ import com.firesahc.xposed.godmodepro.runtime.execution.PropertyLedger;
 import com.firesahc.xposed.godmodepro.runtime.execution.PropertyLedger.Key;
 
 final class ViewProperties implements PropertyLedger.Access<View> {
+    @Override public Object sizeOwner(View view) { return view.getLayoutParams(); }
+
+    @Override public void writeSize(View view, Object owner, Integer width, Integer height) {
+        var params = view.getLayoutParams();
+        if (params == null || params != owner) throw new IllegalStateException("Layout parameters changed");
+        if (width != null) params.width = width;
+        if (height != null) params.height = height;
+        view.setLayoutParams(params);
+    }
+
     @Override public Object read(View v, Key key) {
         return switch (key) {
             case WIDTH -> v.getLayoutParams().width;
@@ -57,12 +67,8 @@ final class ViewProperties implements PropertyLedger.Access<View> {
 
     @Override public void write(View v, Key key, Object value) {
         switch (key) {
-            case WIDTH, HEIGHT -> {
-                var params = v.getLayoutParams();
-                if (key == Key.WIDTH) params.width = (int) value;
-                else params.height = (int) value;
-                v.setLayoutParams(params);
-            }
+            case WIDTH -> writeSize(v, v.getLayoutParams(), (int) value, null);
+            case HEIGHT -> writeSize(v, v.getLayoutParams(), null, (int) value);
             case ALPHA -> v.setAlpha((float) value);
             case CLICKABLE -> v.setClickable((boolean) value);
             case TEXT -> ((TextView) v).setText((CharSequence) value);

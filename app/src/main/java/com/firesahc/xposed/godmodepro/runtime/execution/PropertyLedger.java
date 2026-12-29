@@ -14,17 +14,28 @@ public final class PropertyLedger<T> {
         Object read(T view, Key key);
         Object resolve(T view, Key key, Object request);
         void write(T view, Key key, Object value);
+        /** Null means there are no layout parameters. A read failure must propagate. */
+        default Object sizeOwner(T view) { return view; }
+        default void writeSize(T view, Object owner, Integer width, Integer height) {
+            if (width != null) write(view, Key.WIDTH, width);
+            if (height != null && owner == sizeOwner(view)) write(view, Key.HEIGHT, height);
+        }
     }
-    private record Entry(Object baseline, Object request, Object applied) {}
+    private record Entry(Object baseline, Object request, Object applied, Object owner) {}
+    private static boolean size(Key key) { return key == Key.WIDTH || key == Key.HEIGHT; }
+    private long bindingRevision;
     private final Access<T> access;
     private final IdentityHashMap<T, EnumMap<Key, Entry>> entries = new IdentityHashMap<>();
 
     public PropertyLedger(Access<T> access) { this.access = access; }
 
+    public boolean supportsSize(T view) { return access.sizeOwner(view) != null; }
+
     public Object original(T view, Key key, Object actual) {
         var values = entries.get(view);
         Entry entry = values == null ? null : values.get(key);
-        return entry != null && Objects.equals(entry.applied, actual) ? entry.baseline : actual;
+        if (entry == null || !Objects.equals(entry.applied, actual)) return actual;
+        return !size(key) || access.sizeOwner(view) == entry.owner ? entry.baseline : actual;
     }
 
     boolean owns(T view, Map<Key, Object> expected) {
@@ -33,6 +44,7 @@ public final class PropertyLedger<T> {
             Entry entry = values == null ? null : values.get(field.getKey());
             if (entry == null || !entry.request.equals(field.getValue())) return false;
             try {
+                if (size(field.getKey()) && access.sizeOwner(view) != entry.owner) return false;
                 if (!Objects.equals(access.read(view, field.getKey()), entry.applied)) return false;
             } catch (RuntimeException unavailable) { return false; }
         }
@@ -40,17 +52,24 @@ public final class PropertyLedger<T> {
     }
 
     void reconcile(Map<T, ? extends Map<Key, Object>> wanted) {
+        long revision = bindingRevision;
         for (T view : new ArrayList<>(entries.keySet())) {
+            if (revision != bindingRevision) return;
             var values = entries.get(view);
             var next = wanted.get(view);
+            if (next == null) reconcileSize(view, values, Map.of());
             for (Key key : new ArrayList<>(values.keySet())) {
-                if (next == null || !next.containsKey(key)) restore(view, key, values);
+                if (revision != bindingRevision) return;
+                if (!size(key) && (next == null || !next.containsKey(key))) restore(view, key, values);
             }
-            if (values.isEmpty()) entries.remove(view);
+            if (values.isEmpty() && entries.get(view) == values) entries.remove(view);
         }
         wanted.forEach((view, fields) -> {
+            if (revision != bindingRevision) return;
             var values = entries.computeIfAbsent(view, v -> new EnumMap<>(Key.class));
+            reconcileSize(view, values, fields);
             fields.forEach((key, request) -> {
+                if (revision != bindingRevision || size(key)) return;
                 try {
                     Object actual = access.read(view, key);
                     Entry previous = values.get(key);
@@ -64,28 +83,111 @@ public final class PropertyLedger<T> {
                     if (!Objects.equals(actual, desired)) {
                         // Record the intended value before calling host code. A custom setter may
                         // mutate the property and then throw, leaving no successful return to log.
-                        values.put(key, new Entry(baseline, request, desired));
+                        values.put(key, new Entry(baseline, request, desired, null));
                         access.write(view, key, desired);
+                        if (revision != bindingRevision) return;
                     }
                     Object applied = access.read(view, key);
                     if (Objects.equals(applied, desired) || key == Key.TEXT
-                            && applied instanceof CharSequence text && desired.toString().contentEquals(text)) values.put(key, new Entry(baseline, request, applied));
+                            && applied instanceof CharSequence text && desired.toString().contentEquals(text)) values.put(key, new Entry(baseline, request, applied, null));
                     else if (previous != null) restore(view, key, values);
                 } catch (RuntimeException refused) {
                     // Isolate unsupported properties. Never claim a refused write.
-                    if (values.containsKey(key)) restore(view, key, values);
+                    if (revision == bindingRevision && values.containsKey(key)) restore(view, key, values);
                 }
             });
-            if (values.isEmpty()) entries.remove(view);
+            if (values.isEmpty() && entries.get(view) == values) entries.remove(view);
         });
+    }
+
+    // Both dimensions share a mutable LayoutParams. Capture both baselines before calling
+    // the host, but keep independent ownership when only one axis is changed or restored.
+    private record Axis(Key key, Entry previous, Entry wanted, Integer write) {}
+
+    private Axis prepare(T view, Object owner, Key key, Map<Key, Entry> values, Map<Key, Object> fields) {
+        Entry previous = values.get(key);
+        Integer request = (Integer) fields.get(key);
+        if (previous == null && request == null) return null;
+        Object actual = access.read(view, key);
+        if (previous != null && (owner != previous.owner || !Objects.equals(actual, previous.applied)))
+            previous = null;
+        if (previous != null && previous.request.equals(request)) return null;
+        Object baseline = previous == null ? actual : previous.baseline;
+        Entry wanted = request == null ? null : new Entry(baseline, request, request, owner);
+        Integer desired = request == null ? (Integer) baseline : request;
+        return new Axis(key, previous, wanted, Objects.equals(actual, desired) ? null : desired);
+    }
+
+    private void reconcileSize(T view, Map<Key, Entry> values, Map<Key, Object> fields) {
+        if (!values.containsKey(Key.WIDTH) && !values.containsKey(Key.HEIGHT)
+                && !fields.containsKey(Key.WIDTH) && !fields.containsKey(Key.HEIGHT)) return;
+        long revision = bindingRevision;
+        Object owner;
+        Axis width, height;
+        try {
+            owner = access.sizeOwner(view);
+            if (owner == null) {
+                values.remove(Key.WIDTH);
+                values.remove(Key.HEIGHT);
+                return;
+            }
+            width = prepare(view, owner, Key.WIDTH, values, fields);
+            height = prepare(view, owner, Key.HEIGHT, values, fields);
+            if (owner != access.sizeOwner(view) || bindingRevision != revision) return;
+        } catch (RuntimeException unavailable) {
+            return; // Cannot prove ownership yet. Keep pending restores for this binding.
+        }
+        Integer w = stage(values, width);
+        Integer h = stage(values, height);
+        if (w == null && h == null) return;
+        boolean failed = false;
+        try {
+            access.writeSize(view, owner, w, h);
+        } catch (RuntimeException refused) {
+            failed = true; // The host may have mutated both values before throwing.
+        }
+        if (bindingRevision == revision) verifySize(view, values, width, owner, failed);
+        if (bindingRevision == revision) verifySize(view, values, height, owner, failed);
+    }
+
+    private static Integer stage(Map<Key, Entry> values, Axis axis) {
+        if (axis == null) return null;
+        if (axis.wanted != null) values.put(axis.key, axis.wanted);
+        else if (axis.write == null) values.remove(axis.key);
+        return axis.write;
+    }
+
+    private void verifySize(T view, Map<Key, Entry> values, Axis axis, Object owner, boolean failed) {
+        if (axis == null || axis.write == null) return;
+        try {
+            if (owner != access.sizeOwner(view)) {
+                values.remove(axis.key);
+                return;
+            }
+            Object actual = access.read(view, axis.key);
+            if (axis.previous != null && Objects.equals(axis.previous.applied, actual)) {
+                values.put(axis.key, axis.previous);
+                return;
+            }
+            if (axis.wanted == null || !Objects.equals(axis.wanted.applied, actual))
+                values.remove(axis.key);
+            else if (failed) restore(view, axis.key, values);
+        } catch (RuntimeException unavailable) {
+            if (axis.wanted != null) restore(view, axis.key, values);
+        }
     }
 
     private void restore(T view, Key key, Map<Key, Entry> values) {
         Entry entry = values.get(key);
+        if (entry == null) return;
         try {
             if (!Objects.equals(entry.baseline, entry.applied)
+                    && (!size(key) || entry.owner == access.sizeOwner(view))
                     && Objects.equals(access.read(view, key), entry.applied)) {
-                access.write(view, key, entry.baseline);
+                if (size(key)) {
+                    access.writeSize(view, entry.owner, key == Key.WIDTH ? (Integer) entry.baseline : null,
+                            key == Key.HEIGHT ? (Integer) entry.baseline : null);
+                } else access.write(view, key, entry.baseline);
                 if (Objects.equals(access.read(view, key), entry.applied)) return;
             }
             values.remove(key);
@@ -98,6 +200,7 @@ public final class PropertyLedger<T> {
 
     /** A recycled view can have the same values in its next row. Never retry past this boundary. */
     public void endBinding(Predicate<T> affected) {
+        bindingRevision++;
         release(affected, true);
     }
 
@@ -106,8 +209,9 @@ public final class PropertyLedger<T> {
             if (!affected.test(view)) continue;
             var values = terminal ? entries.remove(view) : entries.get(view);
             if (values == null) continue;
-            for (Key key : new ArrayList<>(values.keySet())) restore(view, key, values);
-            if (!terminal && values.isEmpty()) entries.remove(view);
+            reconcileSize(view, values, Map.of());
+            for (Key key : new ArrayList<>(values.keySet())) if (!size(key)) restore(view, key, values);
+            if (!terminal && values.isEmpty() && entries.get(view) == values) entries.remove(view);
         }
     }
 }
