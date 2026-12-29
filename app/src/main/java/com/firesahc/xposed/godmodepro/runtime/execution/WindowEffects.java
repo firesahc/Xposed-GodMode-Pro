@@ -20,6 +20,13 @@ public final class WindowEffects<T> {
     private record Held<T>(String ruleId, T view, ElementOperation operation, ObservationRetry retry) {}
     public record Outcome(boolean previewApplied, long deadline) {}
     private static final Remove DEFAULT = new Remove(false);
+    private static final Map<Key, Object> HIDE = Map.of(Key.ALPHA, 0f, Key.CLICKABLE, false);
+    private static final Map<Key, Object> COLLAPSE = Map.of(
+            Key.ALPHA, 0f, Key.CLICKABLE, false, Key.WIDTH, 0, Key.HEIGHT, 0);
+    private final Predicate<T> safeSize;
+    // Keep the actual requirements of the last pass. A failed read must not weaken preview checks.
+    private final Map<T, Map<Key, Object>> removals = new IdentityHashMap<>();
+    private long revision;
     private final VisibilityLedger<T> visibility;
     private final PropertyLedger<T> properties;
     private final List<Held<T>> held = new ArrayList<>();
@@ -27,28 +34,41 @@ public final class WindowEffects<T> {
     WindowEffects(VisibilityLedger<T> visibility) { this(visibility, null); }
 
     public WindowEffects(VisibilityLedger<T> visibility, PropertyLedger<T> properties) {
-        this.visibility = visibility;
-        this.properties = properties;
+        this(visibility, properties, view -> true);
     }
 
-    public void clear() { held.clear(); }
+    public WindowEffects(VisibilityLedger<T> visibility, PropertyLedger<T> properties, Predicate<T> safeSize) {
+        this.visibility = visibility;
+        this.properties = properties;
+        this.safeSize = safeSize;
+    }
+
+    public void clear() {
+        revision++;
+        held.clear();
+        removals.clear();
+    }
+
+    private void forget(Predicate<T> affected) {
+        revision++;
+        held.removeIf(effect -> affected.test(effect.view()));
+        removals.keySet().removeIf(affected);
+    }
 
     public void invalidate(Predicate<T> affected, boolean restore) {
-        held.removeIf(effect -> affected.test(effect.view()));
+        forget(affected);
         visibility.invalidate(affected, restore);
         if (properties != null) properties.invalidate(affected);
     }
 
     /** Called synchronously before the host reuses or detaches this subtree. */
     public void endBinding(Predicate<T> affected) {
-        held.removeIf(effect -> affected.test(effect.view()));
+        forget(affected);
         visibility.endBinding(affected);
         if (properties != null) properties.endBinding(affected);
     }
 
-    private static Map<Key, Object> fields(ElementOperation operation) {
-        if (operation instanceof Remove) return Map.of(Key.ALPHA, 0f, Key.CLICKABLE, false);
-        Modify m = (Modify) operation;
+    private static Map<Key, Object> fields(Modify m) {
         var result = new EnumMap<Key, Object>(Key.class);
         if (m.width() != null) result.put(Key.WIDTH, m.width());
         if (m.height() != null) result.put(Key.HEIGHT, m.height());
@@ -60,8 +80,24 @@ public final class WindowEffects<T> {
     }
 
     public boolean applied(T view, ElementOperation operation) {
-        if (operation instanceof Remove remove && !visibility.owns(view, remove.invisible())) return false;
-        return properties == null || properties.owns(view, fields(operation));
+        if (operation instanceof Remove remove) {
+            if (!visibility.owns(view, remove.invisible())) return false;
+            Map<Key, Object> expected = removals.get(view);
+            return properties == null || expected != null && properties.owns(view, expected);
+        }
+        return properties == null || properties.owns(view, fields((Modify) operation));
+    }
+
+    // A temporary collapse may mask a formal size or alpha. During a partial observation
+    // keep the contribution only while we still own its effective values.
+    private boolean retained(T view, ElementOperation operation) {
+        var mask = removals.get(view);
+        if (properties == null || mask == null || !(operation instanceof Modify modify))
+            return applied(view, operation);
+        if (!visibility.owns(view)) return false;
+        var effective = fields(modify);
+        effective.putAll(mask);
+        return properties.owns(view, effective);
     }
 
     private void apply(List<Held<T>> formal) {
@@ -70,16 +106,27 @@ public final class WindowEffects<T> {
         for (var h : formal) {
             if (h.operation instanceof Remove remove)
                 modes.merge(h.view, remove.invisible(), (a, b) -> a && b);
-            else desired.computeIfAbsent(h.view, v -> new EnumMap<>(Key.class)).putAll(fields(h.operation));
+            else desired.computeIfAbsent(h.view, v -> new EnumMap<>(Key.class)).putAll(fields((Modify) h.operation));
         }
         Set<T> invisible = Collections.newSetFromMap(new IdentityHashMap<>());
         modes.forEach((view, mode) -> { if (mode) invisible.add(view); });
+        long start = revision;
         visibility.reconcile(modes.keySet(), invisible);
-        if (properties == null) return;
-        // Never disable clicks or zero alpha when the host refused the visibility write.
-        for (T view : modes.keySet()) {
-            if (visibility.owns(view))
-                desired.computeIfAbsent(view, v -> new EnumMap<>(Key.class)).putAll(fields(DEFAULT));
+        if (properties == null || start != revision) return;
+        removals.clear();
+        for (var entry : modes.entrySet()) {
+            T view = entry.getKey();
+            boolean keep = entry.getValue();
+            if (!visibility.owns(view, keep)) continue;
+            Map<Key, Object> required = HIDE;
+            try {
+                if (!keep && safeSize.test(view) && properties.supportsSize(view)) required = COLLAPSE;
+                removals.put(view, required);
+            } catch (RuntimeException unavailable) {
+                // Formal effects retain visibility and interaction protection. Preview must fail.
+            }
+            if (start != revision) return;
+            desired.computeIfAbsent(view, v -> new EnumMap<>(Key.class)).putAll(required);
         }
         properties.reconcile(desired);
     }
@@ -91,12 +138,13 @@ public final class WindowEffects<T> {
 
     public Outcome reconcile(RuleIndex.Plan plan, IntFunction<T> viewAt, Set<T> expected,
                              Predicate<T> attached, long now, ElementOperation temporary, String previewId) {
+        long start = revision;
         long deadline = Long.MAX_VALUE;
         List<Held<T>> next = new ArrayList<>();
         for (Held<T> previous : held) {
             if (plan != null && !plan.incomplete().contains(previous.ruleId)) continue;
             T view = previous.view;
-            if (!attached.test(view) || previous.retry.incomplete(now, true, applied(view, previous.operation))
+            if (!attached.test(view) || previous.retry.incomplete(now, true, retained(view, previous.operation))
                     != ObservationRetry.Decision.HOLD_UNTIL_DEADLINE) continue;
             deadline = Math.min(deadline, previous.retry.deadline());
             next.add(previous);
@@ -125,10 +173,12 @@ public final class WindowEffects<T> {
             combined.sort(Comparator.comparing(Held::ruleId));
             apply(combined);
         } else apply(next);
+        if (start != revision) return new Outcome(false, Long.MAX_VALUE);
         if (preview && expected.stream().anyMatch(view -> !applied(view, temporary))) {
             apply(next);
             preview = false;
         }
+        if (start != revision) return new Outcome(false, Long.MAX_VALUE);
         held.clear();
         held.addAll(next);
         return new Outcome(preview, deadline);

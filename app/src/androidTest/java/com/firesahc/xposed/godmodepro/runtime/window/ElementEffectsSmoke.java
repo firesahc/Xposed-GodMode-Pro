@@ -41,6 +41,12 @@ public final class ElementEffectsSmoke {
             new VisibilityLedger<>(new VisibilityLedger.Access<View>() {
                 @Override public boolean visible(View view) { return view.getVisibility() == View.VISIBLE; }
                 @Override public boolean hidden(View view) { return view.getVisibility() == View.GONE; }
+                @Override public boolean hidden(View view, boolean invisible) {
+                    return view.getVisibility() == (invisible ? View.INVISIBLE : View.GONE);
+                }
+                @Override public void hide(View view, boolean invisible) {
+                    view.setVisibility(invisible ? View.INVISIBLE : View.GONE);
+                }
                 @Override public void setHidden(View view, boolean hidden) {
                     view.setVisibility(hidden ? View.GONE : View.VISIBLE);
                 }
@@ -167,6 +173,32 @@ public final class ElementEffectsSmoke {
         cancel();
         check(view.getVisibility() == View.VISIBLE && view.getAlpha() == 0.5f && view.isClickable(),
                 "removal restored");
+
+        var params = new ViewGroup.MarginLayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(1, 2, 3, 4);
+        view.setLayoutParams(params);
+        check(preview(view, new Remove(false)) && preview(view, new Remove(false))
+                && view.getVisibility() == View.GONE && params.width == 0 && params.height == 0,
+                "collapsed twice");
+        check(preview(view, new Remove(true)) && view.getVisibility() == View.INVISIBLE
+                && params.width == ViewGroup.LayoutParams.MATCH_PARENT
+                && params.height == ViewGroup.LayoutParams.WRAP_CONTENT, "keep space restores layout");
+        check(preview(view, new Remove(false)) && params.width == 0 && params.height == 0,
+                "collapse again");
+        cancel();
+        check(view.getVisibility() == View.VISIBLE && view.getAlpha() == 0.5f && view.isClickable()
+                && params.width == ViewGroup.LayoutParams.MATCH_PARENT
+                && params.height == ViewGroup.LayoutParams.WRAP_CONTENT
+                && params.leftMargin == 1 && params.topMargin == 2
+                && params.rightMargin == 3 && params.bottomMargin == 4, "cancel restores layout");
+
+        check(preview(view, new Remove(false)), "collapse before layout replacement");
+        var replacement = new ViewGroup.LayoutParams(0, 0);
+        view.setLayoutParams(replacement);
+        cancel();
+        check(view.getLayoutParams() == replacement && replacement.width == 0 && replacement.height == 0,
+                "do not restore dimensions across layout parameter replacement");
     }
 
     private static void check(boolean condition, String message) {

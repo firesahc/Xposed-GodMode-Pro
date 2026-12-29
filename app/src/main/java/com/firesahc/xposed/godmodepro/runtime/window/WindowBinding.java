@@ -58,7 +58,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private ElementRule previewRule;
     private boolean previewApplied;
     private final PropertyLedger<View> properties = new PropertyLedger<>(new ViewProperties());
-    private final WindowEffects<View> effects = new WindowEffects<>(visibility, properties);
+    private final WindowEffects<View> effects = new WindowEffects<>(visibility, properties, this::safeSize);
     private final Runnable retry = () -> evaluate(false);
     private boolean dirty, contentQueued, closing;
     private long nextScan;
@@ -89,8 +89,32 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
 
     void enableItems(WindowRuntime.Items reader) { itemType = reader; }
 
+    /** The same View and LayoutParams may survive a rebind. Require a live, observed
+     * holder for every enclosing RecyclerView, including nested lists. */
+    private boolean safeSize(View view) {
+        WindowRuntime.Items reader = itemType;
+        for (View child = view; child.getParent() instanceof View parent; child = parent) {
+            if (parent instanceof android.widget.AdapterView<?>) return false;
+            if (reader != null && reader.isRoot(child)) {
+                if (reader.viewType(child) == null) return false;
+            } else if (recycler(parent.getClass())) {
+                // Hook installation failed, or the host loaded a second AndroidX copy.
+                return false;
+            }
+        }
+        return reader == itemType;
+    }
+
+    private static boolean recycler(Class<?> type) {
+        for (; type != null && type != View.class; type = type.getSuperclass())
+            if (type.getName().equals("androidx.recyclerview.widget.RecyclerView")) return true;
+        return false;
+    }
+
     void disableItems() {
         itemType = null;
+        // The next bind may happen before pre-draw, with no further observer callbacks.
+        effects.endBinding(view -> !safeSize(view));
         if (previewRule != null && previewRule.item() != null) invalidatePreview();
         // Drop feed targets by re-evaluating without item roots, preserving unrelated rules.
         if (observer != null) {
