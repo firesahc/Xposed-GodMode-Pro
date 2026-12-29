@@ -63,6 +63,7 @@ public final class HostSmokeTest extends InstrumentationTestCase {
     }
 
     public void testIndependentLists() throws Throwable {
+        runTestOnUiThread(() -> RemovalLayoutTest.verify(getInstrumentation().getTargetContext()));
         ListLabActivity activity = launchActivityWithIntent(
                 getInstrumentation().getTargetContext().getPackageName(),
                 ListLabActivity.class, new Intent(Intent.ACTION_MAIN).addFlags(
