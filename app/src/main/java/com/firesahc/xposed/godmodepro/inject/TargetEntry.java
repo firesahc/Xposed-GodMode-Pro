@@ -59,7 +59,7 @@ final class TargetEntry extends ITarget.Stub {
         WindowHooks.install(entry.runtime);
         // Keep binding revisions current during picker hand-off, even across editing grants.
         entry.runtime.start(() -> ListHooks.install(app.getClassLoader(), entry.runtime,
-                () -> entry.editor != null || entry.pick != null || entry.runtime.hasItemRules()));
+                () -> entry.editor != null || entry.pick != null || entry.runtime.requiresBindingObservation()));
         entry.connection.execute(() -> entry.connect(0));
     }
 

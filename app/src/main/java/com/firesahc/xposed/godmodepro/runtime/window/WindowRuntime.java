@@ -36,10 +36,11 @@ public final class WindowRuntime implements WindowRegistry.Events {
 
     public void start(Runnable installItems) {
         this.installItems = installItems;
+        if (requiresBindingObservation()) ensureItems();
         registry.start();
     }
 
-    /** No list hooks in targets until the first editor or information-feed rule. */
+    /** Install once for editing, feed matching, or protecting collapsed rows on cold start. */
     private void ensureItems() {
         Runnable install = installItems;
         if (install == null) return;
@@ -47,7 +48,7 @@ public final class WindowRuntime implements WindowRegistry.Events {
         install.run();
     }
 
-    public boolean hasItemRules() { return rules.hasItems(); }
+    public boolean requiresBindingObservation() { return rules.requiresBindingObservation(); }
 
     public void stop() {
         edit.reset();
@@ -66,7 +67,7 @@ public final class WindowRuntime implements WindowRegistry.Events {
         } catch (IllegalArgumentException malformed) {
             return false; // Keep the last validated snapshot.
         }
-        if (rules.hasItems()) ensureItems();
+        if (requiresBindingObservation()) ensureItems();
         for (WindowBinding b : new ArrayList<>(bindings.values())) b.refresh(rules);
         return true;
     }

@@ -21,18 +21,26 @@ public final class RuleIndex {
     private record Scope(Rule.Kind kind, String host) {}
     private final Map<Scope, List<Rule>> candidates = new HashMap<>();
     private final boolean hasItems;
+    private final boolean requiresBindingObservation;
 
     public RuleIndex(String packageName, List<String> snapshot) {
-        boolean items = false;
+        boolean items = false, collapses = false;
         for (Rule rule : ActiveRules.decodeSnapshot(packageName, snapshot)) {
-            if (rule instanceof ElementRule element && element.item() != null) items = true;
+            if (rule instanceof ElementRule element) {
+                items |= element.item() != null;
+                collapses |= element.operation() instanceof Rule.Remove remove && !remove.invisible();
+            }
             Scope key = new Scope(rule.window().kind(), rule.window().host());
             candidates.computeIfAbsent(key, ignored -> new ArrayList<>()).add(rule);
         }
         hasItems = items;
+        requiresBindingObservation = items || collapses;
     }
 
     public boolean hasItems() { return hasItems; }
+
+    /** Unique selectors can collapse a recycled row without requiring any feed metadata. */
+    public boolean requiresBindingObservation() { return requiresBindingObservation; }
 
     public boolean watches(Rule.Kind kind, String host) {
         return candidates.containsKey(new Scope(kind, host));

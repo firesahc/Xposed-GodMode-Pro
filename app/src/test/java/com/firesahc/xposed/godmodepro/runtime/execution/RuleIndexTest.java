@@ -29,6 +29,30 @@ public class RuleIndexTest {
 
     private static String id() { return UUID.randomUUID().toString(); }
 
+    @Test public void coldStartProtectsCollapsedRowsWithoutChangingUniqueMatching() {
+        WindowSelector window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        ElementRule collapse = hide(window);
+        RuleIndex unique = new RuleIndex(PKG, List.of(RuleCodec.encode(collapse)));
+        assertTrue(unique.requiresBindingObservation());
+        assertFalse(unique.hasItems());
+        assertEquals(List.of(1), unique.evaluate(panel(Kind.ACTIVITY, ""), null).targets().get(collapse.id()));
+
+        ElementRule keep = new ElementRule(id(), PKG, collapse.selector(), new Remove(true));
+        ElementRule modify = new ElementRule(id(), PKG, collapse.selector(),
+                new Modify(null, null, 0.5f, null, null, null));
+        RuleIndex other = new RuleIndex(PKG, List.of(RuleCodec.encode(keep), RuleCodec.encode(modify)));
+        assertFalse(other.requiresBindingObservation());
+        assertFalse(new RuleIndex(PKG, List.of()).requiresBindingObservation());
+
+        ItemScope item = new ItemScope(new ElementSelector("List", PKG + ":id/feed",
+                null, null, null, null), "Card", 2);
+        ElementRule feed = new ElementRule(id(), PKG,
+                new ElementTargetSelector(window, item, LEFT, Target.ITEM_ROOT), new Remove(true));
+        RuleIndex cards = new RuleIndex(PKG, List.of(RuleCodec.encode(feed)));
+        assertTrue(cards.hasItems());
+        assertTrue(cards.requiresBindingObservation());
+    }
+
     @Test public void detailPreservesPlanAndSeparatesWindowFromElementEvidence() {
         ElementRule rule = hide(new WindowSelector(Kind.DIALOG, HOST, "Panel", UPDATE, null, null));
         RuleIndex index = new RuleIndex(PKG, List.of(RuleCodec.encode(rule)));
