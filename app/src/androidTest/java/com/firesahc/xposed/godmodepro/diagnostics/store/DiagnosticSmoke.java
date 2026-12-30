@@ -37,6 +37,7 @@ public final class DiagnosticSmoke extends Instrumentation {
             result.putString("diagnostics", "passed");
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
+            android.util.Log.e("DiagnosticSmoke", "Instrumentation failed", failure);
             result.putString("diagnostics", failure.getClass().getSimpleName());
             finish(Activity.RESULT_CANCELED, result);
         }

@@ -3,7 +3,6 @@ package com.firesahc.xposed.godmodepro.runtime.window;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
-import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.ImageDecoder;
@@ -77,26 +76,39 @@ public final class ElementEffectsSmoke {
         instrumentation.runOnMainSync(task);
         task.get();
 
-        Activity activity = instrumentation.startActivitySync(
-                new Intent(instrumentation.getTargetContext(), MainActivity.class)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var app = (android.app.Application) instrumentation.getTargetContext().getApplicationContext();
+        var runtime = new WindowRuntime(app, app.getPackageName());
+        instrumentation.runOnMainSync(() -> runtime.start(() -> {}, () -> {}));
+        var monitor = instrumentation.addMonitor(MainActivity.class.getName(), null, false);
+        Activity activity;
+        try {
+            // Some devices block background starts from the instrumented app.
+            String component = instrumentation.getTargetContext().getPackageName() + "/" + MainActivity.class.getName();
+            try (var output = instrumentation.getUiAutomation().executeShellCommand("am start -n " + component)) {
+                activity = instrumentation.waitForMonitorWithTimeout(monitor, 10000);
+            }
+            check(activity != null, "window activity did not start");
+            instrumentation.waitForIdleSync();
+        } finally {
+            instrumentation.removeMonitor(monitor);
+        }
         try {
             var attached = new FutureTask<Void>(() -> {
-                for (Scenario scenario : Scenario.values()) verifyWindow(activity, scenario);
+                for (Scenario scenario : Scenario.values()) verifyWindow(activity, runtime, scenario);
                 return null;
             });
             instrumentation.runOnMainSync(attached);
             attached.get();
         } finally {
-            instrumentation.runOnMainSync(activity::finish);
+            instrumentation.runOnMainSync(() -> { runtime.stop(); activity.finish(); });
         }
     }
 
-    private enum Scenario { EARLY, ONCE, REPEATED, HIDDEN, LATE, CHANGED, STOPPED }
+    private enum Scenario { EARLY, ONCE, REPEATED, HIDDEN, LATE, EXPIRED, CHANGED, BURST, STOPPED }
 
     // Drive the same before/after boundary as the hook. All writes until layout() run
     // within one main-thread turn, on a registered window without an AndroidX observer.
-    private static void verifyWindow(Activity activity, Scenario scenario) {
+    private static void verifyWindow(Activity activity, WindowRuntime runtime, Scenario scenario) {
         String pkg = activity.getPackageName();
         String host = activity.getComponentName().flattenToString();
         var window = new Rule.WindowSelector(Rule.Kind.ACTIVITY, host, null, null, null, null);
@@ -106,7 +118,6 @@ public final class ElementEffectsSmoke {
         var rule = new Rule.ElementRule(UUID.randomUUID().toString(), pkg, window, null,
                 selector, Rule.Target.ELEMENT);
         var rules = List.of(RuleCodec.encode(rule));
-        var runtime = new WindowRuntime(activity.getApplication(), pkg);
         var scroll = new ScrollView(activity);
         var column = new LinearLayout(activity);
         column.setOrientation(LinearLayout.VERTICAL);
@@ -122,15 +133,18 @@ public final class ElementEffectsSmoke {
         ViewGroup content = activity.findViewById(android.R.id.content);
         content.addView(scroll, 200, 200);
         try {
-            if (scenario == Scenario.EARLY) check(runtime.setRules(rules), "cold rules");
-            runtime.start(() -> {}, () -> {});
+            check(runtime.setRules(List.of()), "reset");
             var session = runtime.windows().stream()
                     .filter(s -> s.root() == scroll.getRootView()).findFirst().orElseThrow();
             var binding = runtime.binding(session);
-            if (scenario != Scenario.LATE && scenario != Scenario.EARLY)
+            if (scenario != Scenario.LATE)
                 check(runtime.setRules(rules), "live rules");
             column.addView(target, 0, new LinearLayout.LayoutParams(200, 80));
-            runtime.viewAdded(target);
+            if (scenario == Scenario.BURST) {
+                verifyBudget(runtime, binding, target, next);
+                return;
+            }
+            runtime.viewAdded(scenario == Scenario.ONCE ? column : target);
             if (scenario == Scenario.HIDDEN || scenario == Scenario.LATE) {
                 check(target.getLayoutParams().height == 80 && target.isClickable(),
                         "no premature ownership " + scenario);
@@ -150,6 +164,10 @@ public final class ElementEffectsSmoke {
                                     "no repeated synchronous write " + i);
                         }
                     }
+                } else if (scenario == Scenario.EXPIRED) {
+                    binding.onGlobalLayout();
+                    show(runtime, target);
+                    checkRestored(target, "expired retry");
                 } else if (scenario == Scenario.CHANGED || scenario == Scenario.STOPPED) {
                     Runnable after = runtime.beforeVisibility(target, View.VISIBLE);
                     check(after != null, "pending recheck");
@@ -183,9 +201,34 @@ public final class ElementEffectsSmoke {
             layout(scroll);
             check(next.getTop() == 80, "restored geometry " + scenario);
         } finally {
-            runtime.stop();
             content.removeView(scroll);
         }
+    }
+
+    private static void verifyBudget(WindowRuntime runtime, WindowBinding binding, View target, View unrelated) {
+        long[] micros = new long[80];
+        for (int batch = 0; batch < 10; batch++) {
+            binding.onPreDraw();
+            if (target.getVisibility() != View.VISIBLE) show(runtime, target);
+            for (int i = 0; i < 12; i++) {
+                ViewGroup parent = (ViewGroup) target.getParent();
+                parent.removeView(target);
+                parent.addView(target, 0);
+                runtime.viewAdded(unrelated);
+                long start = System.nanoTime();
+                runtime.viewAdded(target);
+                if (i < 8) {
+                    micros[batch * 8 + i] = (System.nanoTime() - start) / 1000;
+                    checkCollapsed(target, "budgeted addition");
+                    show(runtime, target);
+                    checkCollapsed(target, "budgeted recheck");
+                    show(runtime, target);
+                }
+                checkRestored(target, "burst limit");
+            }
+        }
+        java.util.Arrays.sort(micros);
+        android.util.Log.i("ElementEffectsSmoke", "addition us p50=" + micros[39] + " p95=" + micros[75]);
     }
 
     private static void show(WindowRuntime runtime, View target) {

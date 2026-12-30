@@ -60,12 +60,13 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private ElementRule previewRule;
     private boolean previewApplied;
     private final PropertyLedger<View> properties = new PropertyLedger<>(new ViewProperties());
-    private final WindowEffects<View> effects = new WindowEffects<>(visibility, properties, this::safeSize, WindowBinding::hasScrollableAncestor);
+    private final WindowEffects<View> effects = new WindowEffects<>(visibility, properties,
+            this::safeSize, WindowBinding::hasScrollableAncestor);
     private final Runnable retry = () -> evaluate(false);
     private boolean dirty, contentQueued, closing;
     private long nextScan;
     private RuleIndex rules;
-    private boolean evaluating;
+    private boolean evaluating, nestedAddition;
     private static final int SCANS_PER_PHASE = 8;
     private int earlyScans, rechecks;
     private record Ticket(RuleIndex index, long revision, List<String> ids, List<View> parents) {
@@ -83,25 +84,32 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private final Runnable expire = pending::clear;
 
     private void expireTickets() {
-        pending.clear();
-        main.removeCallbacks(expire);
+        if (!pending.isEmpty()) {
+            pending.clear();
+            main.removeCallbacks(expire);
+        }
     }
 
     private void remember(View view, RuleIndex index, long revision, List<String> ids) {
         var parents = new ArrayList<View>();
         for (View v = view; v.getParent() instanceof View parent; v = parent) parents.add(parent);
         if (parents.isEmpty() || parents.get(parents.size() - 1) != session.root()) return;
-        if (!main.hasCallbacks(expire) && !main.post(expire)) return;
+        if (!main.hasCallbacks(expire) && !main.postAtFrontOfQueue(expire)) return;
         pending.put(view, new Ticket(index, revision, ids, parents));
     }
 
     private boolean current(RuleIndex index, long revision) {
-        return rules == index && session.bindingRevision() == revision && registry.contains(session)
+        return !nestedAddition && rules == index && session.bindingRevision() == revision && registry.contains(session)
                 && observer != null && !closing && previewRule == null;
     }
 
     void viewAdded(View child) {
-        if (evaluating || writing != null || observer == null || closing || previewRule != null) return;
+        if (evaluating) {
+            nestedAddition = dirty = true;
+            return;
+        }
+        if (writing != null || observer == null || closing || previewRule != null) return;
+        nestedAddition = false;
         RuleIndex index = rules;
         long revision = session.bindingRevision();
         evaluating = true;
@@ -225,7 +233,9 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     }
 
     private void recheck(View view, Ticket ticket) {
-        if (evaluating || rechecks >= SCANS_PER_PHASE || !current(ticket.index, ticket.revision)
+        if (evaluating) return;
+        nestedAddition = false;
+        if (rechecks >= SCANS_PER_PHASE || !current(ticket.index, ticket.revision)
                 || view.getVisibility() != View.VISIBLE || !ticket.sameParents(view)) return;
         evaluating = true;
         try {
