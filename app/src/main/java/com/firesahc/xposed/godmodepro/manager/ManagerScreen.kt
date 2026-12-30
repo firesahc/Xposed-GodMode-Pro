@@ -280,7 +280,11 @@ private fun Details(entry: Entry, model: ManagerModel) {
                 Preference(stringResource(R.string.feed_operation_target), stringResource(target))
                 Section(stringResource(R.string.feed_anchor))
             }
-            ElementConditions(rule.element(), relative = item != null)
+            ElementConditions(rule.element(), if (item != null) R.string.relative_path else R.string.absolute_path)
+            rule.selector().descendant()?.let {
+                Section(stringResource(R.string.editor_descendant))
+                ElementConditions(it, R.string.editor_descendant_path)
+            }
         }
         Divider()
         TextButton(onClick = { confirm = true }, enabled = !model.saving, modifier = Modifier.fillMaxWidth()) {
@@ -291,14 +295,14 @@ private fun Details(entry: Entry, model: ManagerModel) {
 }
 
 @Composable
-private fun ElementConditions(selector: Rule.ElementSelector, relative: Boolean = false) {
+private fun ElementConditions(selector: Rule.ElementSelector, pathLabel: Int = R.string.absolute_path) {
     selector.viewClass()?.let { Preference(stringResource(R.string.element_type), it) }
     selector.resource()?.let { Preference(stringResource(R.string.resource_name), it) }
     selector.text()?.let { Condition(R.string.element_text, it) }
     selector.description()?.let { Condition(R.string.element_description, it) }
     selector.parentClass()?.let { Preference(stringResource(R.string.parent_type), it) }
     selector.path()?.let {
-        Preference(stringResource(if (relative) R.string.relative_path else R.string.absolute_path), it.joinToString(" / "))
+        Preference(stringResource(pathLabel), it.joinToString(" / "))
     }
 }
 
