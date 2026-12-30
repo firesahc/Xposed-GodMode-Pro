@@ -210,9 +210,47 @@ public final class ElementEffectsSmoke {
             verifyMixedBudget(activity, runtime, binding, row, label, resize);
             verifyCombinedRecheck(activity, runtime, binding, row, label, font, px);
             verifyEarlyText(activity, runtime, binding, row, label);
+            verifyWideTree(activity, runtime, binding, row);
         } finally {
             runtime.setRules(List.of());
             content.removeView(scroll);
+        }
+    }
+
+    // Measure a large surrounding window separately from the bounded newly attached subtree.
+    private static void verifyWideTree(Activity activity, WindowRuntime runtime, WindowBinding binding,
+                                       LinearLayout row) {
+        row.removeAllViews();
+        for (int i = 0; i < 384; i++) row.addView(new View(activity), 1, 1);
+        var label = new TextView(activity);
+        label.setId(android.R.id.button2);
+        label.setText("benchmark");
+        for (boolean shared : new boolean[] {true, false}) {
+            var rules = new java.util.ArrayList<String>();
+            for (int i = 0; i < 16; i++) {
+                label.setText(shared || i == 0 ? "benchmark" : "other" + i);
+                rules.add(rule(activity, label, new Modify(null, 30 + i, null, null, null, null)));
+            }
+            label.setText("benchmark");
+            check(runtime.setRules(rules), "wide tree rules");
+            long[] micros = new long[40];
+            for (int i = 0; i < micros.length; i++) {
+                binding.onGlobalLayout();
+                binding.onPreDraw();
+                row.addView(label, 60, 80);
+                long start = System.nanoTime();
+                runtime.viewAdded(label);
+                micros[i] = (System.nanoTime() - start) / 1000;
+                int height = label.getLayoutParams().height;
+                check(height >= 30 && height <= (shared ? 45 : 30), "wide tree resize");
+                binding.onPreDraw();
+                check(label.getLayoutParams().height == height, "same winner after formal pass");
+                row.removeView(label);
+            }
+            check(runtime.setRules(List.of()) && label.getLayoutParams().height == 80, "wide tree release");
+            java.util.Arrays.sort(micros);
+            android.util.Log.i("ElementEffectsSmoke", "wide shared=" + shared
+                    + " us p50=" + micros[19] + " p95=" + micros[37]);
         }
     }
 
