@@ -2,6 +2,8 @@
 
 ## 列表原位重绑和首次快照合并（2026-12-30）
 
+多轮问题分析、证据分级、方案取舍和能力边界汇总见[设计复盘](removal-design-review.md)。
+
 集成提交 `2900011b` 通过 `python -B scripts/verify.py`。Python 11 项，JVM 43 套件 246 项，无失败或跳过。管理端 lint 0 错误、14 警告，五个 APK 校验通过。未执行远端 CI 或原生模拟器完整 smoke。
 
 23049RAD8C（Android 15）独立宿主 RemovalLayoutTest 通过。真实 RecyclerView 触发原位重绑，模拟模块恢复和收起，覆盖线性 989 px 和全跨度网格 398 px，包括晚隐藏保留高度、普通内容恢复。基于 `57eea590` 的临时观测版 673 在手机上运行 DiagnosticSmoke，诊断和元素效果均通过。模拟列表识别和回调，验证同一实例重新收起、变为普通内容、嵌套绑定失效和离树保护。
