@@ -97,6 +97,7 @@ public final class ElementEffectsSmoke {
         try {
             var attached = new FutureTask<Void>(() -> {
                 verifyModifications(activity, runtime, icon);
+                verifyRebinding(activity, runtime);
                 for (Scenario scenario : Scenario.values()) verifyWindow(activity, runtime, scenario);
                 return null;
             });
@@ -397,6 +398,107 @@ public final class ElementEffectsSmoke {
         check(sibling.getLayoutParams().height == 25, "nested sibling resized formally");
         check("short".contentEquals(label.getText()), "nested text retained");
         check(runtime.setRules(List.of()) && "sample".contentEquals(label.getText()), "nested text restored");
+    }
+
+    // Model an attached holder whose child is the match anchor and whose root is the effect target.
+    private static void verifyRebinding(Activity activity, WindowRuntime runtime) {
+        var scroll = new ScrollView(activity);
+        var column = new LinearLayout(activity);
+        column.setId(android.R.id.list);
+        column.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(column);
+        var next = new View(activity);
+        column.addView(next, 200, 400);
+        var row = new LinearLayout(activity);
+        row.setAlpha(0.5f);
+        row.setClickable(true);
+        var label = new TextView(activity);
+        label.setId(android.R.id.button3);
+        label.setText("ad");
+        row.addView(label, 200, 80);
+        var window = new Rule.WindowSelector(Rule.Kind.ACTIVITY, activity.getComponentName().flattenToString(),
+                null, null, null, null);
+        var container = new Rule.ElementSelector(LinearLayout.class.getName(),
+                activity.getResources().getResourceName(column.getId()), null, null, null, null);
+        var item = new Rule.ItemScope(container, LinearLayout.class.getName(), 1);
+        var anchor = new Rule.ElementSelector(TextView.class.getName(),
+                activity.getResources().getResourceName(label.getId()),
+                new Rule.TextCondition(Rule.Mode.EXACT, "ad"), null, null, null);
+        var rule = new Rule.ElementRule(UUID.randomUUID().toString(), activity.getPackageName(),
+                window, item, anchor, Rule.Target.ITEM_ROOT);
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        content.addView(scroll, 200, 200);
+        runtime.enableItems(new WindowRuntime.Items() {
+            @Override public boolean isRoot(View view) { return view.getParent() == column; }
+            @Override public Integer viewType(View view) { return view == row ? 1 : 2; }
+        });
+        try {
+            var session = runtime.windows().stream().filter(s -> s.root() == scroll.getRootView())
+                    .findFirst().orElseThrow();
+            var binding = runtime.binding(session);
+            check(runtime.setRules(List.of(RuleCodec.encode(rule))), "row collapse rule");
+            binding.onPreDraw();
+            check(runtime.beforeItemBind(row) == null, "detached bind waits for addition");
+            column.addView(row, 0, new LinearLayout.LayoutParams(200, 80));
+            runtime.viewAdded(row);
+            layout(scroll);
+            binding.onGlobalLayout();
+            binding.onPreDraw();
+            checkCollapsed(row, "confirmed before rebind");
+            check(next.getTop() == 0, "no initial slot");
+
+            Runnable same = runtime.beforeItemBind(row);
+            check(same != null, "owned row qualifies for a fresh match");
+            checkRestored(row, "release before host binds");
+            same.run();
+            checkCollapsed(row, "same row collapsed before measurement without addition");
+            layout(scroll);
+            check(next.getTop() == 0, "no slot after rebind");
+            binding.onGlobalLayout();
+            binding.onPreDraw();
+            checkCollapsed(row, "formal confirmation after rebind");
+
+            Runnable changed = runtime.beforeItemBind(row);
+            check(changed != null, "second rebind");
+            label.setText("comment");
+            changed.run();
+            checkRestored(row, "ordinary content cannot inherit collapse");
+            layout(scroll);
+            binding.onGlobalLayout();
+            binding.onPreDraw();
+            check(next.getTop() == 80, "ordinary row occupies space");
+            checkRestored(row, "ordinary row stays visible");
+            check(runtime.beforeItemBind(row) == null, "ordinary bind needs no early scan");
+
+            column.removeView(row);
+            label.setText("ad");
+            column.addView(row, 0);
+            runtime.viewAdded(row);
+            checkCollapsed(row, "added again");
+            Runnable stale = runtime.beforeItemBind(row);
+            check(stale != null, "pending rebind");
+            runtime.beforeItemChange(next);
+            stale.run();
+            checkRestored(row, "nested binding invalidates the old revision");
+            binding.onPreDraw();
+            check(row.getVisibility() == View.INVISIBLE && row.getLayoutParams().height == 80,
+                    "stale rebind leaves late scroll protection intact");
+
+            runtime.beforeItemChange(row);
+            column.removeView(row);
+            column.addView(row, 0);
+            runtime.viewAdded(row);
+            checkCollapsed(row, "new addition can collapse after late protection");
+            Runnable detached = runtime.beforeItemBind(row);
+            check(detached != null, "rebind before detach");
+            column.removeView(row);
+            detached.run();
+            checkRestored(row, "detached row cannot receive a stale write");
+        } finally {
+            runtime.setRules(List.of());
+            runtime.disableItems();
+            content.removeView(scroll);
+        }
     }
 
     private enum Scenario { EARLY, ONCE, REPEATED, HIDDEN, LATE, EXPIRED, CHANGED, BURST, STOPPED }

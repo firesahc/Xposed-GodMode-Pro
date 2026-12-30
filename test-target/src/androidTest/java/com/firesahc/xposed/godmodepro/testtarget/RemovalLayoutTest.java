@@ -30,6 +30,10 @@ public final class RemovalLayoutTest extends InstrumentationTestCase {
             @Override public int getSpanSize(int position) { return 2; }
         });
         verifyRows(context, fullRows);
+        verifyRebind(context, new LinearLayoutManager(context), 989);
+        var fullSpan = new GridLayoutManager(context, 2);
+        fullSpan.setSpanSizeLookup(fullRows.getSpanSizeLookup());
+        verifyRebind(context, fullSpan, 398);
         verifyColumns(context);
         verifyWeights(context);
         verifyHostWrites(context, false);
@@ -37,9 +41,13 @@ public final class RemovalLayoutTest extends InstrumentationTestCase {
     }
 
     private static void layout(View group) {
+        layout(group, 400);
+    }
+
+    private static void layout(View group, int height) {
         group.measure(View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY));
-        group.layout(0, 0, 600, 400);
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        group.layout(0, 0, 600, height);
     }
 
     private static RecyclerView list(Context context, RecyclerView.LayoutManager manager, int count) {
@@ -105,6 +113,71 @@ public final class RemovalLayoutTest extends InstrumentationTestCase {
 
     private static int currentGap(RecyclerView list) {
         return list.getChildAt(2).getTop() - list.getChildAt(0).getBottom();
+    }
+
+    // Real RecyclerView rebinds, simulated release and recheck. No hooks or rule evaluation here.
+    private static void verifyRebind(Context context, RecyclerView.LayoutManager manager, int adHeight) {
+        var list = new RecyclerView(context);
+        list.setLayoutManager(manager);
+        list.setItemAnimator(null);
+        class Rows extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+            int middleBinds;
+            int contentHeight = adHeight;
+            boolean collapse = true;
+
+            @Override public int getItemCount() { return 3; }
+            @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int type) {
+                var item = new FrameLayout(context);
+                item.setLayoutParams(manager.generateDefaultLayoutParams());
+                item.addView(new View(context), MATCH_PARENT, 100);
+                return new RecyclerView.ViewHolder(item) {};
+            }
+            @Override public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+                if (position != 1) return;
+                middleBinds++;
+                var item = (FrameLayout) holder.itemView;
+                item.setVisibility(View.VISIBLE);
+                size(item, MATCH_PARENT, WRAP_CONTENT);
+                size(item.getChildAt(0), MATCH_PARENT, contentHeight);
+                if (collapse) {
+                    item.setVisibility(View.GONE);
+                    size(item, 0, 0);
+                }
+            }
+        }
+        var rows = new Rows();
+        list.setAdapter(rows);
+        int viewport = adHeight + 300; // Keep both neighbors in the tree even with the full gap.
+        layout(list, viewport);
+        var middle = list.getChildAt(1);
+        assertEquals(0, currentGap(list));
+
+        int before = rows.middleBinds;
+        rows.notifyItemChanged(1);
+        layout(list, viewport);
+        assertTrue("attached row rebound", rows.middleBinds > before);
+        assertSame(middle, list.getChildAt(1));
+        assertEquals(0, middle.getMeasuredHeight());
+        assertEquals("rechecked before measure", 0, currentGap(list));
+
+        rows.collapse = false;
+        rows.notifyItemChanged(1);
+        layout(list, viewport);
+        middle.setVisibility(View.INVISIBLE);
+        assertEquals("late hide leaves full content height", adHeight, currentGap(list));
+
+        rows.collapse = true;
+        rows.notifyItemChanged(1);
+        layout(list, viewport);
+        assertEquals(0, currentGap(list));
+        rows.collapse = false;
+        rows.contentHeight = 100;
+        rows.notifyItemChanged(1);
+        layout(list, viewport);
+        assertSame(middle, list.getChildAt(1));
+        assertEquals(View.VISIBLE, middle.getVisibility());
+        assertEquals(list.getWidth(), middle.getWidth());
+        assertEquals("ordinary replacement", 100, currentGap(list));
     }
 
     private static void verifyColumns(Context context) {
