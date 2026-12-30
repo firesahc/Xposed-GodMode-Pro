@@ -13,6 +13,7 @@ import android.widget.TextView;
 import com.firesahc.xposed.godmodepro.runtime.execution.VisibilityLedger;
 import com.firesahc.xposed.godmodepro.runtime.execution.PropertyLedger;
 import com.firesahc.xposed.godmodepro.runtime.execution.PropertyLedger.Key;
+import com.firesahc.xposed.godmodepro.runtime.matching.ReferenceMatcher;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot.State;
 
@@ -133,17 +134,23 @@ final class WindowTree {
         return -1;
     }
     ElementSequence<View> elements(long revision) {
-        ElementSequence<View> sequence = new ElementSequence<>(revision, snapshot.title());
+        return elements(revision, 0);
+    }
+
+    ElementSequence<View> elements(long revision, int root) {
+        ElementSequence<View> sequence = new ElementSequence<>(revision, snapshot, root);
+        boolean[] allowed = root == 0 ? null : ReferenceMatcher.descendants(snapshot, root);
         android.graphics.Rect visible = new android.graphics.Rect();
         boolean[] shown = new boolean[views.size()];
-        boolean[] feedHints = RuleCapture.feedHints(snapshot);
+        boolean[] feedHints = root == 0 ? RuleCapture.feedHints(snapshot) : null;
         for (int i = 0; i < views.size(); i++) {
             View view = views.get(i);
             var node = snapshot.nodes().get(i);
             shown[i] = (i == 0 || shown[node.parentIndex()])
                     && view.getVisibility() == View.VISIBLE && view.getAlpha() > 0;
-            if (i > 0 && shown[i] && view.getGlobalVisibleRect(visible) && !visible.isEmpty())
-                sequence.add(view, views.get(node.parentIndex()), node, feedHints[i]);
+            if (i > 0 && shown[i] && (allowed == null || allowed[i])
+                    && view.getGlobalVisibleRect(visible) && !visible.isEmpty())
+                sequence.add(view, views.get(node.parentIndex()), i, feedHints != null && feedHints[i]);
         }
         return sequence;
     }

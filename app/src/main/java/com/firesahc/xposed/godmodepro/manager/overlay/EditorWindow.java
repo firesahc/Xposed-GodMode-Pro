@@ -117,8 +117,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         ui.enterElements.setOnClickListener(v -> service.runCommand("enterElements"));
         ui.back.setOnClickListener(v -> {
             if (editing()) cancelInput();
-            else if ("evidence".equals(page)) service.runCommand("cancelEvidence");
             else if (pages.panel() != Panel.MAIN) open(Panel.MAIN);
+            else if ("evidence".equals(page)) service.runCommand("cancelEvidence");
             else service.runCommand("back");
         });
         ui.done.setOnClickListener(v -> open(Panel.MAIN));
@@ -129,6 +129,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
                 + latest.getLong("version") + ":" + latest.getInt("position")));
         ui.cancelEvidence.setOnClickListener(v -> service.runCommand("cancelEvidence"));
         ui.conditions.setOnClickListener(v -> open(Panel.CONDITIONS));
+        ui.filters.beginDescendant.getRoot().setOnClickListener(v -> service.runCommand("beginDescendant"));
+        ui.filters.clearDescendant.setOnClickListener(v -> service.runCommand("clearDescendant"));
         ui.remove.setOnClickListener(v -> openOperation(true));
         ui.modify.setOnClickListener(v -> openOperation(false));
         ui.resumeInput.setOnClickListener(v -> {
@@ -172,9 +174,14 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         // A drag also changes the switch. Rendering a reply must never send another toggle.
         button.setOnCheckedChangeListener((view, checked) -> {
             if (!busy && latest != null && view.isEnabled() && checked != latest.getBoolean(key)) {
-                service.runCommand("condition:" + key);
+                condition(key);
             }
         });
+    }
+
+    private void condition(String options) {
+        String action = EditorCommands.condition(page, latest.getLong("version"), latest.getInt("position", -1), options);
+        if (action != null) service.runCommand(action);
     }
 
     static void show(View view, boolean shown) {
@@ -315,9 +322,9 @@ final class EditorWindow implements DisplayManager.DisplayListener,
             ui.conditionEditor.conditionInput.setError(context.getString(R.string.condition_value));
             return;
         }
-        String action = "condition:" + editing + ":" + mode + ":" + value;
+        String options = editing + ":" + mode + ":" + value;
         cancelInput();
-        service.runCommand(action);
+        condition(options);
     }
 
     void show() {
@@ -561,6 +568,11 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         returningFocus = false;
         boolean reconnected = !id.equals(target);
         boolean changed = !next.equals(page) || reconnected;
+        if (!changed && evidence && latest != null && pages.panel() == Panel.CONDITIONS) {
+            changed = latest.getLong("version") != state.getLong("version")
+                    || latest.getInt("position") != state.getInt("position")
+                    || latest.getBoolean("choosingDescendant") != state.getBoolean("choosingDescendant");
+        }
         if (!changed && (windows || whole) && latest != null) {
             boolean lostMarker = state.getBoolean("evidenceInvalid") && !latest.getBoolean("evidenceInvalid");
             changed = latest.getLong("windowId") != state.getLong("windowId")
@@ -572,22 +584,27 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         }
         if (reconnected || whole || (!picking && "elements".equals(page) && windows)) recoverable = null;
         if (reconnected) showApp(id, null);
+        int scroll = 0;
         if (changed) {
-            pages.open(Panel.MAIN);
+            boolean returnToFilters = !reconnected && elements && "evidence".equals(page)
+                    && latest != null && latest.getBoolean("choosingDescendant") && state.getBoolean("editable");
+            if (!reconnected && evidence && state.getBoolean("choosingDescendant") && "elements".equals(page))
+                pages.rememberDescendantOrigin(ui.body.savedScroll());
+            scroll = pages.remotePage(returnToFilters);
             closeInput();
             navigator.cancel();
         }
         page = next;
         target = id;
         latest = state;
-        if (!elements || !state.getBoolean("editable")) {
+        if (!(elements || evidence) || !state.getBoolean("editable")) {
             closeInput();
-            if (elements && pages.panel() != Panel.DETAILS) pages.open(Panel.MAIN);
+            if ((elements || evidence) && pages.panel() != Panel.DETAILS) pages.open(Panel.MAIN);
         }
         show(ui.targets, false);
         show(ui.connection, false);
         drawPage();
-        if (changed) ui.body.restoreScroll(0);
+        if (changed) ui.body.restoreScroll(scroll);
     }
 
     private void header() {
@@ -596,7 +613,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         show(ui.down, windows && !folded);
         int title = 0;
         if (!folded) {
-            if ("evidence".equals(page)) title = R.string.editor_pick;
+            if ("evidence".equals(page) && pages.panel() == Panel.MAIN)
+                title = latest.getBoolean("choosingDescendant") ? R.string.editor_descendant : R.string.editor_pick;
             else if ("whole".equals(page) && pages.panel() == Panel.MAIN) title = R.string.whole;
             else if (OPERATION.equals(editing)) title = operation.removing() ? R.string.remove_element : R.string.modify_element;
             else if (editing != null) title = "text".equals(editing) ? R.string.editor_text_match : R.string.editor_description_match;
@@ -622,7 +640,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         show(ui.footer, !folded && !details && editing == null && (!windows || latest.getInt("windowCount") > 0
                 || latest.getBoolean("canUndo")));
         show(ui.status, !folded && editing == null && ("elements".equals(page) && (!details || EditorFeedback.warning(latest))
-                || !details && (windows || "whole".equals(page)) && ui.status.length() > 0));
+                || !details && (windows || "whole".equals(page)
+                || "evidence".equals(page) && pages.panel() == Panel.CONDITIONS) && ui.status.length() > 0));
     }
 
     private void markOperation(android.widget.TextView button, int label, boolean selected) {
@@ -638,12 +657,14 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         boolean elements = "elements".equals(page);
         boolean whole = "whole".equals(page);
         boolean evidence = "evidence".equals(page);
-        boolean editable = elements && state.getBoolean("editable");
+        boolean editable = (elements || evidence) && state.getBoolean("editable");
         boolean preview = state.getBoolean("previewing");
         boolean browsing = state.getBoolean("browsing");
         boolean hasWindow = state.getInt("windowCount") > 0;
         boolean main = elements && pages.panel() == Panel.MAIN;
-        boolean filters = elements && pages.panel() == Panel.CONDITIONS;
+        boolean pickingEvidence = evidence && pages.panel() == Panel.MAIN;
+        boolean invalidEvidence = evidence && editable && !state.getBoolean("canConfirmEvidence");
+        boolean filters = (elements || evidence) && pages.panel() == Panel.CONDITIONS;
         boolean range = elements && pages.panel() == Panel.RANGE;
         boolean details = elements && pages.panel() == Panel.DETAILS;
         enable(ui.actions, true);
@@ -652,7 +673,10 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         ui.status.setMinHeight(0);
         if (recognition != EditorPages.Recognition.HIDDEN) content.renderWindow(state, recognition);
         else {
-            ui.status.setText(EditorFeedback.summary(state));
+            String message = EditorFeedback.summary(state);
+            if (filters && invalidEvidence && message.isEmpty())
+                message = context.getString(R.string.editor_invalid_evidence_conditions);
+            ui.status.setText(message);
             ui.status.setTextColor(context.getColor(EditorFeedback.warning(state) ? R.color.tool_warning
                     : preview ? R.color.tool_primary : R.color.tool_secondary));
         }
@@ -664,16 +688,20 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (operationForm) operation.setBusy(busy);
         show(ui.conditionEditor.getRoot(), editing != null && !operationForm);
         show(ui.windowPanel, windows && hasWindow && pages.panel() == Panel.MAIN);
-        show(ui.navigator.getRoot(), main || evidence);
-        show(ui.evidencePanel, evidence);
-        show(ui.evidenceHint, evidence);
-        if (evidence) {
+        show(ui.navigator.getRoot(), main || pickingEvidence);
+        show(ui.evidencePanel, pickingEvidence);
+        show(ui.evidenceHint, pickingEvidence);
+        if (pickingEvidence) {
             String message = state.getString("message");
-            ui.evidenceHint.setText(TextUtils.isEmpty(message) ? context.getString(R.string.choose_evidence) : message);
+            int hint = state.getBoolean("choosingDescendant") ? R.string.choose_descendant : R.string.choose_evidence;
+            if (invalidEvidence) hint = R.string.editor_invalid_evidence_conditions;
+            ui.evidenceHint.setText(TextUtils.isEmpty(message) ? context.getString(hint) : message);
             ui.evidenceHint.setTextColor(context.getColor(EditorFeedback.warning(state)
                     ? R.color.tool_warning : R.color.tool_secondary));
         }
-        show(ui.elementPanel, main);
+        show(ui.elementPanel, main || pickingEvidence);
+        show(ui.rangeDivider, main);
+        show(ui.range, main);
         show(ui.filters.getRoot(), filters);
         show(ui.rangePanel.getRoot(), range);
         show(ui.details.getRoot(), details);
@@ -690,10 +718,10 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         ui.navigator.summary.setEnabled(canInspect);
         ui.navigator.summary.setClickable(canInspect);
         ui.navigator.summary.setFocusable(canInspect);
-        if (main || evidence) content.renderElement(state);
+        if (main || pickingEvidence) content.renderElement(state);
         if (details) content.renderDetails(state);
         if (!operationForm) EditorInput.render(ui.conditionEditor, state, editing);
-        navigator.render(state, (main || evidence) && !preview && !browsing);
+        navigator.render(state, (main || pickingEvidence) && !preview && !browsing);
         boolean enabled = editable && !preview && !browsing;
         show(ui.operationPanel, main);
         show(ui.resumeInput, main && recoverable != null && state.getBoolean("imageCapable"));

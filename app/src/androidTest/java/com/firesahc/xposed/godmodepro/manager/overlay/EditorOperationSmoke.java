@@ -24,6 +24,7 @@ public final class EditorOperationSmoke {
         var inflater = LayoutInflater.from(new ContextThemeWrapper(context, R.style.Theme_GodModePro_Editor));
         verifyScope(inflater);
         verifyWindowPages(inflater);
+        verifyEvidenceFilters(inflater);
         var ui = EditorOperationBinding.inflate(inflater);
         var commands = new ArrayList<String>();
         var form = new EditorOperation(ui, commands::add, () -> commands.add("pick"));
@@ -109,6 +110,12 @@ public final class EditorOperationSmoke {
         EditorRange.render(ui, state, true);
         check(ui.matchUnique.isChecked() && !ui.matchFeed.isEnabled() && ui.feedOptions.getVisibility() == View.GONE);
         check(inflater.getContext().getString(R.string.range_root_selected).contentEquals(ui.rangeHint.getText()));
+        state.putString("feedAvailability", "AVAILABLE");
+        state.putBoolean("descendant", true);
+        EditorRange.render(ui, state, true);
+        check(!ui.matchFeed.isEnabled() && inflater.getContext().getString(R.string.range_clear_descendant)
+                .contentEquals(ui.rangeHint.getText()));
+        state.remove("descendant");
 
         state.putString("selectionMode", "FEED_ROOT");
         state.putString("feedAvailability", "AVAILABLE");
@@ -157,6 +164,9 @@ public final class EditorOperationSmoke {
         state.putString("evidenceClass", "android.widget.TextView");
         state.putString("evidenceResource", "example.app:id/tab");
         state.putString("evidenceText", "推荐");
+        state.putString("evidenceTextMode", "CONTAINS");
+        state.putString("evidenceParent", "android.widget.LinearLayout");
+        state.putString("evidencePath", "[0, 2]");
         state.putString("message", "规则已保存");
         content.renderWindow(state, EditorPages.Recognition.EDIT);
         check(pane.windowBar.getVisibility() == View.VISIBLE && !pane.windowPrev.isEnabled() && pane.windowNext.isEnabled());
@@ -169,6 +179,9 @@ public final class EditorOperationSmoke {
         check("example.app.MainActivity".contentEquals(pane.host.propertyValue.getText()));
         check("example.app:id/tab".contentEquals(pane.markerResource.propertyValue.getText()));
         check(pane.markerDescription.getRoot().getVisibility() == View.GONE);
+        check(inflater.getContext().getString(R.string.mode_contains).contentEquals(pane.markerText.propertyState.getText()));
+        check("android.widget.LinearLayout".contentEquals(pane.markerParent.propertyValue.getText()));
+        check("[0, 2]".contentEquals(pane.markerPath.propertyValue.getText()));
         content.renderWindow(state, EditorPages.Recognition.SUMMARY);
         check(pane.beginEvidence.getRoot().getVisibility() == View.GONE && pane.clearEvidence.getVisibility() == View.GONE);
         check(pane.windowConditions.getVisibility() == View.VISIBLE && pane.markerDetails.getVisibility() == View.GONE);
@@ -179,6 +192,44 @@ public final class EditorOperationSmoke {
         check(!toolbar.whole.isEnabled() && !toolbar.enterElements.isEnabled());
         check(pane.windowBar.getVisibility() == View.GONE && pane.beginEvidence.getRoot().isEnabled());
         check(toolbar.status.getText().toString().startsWith("规则已保存"));
+    }
+
+    private static void verifyEvidenceFilters(LayoutInflater inflater) {
+        var toolbar = EditorToolbarBinding.inflate(inflater);
+        var content = new EditorContent(toolbar);
+        var filters = toolbar.filters;
+        var state = new Bundle();
+        state.putString("page", "elements");
+        state.putBoolean("canChooseDescendant", true);
+        content.renderConditions(state, true);
+        check(filters.noRule.getVisibility() == View.VISIBLE);
+        check(filters.beginDescendant.getRoot().getVisibility() == View.VISIBLE && filters.beginDescendant.getRoot().isEnabled());
+        check(filters.clearDescendant.getVisibility() == View.GONE);
+        state.putBoolean("descendant", true);
+        state.putString("descendantLabel", "TextView · 广告");
+        content.renderConditions(state, true);
+        check("TextView · 广告".contentEquals(filters.beginDescendant.propertyValue.getText()));
+        check(filters.clearDescendant.getVisibility() == View.VISIBLE);
+        var context = inflater.getContext();
+        state.putString("page", "evidence");
+        state.putBoolean("choosingDescendant", true);
+        state.putBoolean("path", true);
+        state.putString("rulePath", "[1, 0]");
+        state.putString("textMode", "PREFIX");
+        state.putString("textValue", "推广");
+        content.renderConditions(state, true);
+        check(filters.beginDescendant.getRoot().getVisibility() == View.GONE && filters.clearDescendant.getVisibility() == View.GONE);
+        check(context.getString(R.string.editor_descendant_path).contentEquals(filters.matchPath.getText()));
+        check(filters.matchPath.isChecked() && "[1, 0]".contentEquals(filters.pathValue.getText()));
+        check(context.getString(R.string.mode_prefix).contentEquals(filters.matchText.propertyState.getText()));
+        state.putBoolean("choosingDescendant", false);
+        content.renderConditions(state, true);
+        check(context.getString(R.string.absolute_path).contentEquals(filters.matchPath.getText()));
+        state.putString("page", "elements");
+        state.putString("selectionMode", "FEED_ELEMENT");
+        content.renderConditions(state, true);
+        check(context.getString(R.string.relative_path).contentEquals(filters.matchPath.getText()));
+        check(filters.beginDescendant.getRoot().getVisibility() == View.GONE);
     }
 
     private static void check(boolean ok) {

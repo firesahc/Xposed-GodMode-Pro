@@ -49,6 +49,7 @@ final class WindowEditorSmoke {
             check(!first.id().equals(second.id()) && first.window().equals(second.window()), "inherit");
             check("Section X".equals(second.window().contains().text().value()), "encoded pin");
             check(editor.command("back").getBoolean("evidence"), "back retains pin");
+            verifyDescendant(editor, column, marker);
             pin(editor, "First target");
             check(!editor.command("status").containsKey("evidenceDescription"), "absent description");
             var replacement = capture(editor, editor.command("enterElements"), "First target");
@@ -66,6 +67,54 @@ final class WindowEditorSmoke {
             editor.reset();
             content.removeView(column);
         }
+    }
+
+    private static String coordinate(Bundle state) {
+        return state.getLong("version") + ":" + state.getInt("position");
+    }
+
+    private static void verifyDescendant(TargetEditor editor, LinearLayout column, TextView marker) {
+        var window = find(editor, editor.command("beginEvidence"), "Section X");
+        editor.command("evidenceCondition:" + coordinate(window) + ":text:PREFIX:Section");
+        editor.command("evidenceCondition:" + coordinate(window) + ":description:IGNORE:");
+        check(editor.command("confirmEvidence:" + coordinate(window)).getBoolean("evidence"), "custom window pin");
+        find(editor, editor.command("enterElements"), "Section X");
+        var parent = editor.command("prev");
+        check(LinearLayout.class.getName().equals(parent.getString("elementClass")), "anonymous parent");
+        String id = parent.getString("selectionId");
+        editor.command("op:set:" + id + ":op:gone");
+        var candidate = editor.command("beginDescendant");
+        check(candidate.getBoolean("choosingDescendant") && candidate.getInt("total") == 3, "child scope");
+        check(id.equals(editor.command("cancelEvidence").getString("selectionId")), "cancel retains parent");
+        candidate = find(editor, editor.command("beginDescendant"), "Section X");
+        String configure = "evidenceCondition:" + coordinate(candidate) + ":";
+        check(!editor.command(configure + "text:EXACT:Elsewhere").getBoolean("canConfirmEvidence"), "wrong value");
+        editor.command(configure + "text:CONTAINS:Section");
+        check("CONTAINS".equals(editor.command("prev").getString("textMode")), "clamped navigation keeps draft");
+        check(!editor.command("evidenceCondition:0:0:path").getBoolean("path"), "reject stale condition");
+        editor.command(configure + "path");
+        var confirmed = editor.command("confirmEvidence:" + coordinate(candidate));
+        check(id.equals(confirmed.getString("selectionId")) && confirmed.getBoolean("descendant")
+                && confirmed.getBoolean("canSave"), "operation retained");
+        marker.setText("Section Y");
+        var pick = editor.preparePick();
+        check(pick != null && editor.resumePick(pick).getBoolean("descendant"), "restore matching instance");
+        check(editor.command("preview").getBoolean("previewing") && column.getVisibility() != View.VISIBLE,
+                "preview affects parent");
+        var saved = (Rule.ElementRule) RuleCodec.decode(editor.capture());
+        check(saved.window().contains().text().mode() == Rule.Mode.PREFIX
+                && saved.window().contains().description() == null
+                && saved.selector().descendant().text().mode() == Rule.Mode.CONTAINS
+                && saved.selector().descendant().path().equals(java.util.List.of(0)),
+                "capture both predicates while parent hidden");
+        editor.command("cancelPreview");
+        check(column.getVisibility() == View.VISIBLE, "restore parent");
+        check(!editor.command("clearDescendant").getBoolean("canSave"), "anonymous parent needs evidence");
+        candidate = find(editor, editor.command("beginDescendant"), "Section Y");
+        editor.command("confirmEvidence:" + coordinate(candidate));
+        marker.setText("Section X");
+        check(editor.capture() == null, "changed child blocks capture despite matching window");
+        editor.command("back");
     }
 
     private static TextView label(LinearLayout column, int id, String text) {

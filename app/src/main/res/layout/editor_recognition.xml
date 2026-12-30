@@ -35,5 +35,7 @@
         <include android:id="@+id/markerResource" layout="@layout/editor_property"/>
         <include android:id="@+id/markerText" layout="@layout/editor_property"/>
         <include android:id="@+id/markerDescription" layout="@layout/editor_property"/>
+        <include android:id="@+id/markerParent" layout="@layout/editor_property"/>
+        <include android:id="@+id/markerPath" layout="@layout/editor_property"/>
     </LinearLayout>
 </LinearLayout>

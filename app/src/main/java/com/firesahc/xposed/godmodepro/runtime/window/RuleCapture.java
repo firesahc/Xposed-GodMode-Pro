@@ -32,36 +32,42 @@ final class RuleCapture {
         return available(value) == null ? null : new TextCondition(Mode.EXACT, value);
     }
 
-    static ElementSelector marker(WindowSnapshot.Node node) {
-        if (node.text() == null || node.description() == null)
-            throw new IllegalArgumentException("Unreadable window evidence");
-        String resource = available(node.resource());
-        if (resource == null && available(node.text()) == null && available(node.description()) == null)
-            throw new IllegalArgumentException("Missing window evidence");
-        return new ElementSelector(node.viewClass(), resource, exact(node.text()), exact(node.description()), null, null);
+    static ElementSelectionOptions evidenceOptions(WindowSnapshot.Node node, boolean child) {
+        TextCondition label = exact(node.text());
+        TextCondition description = child && label != null ? null : exact(node.description());
+        return ElementSelectionOptions.unique(label).condition(false, description);
     }
 
-    static boolean sameMarker(WindowSnapshot snapshot, int index, ElementSelector expected) {
-        if (index < 1 || !snapshot.complete()) return false;
+    /** The configured predicate must match this particular instance, even if others match too. */
+    static ElementSelector condition(WindowSnapshot snapshot, int index, int root, ElementSelectionOptions options) {
+        if (options == null || options.item() || !ReferenceMatcher.within(snapshot, index, root)) return null;
+        var node = snapshot.nodes().get(index);
+        if (node.viewClass() == null || root == 0 && (node.text() == null || node.description() == null)) return null;
+        String resource = available(node.resource());
+        if (resource == null && options.text() == null && options.description() == null && !options.path()
+                && (root == 0 || !options.parent())) return null;
+        String parent = options.parent() ? snapshot.nodes().get(node.parentIndex()).viewClass() : null;
+        if (options.parent() && parent == null) return null;
         try {
-            return marker(snapshot.nodes().get(index)).equals(expected);
+            var result = new ElementSelector(node.viewClass(), resource, options.text(), options.description(),
+                    options.path() ? path(snapshot, index, root) : null, parent);
+            return ReferenceMatcher.matchesEvidence(snapshot, index, root, result) ? result : null;
         } catch (IllegalArgumentException unavailable) {
-            return false;
+            return null;
         }
     }
 
-    static WindowSelector window(WindowSnapshot snapshot, int evidence) {
+    static WindowSelector window(WindowSnapshot snapshot, ElementSelector marker) {
         if (!snapshot.complete() || snapshot.kind() == null || snapshot.host().isEmpty()) return null;
         boolean activity = snapshot.kind() == Kind.ACTIVITY;
         String heading = snapshot.title();
         if (!activity && (heading == null || !heading.isEmpty() && Rule.placeholder(heading))) return null;
         return new WindowSelector(snapshot.kind(), snapshot.host(), activity ? null : snapshot.owner(),
-                activity ? null : exact(heading), null, evidence > 0 ? marker(snapshot.nodes().get(evidence)) : null);
+                activity ? null : exact(heading), null, marker);
     }
 
-    static Rule close(WindowSnapshot snapshot, int evidence) {
-        if (evidence >= snapshot.nodes().size()) return null;
-        WindowSelector w = window(snapshot, evidence);
+    static Rule close(WindowSnapshot snapshot, ElementSelector marker) {
+        WindowSelector w = window(snapshot, marker);
         if (w == null || w.title() == null && w.contains() == null) return null;
         Rule rule = new WindowRule(UUID.randomUUID().toString(), snapshot.packageName(), w);
         return matches(ActiveRules.validate(rule), snapshot, -1) ? rule : null;
@@ -172,27 +178,23 @@ final class RuleCapture {
         return path;
     }
 
-    static Draft select(WindowSnapshot snapshot, int selected, int evidence, ElementSelectionOptions options) {
-        Feed feed = options != null && options.item() && selected > 0 && selected < snapshot.nodes().size()
-                ? feed(snapshot, selected, itemRoot(snapshot, selected)) : null;
-        return select(snapshot, selected, evidence, options, feed);
-    }
-
-    static Draft select(WindowSnapshot snapshot, int selected, int evidence, ElementSelectionOptions options, Feed feed) {
+    static Draft select(WindowSnapshot snapshot, int selected, ElementSelector evidence,
+                        ElementSelectionOptions options, Feed feed, ElementSelector descendant) {
         WindowSelector w = window(snapshot, evidence);
         Draft empty = new Draft(null, null);
         if (w == null || selected < 1 || selected >= snapshot.nodes().size()) return empty;
         var node = snapshot.nodes().get(selected);
         if (options == null) {
-            Draft initial = select(snapshot, selected, evidence, ElementSelectionOptions.unique(null));
+            Draft initial = select(snapshot, selected, evidence, ElementSelectionOptions.unique(null), feed, descendant);
             if (initial.selector() != null || available(node.text()) == null) return initial;
             Draft refined = select(snapshot, selected, evidence,
-                    ElementSelectionOptions.unique(exact(node.text())));
+                    ElementSelectionOptions.unique(exact(node.text())), feed, descendant);
             return refined.selector() == null ? initial : refined;
         }
         String resource = available(node.resource());
         if (resource == null && options.text() == null && options.description() == null
-                && !options.path() && !options.parent()) return empty;
+                && !options.path() && !options.parent() && descendant == null) return empty;
+        if (descendant != null && options.item()) return empty;
         int root = options.item() ? itemRoot(snapshot, selected) : 0;
         ItemScope item = options.item() && feed != null ? feed.item() : null;
         if (options.item() && item == null) return empty;
@@ -201,7 +203,7 @@ final class RuleCapture {
         if (options.parent() && parent == null) return empty;
         ElementSelector element = new ElementSelector(node.viewClass(), resource, options.text(),
                 options.description(), path, parent);
-        ElementTargetSelector selector = new ElementTargetSelector(w, item, element,
+        ElementTargetSelector selector = new ElementTargetSelector(w, item, element, descendant,
                 options.itemRoot() ? Target.ITEM_ROOT : Target.ELEMENT);
         var summary = ReferenceMatcher.locate(snapshot.packageName(), selector, snapshot);
         boolean selectedMatches = summary.targets().contains(options.itemRoot() ? root : selected)

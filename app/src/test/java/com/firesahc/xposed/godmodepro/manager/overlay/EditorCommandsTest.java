@@ -5,6 +5,16 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EditorCommandsTest {
+    @Test public void evidenceConditionsBindToTheExactCandidateEvenWhenTextContainsColons() {
+        String options = "text:PREFIX:10:20";
+        assertEquals("evidenceCondition:701:3:text:PREFIX:10:20",
+                EditorCommands.condition("evidence", 701, 3, options));
+        assertEquals("evidenceCondition:701:3:parent", EditorCommands.condition("evidence", 701, 3, "parent"));
+        assertEquals("condition:path", EditorCommands.condition("elements", 701, 3, "path"));
+        assertNull(EditorCommands.condition("evidence", 701, -1, options));
+        assertNull(EditorCommands.condition("windows", 701, 3, options));
+    }
+
     private final EditorCommands commands = new EditorCommands();
 
     @Test public void manualChoiceAndActiveGesturesKeepTheirGrant() {

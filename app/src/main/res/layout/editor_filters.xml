@@ -7,6 +7,8 @@
     <TextView style="@style/ToolNote" android:id="@+id/listStructure"/>
     <include android:id="@+id/matchText" layout="@layout/editor_property"/>
     <include android:id="@+id/matchDescription" layout="@layout/editor_property"/>
+    <include android:id="@+id/beginDescendant" layout="@layout/editor_property"/>
+    <Button style="@style/ToolSecondaryAction" android:id="@+id/clearDescendant" android:text="@string/unset_evidence"/>
     <Switch style="@style/ToolSwitch" android:id="@+id/matchParentType" android:text="@string/editor_parent"/>
     <TextView style="@style/ToolValue" android:id="@+id/parentValue"/>
     <Switch style="@style/ToolSwitch" android:id="@+id/matchPath" android:text="@string/absolute_path"/>

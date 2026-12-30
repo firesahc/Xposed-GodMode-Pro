@@ -28,7 +28,8 @@ final class EditorRange {
     static void render(EditorRangeBinding ui, Bundle state, boolean enabled) {
         String mode = state.getString("selectionMode");
         String availability = state.getString("feedAvailability", "");
-        boolean available = "AVAILABLE".equals(availability);
+        boolean child = state.getBoolean("descendant") || state.getBoolean("descendantInvalid");
+        boolean available = !child && "AVAILABLE".equals(availability);
         boolean feed = feed(mode);
         boolean root = ROOT.equals(mode);
         ui.scopeChoices.check(feed ? R.id.matchFeed : R.id.matchUnique);
@@ -36,7 +37,8 @@ final class EditorRange {
         ui.matchFeed.setSelected(feed);
         ui.matchUnique.setEnabled(enabled);
         ui.matchFeed.setEnabled(enabled && available);
-        ui.rangeHint.setText(!available ? unavailable(availability) : !feed ? R.string.range_window_unique
+        ui.rangeHint.setText(child ? R.string.range_clear_descendant
+                : !available ? unavailable(availability) : !feed ? R.string.range_window_unique
                 : root ? R.string.range_feed_root : R.string.range_feed_element);
         ui.feedOptions.setVisibility(feed && available ? View.VISIBLE : View.GONE);
         if (!feed || !available) return;

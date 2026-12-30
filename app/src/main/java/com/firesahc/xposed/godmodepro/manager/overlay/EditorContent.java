@@ -23,6 +23,7 @@ final class EditorContent {
         context = ui.getRoot().getContext();
         prepareEntry(ui.filters.matchText);
         prepareEntry(ui.filters.matchDescription);
+        prepareEntry(ui.filters.beginDescendant);
         prepareEntry(ui.recognition.beginEvidence);
     }
 
@@ -134,8 +135,14 @@ final class EditorContent {
             detail(pane.markerClass, R.string.element_type, type);
             show(pane.markerResource.getRoot(), !TextUtils.isEmpty(resource));
             detail(pane.markerResource, R.string.editor_resource, resource);
-            exact(pane.markerText, R.string.element_text, text);
-            exact(pane.markerDescription, R.string.element_description, description);
+            markerCondition(pane.markerText, R.string.element_text, state, "evidenceText");
+            markerCondition(pane.markerDescription, R.string.element_description, state, "evidenceDescription");
+            String parent = state.getString("evidenceParent");
+            String path = state.getString("evidencePath");
+            show(pane.markerParent.getRoot(), !TextUtils.isEmpty(parent));
+            show(pane.markerPath.getRoot(), !TextUtils.isEmpty(path));
+            detail(pane.markerParent, R.string.editor_parent, parent);
+            detail(pane.markerPath, R.string.absolute_path, path);
             return;
         }
         String summary = pinned ? state.getString("evidenceLabel") : null;
@@ -159,9 +166,10 @@ final class EditorContent {
         }
     }
 
-    private void exact(EditorPropertyBinding row, int name, String value) {
+    private void markerCondition(EditorPropertyBinding row, int name, Bundle state, String key) {
+        String value = state.getString(key);
         show(row.getRoot(), !TextUtils.isEmpty(value));
-        property(row, name, context.getString(R.string.mode_exact), value, true);
+        property(row, name, context.getString(conditionLabel(state, key)), value, true);
     }
 
     private void renderWindowFeedback(Bundle state, EditorPages.Recognition mode, boolean ready, boolean invalid) {
@@ -221,15 +229,32 @@ final class EditorContent {
         property(filters.autoClass, R.string.element_type, automatic, type, true);
         property(filters.autoResource, R.string.editor_resource, automatic, resource, true);
         optional(filters.listStructure, state.getString("ruleList"));
-        boolean feed = EditorRange.feed(state.getString("selectionMode"));
-        filters.filtersTitle.setText(feed ? R.string.range_anchor : R.string.editor_element_filters);
-        filters.matchPath.setText(feed ? R.string.relative_path : R.string.absolute_path);
+        boolean evidence = "evidence".equals(state.getString("page"));
+        boolean descendant = evidence && state.getBoolean("choosingDescendant");
+        boolean feed = !evidence && EditorRange.feed(state.getString("selectionMode"));
+        filters.filtersTitle.setText(descendant ? R.string.editor_descendant : evidence ? R.string.editor_evidence
+                : feed ? R.string.range_anchor : R.string.editor_element_filters);
+        filters.matchPath.setText(descendant ? R.string.editor_descendant_path
+                : feed ? R.string.relative_path : R.string.absolute_path);
+        renderDescendant(state, !evidence && !feed, enabled);
         filters.matchParentType.setChecked(state.getBoolean("parent"));
         filters.matchPath.setChecked(state.getBoolean("path"));
         optional(filters.parentValue, state.getString("ruleParent"));
         optional(filters.pathValue, state.getString("rulePath"));
         showCondition(state, filters.matchText, "text", R.string.element_text, enabled);
         showCondition(state, filters.matchDescription, "description", R.string.element_description, enabled);
+    }
+
+    private void renderDescendant(Bundle state, boolean unique, boolean enabled) {
+        var filters = ui.filters;
+        boolean available = state.getBoolean("canChooseDescendant");
+        boolean invalid = state.getBoolean("descendantInvalid");
+        boolean pinned = state.getBoolean("descendant") || invalid;
+        show(filters.beginDescendant.getRoot(), unique && (available || pinned));
+        show(filters.clearDescendant, unique && pinned);
+        int action = invalid ? R.string.editor_evidence_reselect : pinned ? R.string.change_evidence : R.string.set_evidence;
+        String summary = invalid ? context.getString(R.string.editor_evidence_stale) : state.getString("descendantLabel");
+        entry(filters.beginDescendant, R.string.editor_descendant, action, summary, enabled && available, true);
     }
 
     private void showCondition(Bundle state, EditorPropertyBinding row, String key, int label, boolean enabled) {

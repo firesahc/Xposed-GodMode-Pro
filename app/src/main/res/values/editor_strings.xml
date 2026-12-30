@@ -40,6 +40,11 @@
     <string name="change_evidence">更换</string>
     <string name="unset_evidence">清除识别特征</string>
     <string name="choose_evidence">用于识别窗口，不会隐藏此元素。</string>
+    <string name="choose_descendant">仅浏览当前元素内部的控件。移除或修改仍作用于原元素。</string>
+    <string name="editor_invalid_evidence_conditions">当前条件无法确认此特征，请调整匹配条件。</string>
+    <string name="editor_descendant">子元素识别特征</string>
+    <string name="editor_descendant_path">元素内路径</string>
+    <string name="range_clear_descendant">如需切换到信息流匹配，请先在「匹配条件」中清除子元素识别特征。</string>
     <string name="confirm_evidence">使用此元素</string>
     <string name="target_range">作用范围</string>
     <string name="match_unique">唯一匹配</string>

@@ -187,6 +187,7 @@ final class TargetEntry extends ITarget.Stub {
                 // draft configuration and status are safe during this handoff.
                 if (automatic && !state.focused() && !"status".equals(action)
                         && (action == null || !action.startsWith("condition:") && !action.startsWith("scope:")
+                        && !action.startsWith("evidenceCondition:")
                         && !action.startsWith("op:")
                         && !action.equals("cancelPreview"))) throw new SecurityException();
                 main.removeCallbacks(expire);

@@ -11,7 +11,7 @@ final class EditorPages {
         }
     }
     private Panel panel = Panel.MAIN;
-    private int conditionsScroll, windowScroll;
+    private int conditionsScroll, windowScroll, descendantOrigin;
 
     Panel panel() { return panel; }
     void open(Panel next) {
@@ -33,6 +33,14 @@ final class EditorPages {
 
     void rememberScroll(int y) { conditionsScroll = y; }
     int scroll() { return panel == Panel.CONDITIONS ? conditionsScroll : 0; }
+
+    // The picker can open its own condition input without losing the target's scroll position.
+    void rememberDescendantOrigin(int y) { descendantOrigin = y; }
+    int remotePage(boolean returnToFilters) {
+        open(returnToFilters ? Panel.CONDITIONS : Panel.MAIN);
+        if (returnToFilters) conditionsScroll = descendantOrigin;
+        return scroll();
+    }
 
     static Recognition recognition(String page, boolean hasWindow) {
         if (!hasWindow) return Recognition.HIDDEN;

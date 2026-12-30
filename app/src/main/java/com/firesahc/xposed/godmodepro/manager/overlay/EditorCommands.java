@@ -37,6 +37,12 @@ final class EditorCommands {
 
     long session() { return session; }
 
+    static String condition(String page, long version, int position, String options) {
+        if ("elements".equals(page)) return "condition:" + options;
+        if (!"evidence".equals(page) || position < 0) return null;
+        return "evidenceCondition:" + version + ":" + position + ":" + options;
+    }
+
     void invalidate() {
         session++;
         pending.clear();

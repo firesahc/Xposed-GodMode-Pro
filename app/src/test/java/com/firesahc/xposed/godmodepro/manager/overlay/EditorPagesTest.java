@@ -54,4 +54,16 @@ public class EditorPagesTest {
         pages.open(CONDITIONS);
         assertEquals(0, pages.scroll());
     }
+
+    @Test public void descendantConditionsDoNotReplaceTargetConditionScroll() {
+        pages.open(CONDITIONS);
+        pages.rememberDescendantOrigin(90);
+        assertEquals(0, pages.remotePage(false));
+        assertEquals(MAIN, pages.panel());
+        pages.open(CONDITIONS);
+        pages.rememberScroll(30);
+        assertEquals(30, pages.scroll());
+        assertEquals(90, pages.remotePage(true));
+        assertEquals(CONDITIONS, pages.panel());
+    }
 }
