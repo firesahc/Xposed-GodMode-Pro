@@ -9,6 +9,7 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.firesahc.xposed.godmodepro.R
+import com.firesahc.xposed.godmodepro.rule.Rule
 import com.firesahc.xposed.godmodepro.storage.RuleManager
 import com.firesahc.xposed.godmodepro.storage.RuleManager.Entry
 import kotlinx.coroutines.*
@@ -16,7 +17,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.text.Collator
 
-data class AppRules(val pkg: String, val label: String, val icon: ImageBitmap?, val entries: List<Entry>)
+data class AppRules(val pkg: String, val label: String, val icon: ImageBitmap?, val entries: List<Entry>) {
+    // Keep album order and ID lookup independent of the grouped list shown on the rules page.
+    internal val windows = entries.groupBy { it.rule().window() }
+        .map { (window, rows) -> WindowGroup(window, rows) }
+}
+
+internal class WindowGroup(val window: Rule.WindowSelector, val entries: List<Entry>) {
+    val enabledCount = entries.count { it.enabled() }
+}
 
 class ManagerModel(app: Application) : AndroidViewModel(app) {
     private val store = RuleManager(app)
