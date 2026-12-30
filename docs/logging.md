@@ -71,6 +71,8 @@ system_server                Authority 本地事件 + 已验目标事件，分�
 | 执行与恢复 | `effect.apply/restore`, `window.close.requested/observed`, `item.rebind`, `ownership.lost` | 隐藏、恢复、跳过、宿主接管、绑定变化；关闭请求与观察到卸载分别记录，不能据此断言卸载原因 |
 | 自诊断 | `pipeline.drop/recover`, `store.repair`, `manager.uncaught` | 分阶段丢弃数、最近成功写入与错误类型。进程死亡只记断联，不直接归因为崩溃 |
 
+系统端 `snapshot.load` 的 `durationUs` 记录当次成功读取及校验的总耗时，不含排队和先前的退避。首次读取失败时，`storage.failed` 用 `phase` 区分连接（BIND）、事务（TRANSACT）和校验（VALIDATE），耗时只计算失败阶段。连接等待上限 3 秒，整个读取可能超过 3 秒。
+
 ## 4. 通道、身份与生命周期
 
 1. `registerTarget` 成功后，由独立日志线程调用追加在 `IAuthority` 末尾的可选 `openDiagnostics(app, target, version, policyCallback)`，取得独立 `ILogIngress` 实例和策略。保持 `DISCOVER_V2`、既有交易号、`ITarget` 和 `IStorageV2` 不变。旧端不支持时本次连接停用远程日志，不重登目标、不回退到广播传数据。
