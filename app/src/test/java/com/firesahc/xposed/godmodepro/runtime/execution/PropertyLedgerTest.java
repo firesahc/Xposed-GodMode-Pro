@@ -20,10 +20,10 @@ public class PropertyLedgerTest {
     private int failedReads;
     private boolean failAfterWrite;
     private Object params = new Object();
-    private int layouts;
+    private int layouts, sizeReads;
     private Runnable onLayout;
     private final PropertyLedger<Object> ledger = new PropertyLedger<>(new PropertyLedger.Access<>() {
-        public Object sizeOwner(Object v) { return params; }
+        public Object sizeOwner(Object v) { sizeReads++; return params; }
         public void writeSize(Object v, Object owner, Integer width, Integer height) {
             assertSame(params, owner);
             layouts++;
@@ -45,6 +45,25 @@ public class PropertyLedgerTest {
             if (key == throwAfterWrite) throw new IllegalStateException("write failed after mutation");
         }
     });
+
+    @Test public void patchesLeaveOmittedAxesAndUnrelatedFieldsAlone() {
+        host.put(Key.WIDTH, -1);
+        host.put(Key.HEIGHT, -2);
+        host.put(Key.ALPHA, 1f);
+        ledger.reconcile(Map.of(view, Map.of(Key.WIDTH, 80)));
+        ledger.patch(view, params, Map.of(Key.HEIGHT, 100), () -> true);
+        assertEquals(80, host.get(Key.WIDTH));
+        assertEquals(100, host.get(Key.HEIGHT));
+        int reads = sizeReads;
+        ledger.patch(view, null, Map.of(Key.ALPHA, 0.5f), () -> true);
+        assertEquals(reads, sizeReads);
+        assertEquals(2, layouts);
+        assertTrue(ledger.owns(view, Map.of(Key.WIDTH, 80, Key.HEIGHT, 100, Key.ALPHA, 0.5f)));
+        ledger.reconcile(Map.of(view, Map.of(Key.HEIGHT, 100)));
+        assertEquals(-1, host.get(Key.WIDTH));
+        assertEquals(100, host.get(Key.HEIGHT));
+        assertEquals(1f, host.get(Key.ALPHA));
+    }
 
     @Test public void dimensionsCommitTogetherAndRestorePerAxis() {
         host.put(Key.WIDTH, -1);

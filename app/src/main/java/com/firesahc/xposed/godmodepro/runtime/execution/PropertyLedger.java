@@ -67,27 +67,30 @@ public final class PropertyLedger<T> {
             if (values.isEmpty() && entries.get(view) == values) entries.remove(view);
         }
         BooleanSupplier current = () -> revision == bindingRevision;
-        wanted.forEach((view, fields) -> writeFields(view, fields, null, current));
+        wanted.forEach((view, fields) -> writeFields(view, fields, null, false, current));
     }
 
-    // Only the two dimensions and explicitly supplied fields participate. A partial
-    // request cannot revoke ownership of text, images or unrelated views.
-    boolean collapse(T view, Object owner, Map<Key, Object> fields, BooleanSupplier current) {
+    /** Local updates have no authority over omitted fields, including the other size axis. */
+    void patch(T view, Object owner, Map<Key, Object> fields, BooleanSupplier current) {
         long revision = bindingRevision;
-        if (owner == null || owner != access.sizeOwner(view)) return false;
-        writeFields(view, fields, owner, () -> revision == bindingRevision && current.getAsBoolean());
-        return revision == bindingRevision && current.getAsBoolean() && owns(view, fields);
+        if (!current.getAsBoolean()) return;
+        if (fields.containsKey(Key.WIDTH) || fields.containsKey(Key.HEIGHT)) {
+            if (owner == null || owner != access.sizeOwner(view)) return;
+        }
+        writeFields(view, fields, owner, true, () -> revision == bindingRevision && current.getAsBoolean());
     }
 
     private void writeFields(T view, Map<Key, Object> fields, Object expectedOwner,
-                             BooleanSupplier current) {
+                             boolean patch, BooleanSupplier current) {
         if (!current.getAsBoolean()) return;
         var values = entries.computeIfAbsent(view, v -> new EnumMap<>(Key.class));
-        reconcileSize(view, values, fields, expectedOwner, current);
+        if (!patch || fields.containsKey(Key.WIDTH) || fields.containsKey(Key.HEIGHT))
+            reconcileSize(view, values, fields, expectedOwner, patch, current);
         fields.forEach((key, request) -> {
             if (!current.getAsBoolean() || size(key)) return;
             try {
                 Object actual = access.read(view, key);
+                if (!current.getAsBoolean()) return;
                 Entry previous = values.get(key);
                 if (previous != null && !Objects.equals(actual, previous.applied)) {
                     values.remove(key);
@@ -136,11 +139,11 @@ public final class PropertyLedger<T> {
     }
 
     private void reconcileSize(T view, Map<Key, Entry> values, Map<Key, Object> fields) {
-        reconcileSize(view, values, fields, null, () -> true);
+        reconcileSize(view, values, fields, null, false, () -> true);
     }
 
     private void reconcileSize(T view, Map<Key, Entry> values, Map<Key, Object> fields,
-                               Object expectedOwner, BooleanSupplier current) {
+                               Object expectedOwner, boolean patch, BooleanSupplier current) {
         if (!values.containsKey(Key.WIDTH) && !values.containsKey(Key.HEIGHT)
                 && !fields.containsKey(Key.WIDTH) && !fields.containsKey(Key.HEIGHT)) return;
         long revision = bindingRevision;
@@ -154,8 +157,10 @@ public final class PropertyLedger<T> {
                 values.remove(Key.HEIGHT);
                 return;
             }
-            width = prepare(view, owner, Key.WIDTH, values, fields);
-            height = prepare(view, owner, Key.HEIGHT, values, fields);
+            if (!current.getAsBoolean()) return;
+            width = patch && !fields.containsKey(Key.WIDTH) ? null : prepare(view, owner, Key.WIDTH, values, fields);
+            if (!current.getAsBoolean()) return;
+            height = patch && !fields.containsKey(Key.HEIGHT) ? null : prepare(view, owner, Key.HEIGHT, values, fields);
             if (owner != access.sizeOwner(view) || bindingRevision != revision || !current.getAsBoolean()) return;
         } catch (RuntimeException unavailable) {
             return; // Cannot prove ownership yet. Keep pending restores for this binding.
@@ -169,8 +174,8 @@ public final class PropertyLedger<T> {
         } catch (RuntimeException refused) {
             failed = true; // The host may have mutated both values before throwing.
         }
-        if (bindingRevision == revision) verifySize(view, values, width, owner, failed);
-        if (bindingRevision == revision) verifySize(view, values, height, owner, failed);
+        if (bindingRevision == revision && current.getAsBoolean()) verifySize(view, values, width, owner, failed);
+        if (bindingRevision == revision && current.getAsBoolean()) verifySize(view, values, height, owner, failed);
     }
 
     private static Integer stage(Map<Key, Entry> values, Axis axis) {

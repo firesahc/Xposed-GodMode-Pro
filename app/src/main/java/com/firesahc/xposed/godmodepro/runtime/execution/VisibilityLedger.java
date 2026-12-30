@@ -51,14 +51,14 @@ public final class VisibilityLedger<T> {
         for (T item : new ArrayList<>(owned)) {
             releaseChanged(item, wanted.contains(item), keepSpace.contains(item));
         }
-        for (T item : wanted) hide(item, keepSpace.contains(item), () -> true);
+        for (T item : wanted) hide(item, keepSpace.contains(item), () -> true, () -> true);
     }
 
-    boolean collapse(T item, BooleanSupplier current) {
-        if (owned.contains(item)) releaseChanged(item, true, false);
+    boolean patch(T item, boolean keepSpace, BooleanSupplier current, BooleanSupplier sameBinding) {
+        if (owned.contains(item)) releaseChanged(item, true, keepSpace);
         if (!current.getAsBoolean()) return false;
-        hide(item, false, current);
-        return current.getAsBoolean() && owns(item, false);
+        hide(item, keepSpace, current, sameBinding);
+        return current.getAsBoolean() && owns(item, keepSpace);
     }
 
     private void releaseChanged(T item, boolean wanted, boolean keepSpace) {
@@ -82,7 +82,7 @@ public final class VisibilityLedger<T> {
         }
     }
 
-    private void hide(T item, boolean keepSpace, BooleanSupplier current) {
+    private void hide(T item, boolean keepSpace, BooleanSupplier current, BooleanSupplier sameBinding) {
         try {
             if (!access.visible(item)) {
                 if (!owned.contains(item)) record(Change.SKIPPED);
@@ -90,7 +90,7 @@ public final class VisibilityLedger<T> {
             }
             if (!current.getAsBoolean()) return;
             access.hide(item, keepSpace);
-            if (access.hidden(item, keepSpace) && current.getAsBoolean()) {
+            if (access.hidden(item, keepSpace) && sameBinding.getAsBoolean()) {
                 owned.add(item);
                 if (keepSpace) invisible.add(item);
                 record(Change.HIDDEN);

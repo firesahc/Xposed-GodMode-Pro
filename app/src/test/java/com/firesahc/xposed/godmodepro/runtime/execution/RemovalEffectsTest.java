@@ -20,7 +20,7 @@ public class RemovalEffectsTest {
     private static final class Row {
         int mode, writes;
         Object owner = this;
-        Runnable onHide, onSize;
+        Runnable onHide, onSize, onText;
         boolean safe = true, refuse, broken, scrolling;
         final Map<Key, Object> values = new EnumMap<>(Map.of(
                 Key.WIDTH, -1, Key.HEIGHT, -2, Key.ALPHA, 1f, Key.CLICKABLE, true));
@@ -56,6 +56,7 @@ public class RemovalEffectsTest {
         public void write(Row v, Key key, Object value) {
             v.writes++;
             v.values.put(key, value);
+            if (key == Key.TEXT && v.onText != null) v.onText.run();
         }
         public void writeSize(Row v, Object owner, Integer width, Integer height) {
             PropertyLedger.Access.super.writeSize(v, owner, width, height);
@@ -64,10 +65,97 @@ public class RemovalEffectsTest {
     });
     private final WindowEffects<Row> effects = new WindowEffects<>(visibility, properties, v -> v.safe, v -> v.scrolling);
 
-    private boolean apply(Map<String, ElementOperation> rules, ElementOperation preview) {
+    private boolean collapse(Row target, java.util.Collection<String> ids) {
+        var operations = ids.stream().distinct().collect(Collectors.toMap(id -> id, id -> (ElementOperation) GONE));
+        return effects.applyEarly(target, ids, plan(operations), false, () -> true);
+    }
+
+    private RuleIndex.Plan plan(Map<String, ElementOperation> rules) {
         var targets = rules.keySet().stream().collect(Collectors.toMap(id -> id, id -> List.of(1)));
-        var plan = new RuleIndex.Plan(false, targets, Set.of(), List.of(1), 1, 0, rules);
+        return new RuleIndex.Plan(false, targets, Set.of(), List.of(1), 1, 0, rules);
+    }
+
+    private boolean apply(Map<String, ElementOperation> rules, ElementOperation preview) {
+        var plan = plan(rules);
         return effects.reconcile(plan, i -> row, Set.of(row), v -> true, 0, preview, "preview").previewApplied();
+    }
+
+    private boolean early(Map<String, ElementOperation> rules) {
+        return effects.applyEarly(row, rules.keySet(), plan(rules), true, () -> true);
+    }
+
+    @Test public void earlyAndFullUseSameWinnersAndStableBaselines() {
+        var override = new Modify(null, 77, null, 18f, "new", null);
+        var rules = Map.<String, ElementOperation>of("z", override, "a", RESIZE, "b", KEEP);
+        row.values.put(Key.TEXT, "base");
+        row.values.put(Key.SIZE, 12f);
+        row.onText = () -> {
+            row.check(4, 300, 77, 0f);
+            assertEquals(18f, row.values.get(Key.SIZE));
+        };
+        assertFalse(effects.applyEarly(row, List.of("z", "b", "a"), plan(rules), true, () -> true));
+        assertEquals("new", row.values.get(Key.TEXT));
+        row.onText = null;
+        int writes = row.writes;
+        apply(rules, null);
+        assertEquals(writes, row.writes);
+        apply(Map.of(), null);
+        row.check(0, -1, -2, 1f);
+        assertEquals("base", row.values.get(Key.TEXT));
+        assertEquals(12f, row.values.get(Key.SIZE));
+    }
+
+    @Test public void imageDeferredWhileConfirmedHeightSurvivesOnlyOriginalDeadline() {
+        String png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
+                + "AAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==";
+        var modify = new Modify(null, 90, null, null, null, png);
+        assertFalse(early(Map.of("z", modify)));
+        row.check(0, -1, 90, 1f);
+        assertFalse(row.values.containsKey(Key.IMAGE));
+        var partial = new RuleIndex.Plan(false, Map.of(), Set.of("z"), List.of());
+        assertEquals(210, effects.reconcile(partial, i -> row, null, v -> true, 10).deadline());
+        var conflict = new RuleIndex.Plan(false, Map.of("a", List.of(1)), Set.of("z"), List.of(),
+                0, 0, Map.of("a", RESIZE));
+        effects.applyEarly(row, List.of("a"), conflict, true, () -> true);
+        row.check(0, 300, 90, 0.4f);
+        assertFalse(early(Map.of("z", modify)));
+        assertEquals(210, effects.reconcile(partial, i -> row, null, v -> true, 190).deadline());
+        row.check(0, -1, 90, 1f);
+        effects.reconcile(partial, i -> row, null, v -> true, 210);
+        row.check(0, -1, -2, 1f);
+    }
+
+    @Test public void skipAppearanceOnlyUnsafeOrDeferredTextAndAllowSizeWithoutParams() {
+        var label = new Modify(null, null, 0.7f, null, "", null);
+        assertFalse(early(Map.of("a", KEEP)));
+        assertFalse(effects.applyEarly(row, Set.of("a"), plan(Map.of("a", label)), false, () -> true));
+        row.safe = false;
+        assertFalse(early(Map.of("a", RESIZE)));
+        assertEquals(0, row.writes);
+        row.safe = true;
+        row.broken = true;
+        var size = new Modify(null, null, null, 16f, null, null);
+        assertFalse(early(Map.of("a", KEEP, "b", size)));
+        row.check(4, -1, -2, 0f);
+        assertEquals(16f, row.values.get(Key.SIZE));
+    }
+
+    @Test public void mixedCollapseKeepsMaskedResizeForFormalRemovalAndStopsOnReentry() {
+        assertTrue(early(Map.of("b", KEEP, "a", GONE, "z", RESIZE)));
+        row.check(8, 0, 0, 0f);
+        apply(Map.of("z", RESIZE), null);
+        row.check(0, 300, 120, 0.4f);
+        apply(Map.of(), null);
+        row.check(0, -1, -2, 1f);
+        boolean[] valid = {true};
+        row.onSize = () -> valid[0] = false;
+        var change = new Modify(42, 50, 0.7f, 15f, "stale", null);
+        assertFalse(effects.applyEarly(row, Set.of("a"), plan(Map.of("a", change)), true, () -> valid[0]));
+        row.check(0, 42, 50, 1f);
+        assertFalse(row.values.containsKey(Key.TEXT));
+        assertFalse(row.values.containsKey(Key.SIZE));
+        apply(Map.of(), null);
+        row.check(0, -1, -2, 1f);
     }
 
     @Test public void winningModeMasksOnlyItsOwnFields() {
@@ -124,10 +212,10 @@ public class RemovalEffectsTest {
     @Test public void localCollapseIsIsolatedAndFormalPassReusesItsBaseline() {
         var untouched = Map.<Key, Object>of(Key.TEXT, "title", Key.IMAGE, "photo", Key.SIZE, 22f);
         properties.reconcile(Map.of(row, untouched));
-        assertTrue(effects.tryCollapse(other, List.of("other")));
-        assertTrue(effects.tryCollapse(row, List.of("a", "a", "b")));
+        assertTrue(collapse(other, List.of("other")));
+        assertTrue(collapse(row, List.of("a", "a", "b")));
         int writes = row.writes;
-        assertTrue(effects.tryCollapse(row, List.of("b")));
+        assertTrue(collapse(row, List.of("b")));
         assertEquals(writes, row.writes);
         assertTrue(properties.owns(row, untouched));
         assertTrue(effects.applied(other, GONE));
@@ -143,33 +231,33 @@ public class RemovalEffectsTest {
     }
 
     @Test public void repeatedEarlyMatchCannotRenewIncompleteDeadline() {
-        assertTrue(effects.tryCollapse(row, Set.of("x")));
+        assertTrue(collapse(row, Set.of("x")));
         var partial = new RuleIndex.Plan(false, Map.of(), Set.of("x"), List.of());
         long end = effects.reconcile(partial, i -> row, null, v -> true, 10).deadline();
         assertEquals(210, end);
-        assertTrue(effects.tryCollapse(row, Set.of("x")));
+        assertTrue(collapse(row, Set.of("x")));
         effects.reconcile(partial, i -> row, null, v -> true, end);
         row.check(0, -1, -2, 1f);
     }
 
     @Test public void localCollapseRequiresSafeBindingLiveParametersAndVisibilityOwnership() {
         row.safe = false;
-        assertFalse(effects.tryCollapse(row, List.of("x")));
+        assertFalse(collapse(row, List.of("x")));
         row.safe = true;
         row.broken = true;
-        assertFalse(effects.tryCollapse(row, List.of("x")));
+        assertFalse(collapse(row, List.of("x")));
         row.broken = false;
         row.mode = 8;
-        assertFalse(effects.tryCollapse(row, List.of("x")));
+        assertFalse(collapse(row, List.of("x")));
         assertEquals(0, row.writes);
         assertFalse(visibility.tracks(row));
         row.mode = 0;
         row.refuse = true;
-        assertFalse(effects.tryCollapse(row, List.of("x")));
+        assertFalse(collapse(row, List.of("x")));
         row.check(0, -1, -2, 1f);
         row.refuse = false;
         row.onHide = () -> row.owner = new Object();
-        assertFalse(effects.tryCollapse(row, List.of("x")));
+        assertFalse(collapse(row, List.of("x")));
         assertEquals(-1, row.values.get(Key.WIDTH));
         assertFalse(effects.applied(row, GONE));
         effects.endBinding(v -> v == row);
@@ -181,13 +269,13 @@ public class RemovalEffectsTest {
             row.onSize = null;
             effects.endBinding(v -> v == row);
         };
-        assertFalse(effects.tryCollapse(row, List.of("x")));
+        assertFalse(collapse(row, List.of("x")));
         row.check(0, -1, -2, 1f);
         row.onSize = () -> {
             row.onSize = null;
             throw new IllegalStateException("after write");
         };
-        assertFalse(effects.tryCollapse(row, List.of("x")));
+        assertFalse(collapse(row, List.of("x")));
         assertFalse(effects.applied(row, GONE));
         apply(Map.of(), null);
         row.check(0, -1, -2, 1f);
@@ -202,7 +290,7 @@ public class RemovalEffectsTest {
         var partial = new RuleIndex.Plan(false, Map.of(), Set.of("a"), List.of());
         assertEquals(210, effects.reconcile(partial, i -> row, null, v -> true, 10).deadline());
         row.check(4, -1, -2, 0f);
-        assertTrue(effects.tryCollapse(row, List.of("a")));
+        assertTrue(collapse(row, List.of("a")));
         int writes = row.writes;
         effects.clear();
         apply(Map.of("b", GONE), null);
@@ -240,7 +328,7 @@ public class RemovalEffectsTest {
 
     @Test public void partialOwnershipAfterHostWriteCannotAuthorizeCollapse() {
         row.scrolling = true;
-        assertTrue(effects.tryCollapse(row, List.of("a")));
+        assertTrue(collapse(row, List.of("a")));
         row.values.put(Key.HEIGHT, 250);
         apply(Map.of("a", GONE), null);
         row.check(4, -1, 250, 0f);

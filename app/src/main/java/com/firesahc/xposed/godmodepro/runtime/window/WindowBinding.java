@@ -129,7 +129,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
                 if (!current(index, revision)) return;
                 if (EarlyRemoval.outermost(target, child, targets)
                         && target.isAttachedToWindow() && target.getRootView() == session.root()
-                        && effects.tryCollapse(target, entry.getValue()) && current(index, revision))
+                        && effects.applyEarly(target, entry.getValue(), plan, false, () -> current(index, revision)) && current(index, revision))
                     remember(target, index, revision, entry.getValue());
             }
         } catch (RuntimeException unavailable) {
@@ -249,7 +249,8 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             for (String id : ticket.ids)
                 if (plan.targets().getOrDefault(id, List.of()).contains(position)) ids.add(id);
             if (!ids.isEmpty() && current(ticket.index, ticket.revision) && ticket.sameParents(view)
-                    && view.getVisibility() == View.VISIBLE) effects.tryCollapse(view, ids);
+                    && view.getVisibility() == View.VISIBLE) effects.applyEarly(view, ids, plan, false,
+                            () -> current(ticket.index, ticket.revision) && ticket.sameParents(view));
         } catch (RuntimeException unavailable) {
             diagnostics.failure(WindowDiagnostics.Failure.EVALUATION_FAILED);
         } finally {

@@ -7,13 +7,16 @@ import com.firesahc.xposed.godmodepro.runtime.matching.ObservationRetry;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntFunction;
 import java.util.function.Predicate;
 
@@ -111,28 +114,115 @@ public final class WindowEffects<T> {
         return properties.owns(view, effective);
     }
 
-    /** Only confirmed formal collapses from this observation. Do not reconcile unrelated
-     * views or restart existing observation deadlines during a synchronous host callback. */
-    public boolean tryCollapse(T view, Collection<String> ids) {
-        if (properties == null || ids.isEmpty()) return false;
+    /** Both passes merge contributions in UUID order before imposing any visibility mask. */
+    private static final class Effect {
+        Remove removal;
+        final Map<Key, Object> values = new EnumMap<>(Key.class);
+
+        void merge(ElementOperation op) {
+            if (op instanceof Remove remove) {
+                if (removal == null || !remove.invisible()) removal = remove;
+            } else values.putAll(fields((Modify) op));
+        }
+    }
+
+    /** A true result authorizes a single visibility recheck for a fully owned collapse only.
+     * The caller passes every matching ID for this view, including non-triggering rules. */
+    public boolean applyEarly(T view, Collection<String> ids, RuleIndex.Plan plan,
+                              boolean allowText, BooleanSupplier current) {
+        if (properties == null || ids.isEmpty() || plan.closeMatched()) return false;
         long start = revision;
+        BooleanSupplier valid = () -> start == revision && current.getAsBoolean();
+        var ordered = new ArrayList<>(ids);
+        ordered.sort(String::compareTo);
+        var effect = new Effect();
+        for (String id : ordered) {
+            ElementOperation op = plan.operations().get(id);
+            if (op == null) return false;
+            effect.merge(op);
+        }
+        // A pending owner may still win the next full pass. Never displace it or renew its timer.
+        for (var old : held) {
+            if (old.view != view || !plan.incomplete().contains(old.ruleId)) continue;
+            if (old.operation instanceof Remove) return false;
+            var reserved = fields((Modify) old.operation).keySet();
+            if (effect.removal != null && !Collections.disjoint(reserved,
+                    effect.removal.invisible() ? HIDE.keySet() : COLLAPSE.keySet())) return false;
+            effect.values.keySet().removeAll(reserved);
+        }
+        boolean collapse = DEFAULT.equals(effect.removal);
+        var patch = new LinkedHashMap<>(effect.values);
+        patch.remove(Key.IMAGE);
+        Object text = patch.remove(Key.TEXT);
+        boolean writeText = allowText && text != null;
+        if (!collapse && !writeText && !patch.containsKey(Key.WIDTH) && !patch.containsKey(Key.HEIGHT)
+                && !patch.containsKey(Key.SIZE)) return false;
+        Map<Key, Object> mask = collapse ? COLLAPSE : effect.removal != null ? HIDE : Map.of();
+        patch.putAll(mask);
+        if (writeText) patch.put(Key.TEXT, text); // setText can re-enter host logic, so write last.
         try {
-            if (!safeSize.test(view) || start != revision) return false;
-            Object owner = properties.sizeOwner(view);
-            if (owner == null || start != revision) return false;
-            if (!visibility.collapse(view, () -> start == revision) || start != revision) return false;
-            if (!properties.collapse(view, owner, COLLAPSE, () -> start == revision)
-                    || start != revision || !visibility.owns(view, false) || start != revision) return false;
+            if (!valid.getAsBoolean() || !safeSize.test(view) || !valid.getAsBoolean()) return false;
+            Object owner = null;
+            if (patch.containsKey(Key.WIDTH) || patch.containsKey(Key.HEIGHT)) {
+                owner = properties.sizeOwner(view);
+                if (owner == null || !valid.getAsBoolean()) return false;
+            }
+            if (effect.removal != null) {
+                // Keep the recovery record if only the caller's batch was invalidated by the setter.
+                if (!visibility.patch(view, !collapse, valid, () -> start == revision) || !valid.getAsBoolean())
+                    return false;
+            } else if (visibility.tracks(view)) return false;
+            properties.patch(view, owner, patch, valid);
+            if (!valid.getAsBoolean()) return false;
+            if (effect.removal != null && (!visibility.owns(view, !collapse)
+                    || !properties.owns(view, mask) || !valid.getAsBoolean())) return false;
+            var updates = confirmed(view, ordered, plan, patch, mask, effect.removal);
+            if (!valid.getAsBoolean()) return false;
+            if (effect.removal != null) removals.put(view, new Removal(!collapse, !collapse, mask));
+            held.removeIf(h -> h.view == view && updates.containsKey(h.ruleId));
+            held.addAll(updates.values());
+            return collapse;
         } catch (RuntimeException unavailable) {
-            // The ledgers retain any writes still owed a restore. A failed attempt
-            // cannot authorize a synchronous retry or create a formal contribution.
+            // The ledgers retain any writes still owed a restore.
             return false;
         }
-        removals.put(view, new Removal(false, false, COLLAPSE));
-        var missing = new HashSet<>(ids);
-        for (Held<T> h : held) if (h.view() == view) missing.remove(h.ruleId());
-        for (String id : missing) held.add(new Held<>(id, view, DEFAULT, new ObservationRetry()));
-        return true;
+    }
+
+    /** A sparse patch cannot claim a deferred image, a losing field or a refused setter. */
+    private Map<String, Held<T>> confirmed(T view, List<String> ordered, RuleIndex.Plan plan,
+                                           Map<Key, Object> patch, Map<Key, Object> mask, Remove removal) {
+        var previous = new HashMap<String, Held<T>>();
+        for (var h : held) if (h.view == view) previous.put(h.ruleId, h);
+        var updates = new HashMap<String, Held<T>>();
+        var remaining = EnumSet.copyOf(patch.keySet());
+        remaining.removeAll(mask.keySet());
+        // Attribute each winning field to its last contributor, even for equal requests.
+        for (int i = ordered.size() - 1; i >= 0; i--) {
+            String id = ordered.get(i);
+            var old = previous.get(id);
+            ElementOperation op = plan.operations().get(id);
+            if (op instanceof Modify modify) {
+                var done = fields(modify);
+                int count = done.size();
+                done.entrySet().removeIf(e -> !remaining.remove(e.getKey())
+                        || !properties.owns(view, Map.of(e.getKey(), e.getValue())));
+                if (done.isEmpty()) continue;
+                if (old != null && old.operation instanceof Modify saved) {
+                    var prior = fields(saved);
+                    prior.forEach((key, value) -> {
+                        if (!patch.containsKey(key) && properties.owns(view, Map.of(key, value)))
+                            done.put(key, value);
+                    });
+                }
+                if (done.size() != count) {
+                    op = new Modify((Integer) done.get(Key.WIDTH), (Integer) done.get(Key.HEIGHT),
+                            (Float) done.get(Key.ALPHA), (Float) done.get(Key.SIZE),
+                            (String) done.get(Key.TEXT), (String) done.get(Key.IMAGE));
+                }
+            } else if (!op.equals(removal)) continue;
+            updates.put(id, new Held<>(id, view, op, old == null ? new ObservationRetry() : old.retry));
+        }
+        return updates;
     }
 
     // Resolve automatic risk once before preview writes. A failed preview batch cannot
@@ -150,13 +240,14 @@ public final class WindowEffects<T> {
     }
 
     private void apply(List<Held<T>> formal, Set<T> late, Set<T> previewCollapses) {
+        Map<T, Effect> effects = new IdentityHashMap<>();
+        for (var h : formal) effects.computeIfAbsent(h.view, v -> new Effect()).merge(h.operation);
         Map<T, Boolean> modes = new IdentityHashMap<>();
         Map<T, Map<Key, Object>> desired = new IdentityHashMap<>();
-        for (var h : formal) {
-            if (h.operation instanceof Remove remove)
-                modes.merge(h.view, remove.invisible(), (a, b) -> a && b);
-            else desired.computeIfAbsent(h.view, v -> new EnumMap<>(Key.class)).putAll(fields((Modify) h.operation));
-        }
+        effects.forEach((view, effect) -> {
+            if (effect.removal != null) modes.put(view, effect.removal.invisible());
+            if (!effect.values.isEmpty()) desired.put(view, effect.values);
+        });
         Set<T> invisible = Collections.newSetFromMap(new IdentityHashMap<>());
         modes.forEach((view, mode) -> {
             if (mode || (late.contains(view) && !previewCollapses.contains(view))) invisible.add(view);
