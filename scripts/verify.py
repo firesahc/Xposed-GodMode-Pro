@@ -241,6 +241,12 @@ def smoke(sdk, apks):
     (report / "host-smoke.txt").write_text(result, encoding="utf-8")
     print(result)
     require(re.search(r"(?m)^OK \(2 tests?\)\s*$", result), "Host smoke did not pass")
+    result = run(adb, "shell", "am", "instrument", "-w", "-e", "class",
+                 HOST + ".DescendantHostTest",
+                 HOST + ".test/android.test.InstrumentationTestRunner", timeout=120)
+    (report / "descendant-host-smoke.txt").write_text(result, encoding="utf-8")
+    print(result)
+    require(re.search(r"(?m)^OK \(1 tests?\)\s*$", result), "Descendant host smoke did not pass")
 
 
 def main():

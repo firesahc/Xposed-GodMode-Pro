@@ -126,5 +126,20 @@
             </LinearLayout>
         </LinearLayout>
 
+        <LinearLayout style="@style/Panel">
+            <TextView style="@style/Label.Heading" android:text="@string/local_markers" />
+            <TextView style="@style/Label" android:text="@string/local_markers_hint" />
+            <LinearLayout android:id="@+id/plain_cards" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" />
+            <LinearLayout style="@style/Row">
+                <Button android:id="@+id/move_ad" style="@style/Action" android:text="@string/move_ad" />
+                <Button android:id="@+id/delay_ad" style="@style/Action.Second" android:text="@string/delay_ad" />
+            </LinearLayout>
+            <LinearLayout style="@style/Row">
+                <Button android:id="@+id/repeat_badge" style="@style/Action" android:text="@string/repeat_badge" />
+                <Button android:id="@+id/repeat_ad" style="@style/Action.Second" android:text="@string/repeat_ad" />
+            </LinearLayout>
+        </LinearLayout>
+
     </LinearLayout>
 </ScrollView>

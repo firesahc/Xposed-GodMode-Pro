@@ -64,4 +64,10 @@
     <string name="ad_description">推广链接</string>
     <string name="normal_description">正文链接</string>
     <string name="card_title">卡片 %1$d</string>
+    <string name="local_markers">普通容器与子元素</string>
+    <string name="local_markers_hint">三张卡片都没有 ID。选中卡片的 RelativeLayout，用标签文字“广告”识别。换位时只更新内容。</string>
+    <string name="move_ad">广告换位</string>
+    <string name="delay_ad">隐藏标签 2 秒</string>
+    <string name="repeat_badge">切换同卡双标签</string>
+    <string name="repeat_ad">切换两张广告</string>
 </resources>

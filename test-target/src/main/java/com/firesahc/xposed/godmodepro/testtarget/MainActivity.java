@@ -15,6 +15,7 @@ import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
+import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 /** Reports only what the Android host observes. No knowledge of the module or its rules. */
@@ -66,6 +67,7 @@ public class MainActivity extends Activity {
                 findViewById(R.id.sample_left).setVisibility(View.VISIBLE));
         findViewById(R.id.open_lists).setOnClickListener(v -> startActivity(new Intent(this, ListLabActivity.class)));
         setupMatchingSamples();
+        setupPlainCards();
         findViewById(R.id.rebuild).setOnClickListener(v -> recreate());
         Button change = findViewById(R.id.switch_target);
         if (this instanceof SecondaryActivity) {
@@ -75,6 +77,60 @@ public class MainActivity extends Activity {
         } else {
             change.setOnClickListener(v -> startActivity(new Intent(this, SecondaryActivity.class)));
         }
+    }
+
+    private void setupPlainCards() {
+        LinearLayout cards = findViewById(R.id.plain_cards);
+        for (int i = 0; i < 3; i++) {
+            // Keep the selectable root distinct from the surrounding LinearLayouts.
+            var card = new RelativeLayout(this);
+            getLayoutInflater().inflate(R.layout.list_card, card, true);
+            card.<TextView>findViewById(R.id.card_title).setText(getString(R.string.card_title, i + 1));
+            ViewGroup badges = card.findViewById(R.id.badges);
+            getLayoutInflater().inflate(R.layout.list_badge, badges, true);
+            getLayoutInflater().inflate(R.layout.list_badge, badges, true);
+            cards.addView(card, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        class Samples {
+            int position = 1;
+            boolean duplicate, twoCards, delayed;
+
+            void render() {
+                for (int i = 0; i < cards.getChildCount(); i++) {
+                    boolean ad = i == position || twoCards && i == (position + 1) % cards.getChildCount();
+                    ViewGroup badges = cards.getChildAt(i).findViewById(R.id.badges);
+                    for (int j = 0; j < badges.getChildCount(); j++) {
+                        TextView label = (TextView) badges.getChildAt(j);
+                        label.setText(ad ? R.string.ad_tag : R.string.normal_tag);
+                        label.setVisibility(!delayed && (j == 0 || ad && duplicate) ? View.VISIBLE : View.GONE);
+                    }
+                }
+            }
+        }
+        Samples samples = new Samples();
+        samples.render();
+        findViewById(R.id.move_ad).setOnClickListener(v -> {
+            samples.position = (samples.position + 1) % cards.getChildCount();
+            samples.render();
+        });
+        findViewById(R.id.repeat_badge).setOnClickListener(v -> {
+            samples.duplicate = !samples.duplicate;
+            samples.render();
+        });
+        findViewById(R.id.repeat_ad).setOnClickListener(v -> {
+            samples.twoCards = !samples.twoCards;
+            samples.render();
+        });
+        findViewById(R.id.delay_ad).setOnClickListener(v -> {
+            v.setEnabled(false);
+            samples.delayed = true;
+            samples.render();
+            handler.postDelayed(() -> {
+                samples.delayed = false;
+                samples.render();
+                v.setEnabled(true);
+            }, 2000);
+        });
     }
 
     private void setupMatchingSamples() {
