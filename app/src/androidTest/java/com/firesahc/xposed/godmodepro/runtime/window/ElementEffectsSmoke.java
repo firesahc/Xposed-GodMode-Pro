@@ -137,6 +137,8 @@ public final class ElementEffectsSmoke {
             var session = runtime.windows().stream()
                     .filter(s -> s.root() == scroll.getRootView()).findFirst().orElseThrow();
             var binding = runtime.binding(session);
+            // Each scenario starts a fresh traversal, even after the burst exhausted its quota.
+            binding.onPreDraw();
             if (scenario != Scenario.LATE)
                 check(runtime.setRules(rules), "live rules");
             column.addView(target, 0, new LinearLayout.LayoutParams(200, 80));
