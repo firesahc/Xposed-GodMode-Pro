@@ -4,6 +4,7 @@ import android.content.Context;
 import android.test.InstrumentationTestCase;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
 import androidx.recyclerview.widget.GridLayoutManager;
@@ -22,6 +23,8 @@ public final class RemovalLayoutTest extends InstrumentationTestCase {
 
     static void verify(Context context) {
         verifyRows(context, new LinearLayoutManager(context));
+        var early = list(context, new LinearLayoutManager(context), 3, true);
+        assertEquals("collapsed on first bind", 0, currentGap(early));
         var fullRows = new GridLayoutManager(context, 2);
         fullRows.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
             @Override public int getSpanSize(int position) { return 2; }
@@ -29,6 +32,8 @@ public final class RemovalLayoutTest extends InstrumentationTestCase {
         verifyRows(context, fullRows);
         verifyColumns(context);
         verifyWeights(context);
+        verifyHostWrites(context, false);
+        verifyHostWrites(context, true);
     }
 
     private static void layout(View group) {
@@ -38,6 +43,11 @@ public final class RemovalLayoutTest extends InstrumentationTestCase {
     }
 
     private static RecyclerView list(Context context, RecyclerView.LayoutManager manager, int count) {
+        return list(context, manager, count, false);
+    }
+
+    private static RecyclerView list(Context context, RecyclerView.LayoutManager manager, int count,
+                                     boolean collapseMiddle) {
         var list = new RecyclerView(context);
         list.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         list.setItemAnimator(null);
@@ -51,7 +61,12 @@ public final class RemovalLayoutTest extends InstrumentationTestCase {
                 item.addView(new View(context), MATCH_PARENT, 100);
                 return new RecyclerView.ViewHolder(item) {};
             }
-            @Override public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {}
+            @Override public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+                if (collapseMiddle && position == 1) {
+                    holder.itemView.setVisibility(View.GONE);
+                    size(holder.itemView, 0, 0);
+                }
+            }
         });
         layout(list);
         assertEquals(count, list.getChildCount());
@@ -72,6 +87,7 @@ public final class RemovalLayoutTest extends InstrumentationTestCase {
         middle.setVisibility(View.GONE);
         assertEquals("GONE alone retains a row", 100, gap(list));
         size(middle, MATCH_PARENT, 0);
+        assertEquals("before remeasure", 100, currentGap(list));
         assertEquals("zero height", 0, gap(list));
         size(middle, 0, 0);
         assertEquals("zero width and height", 0, gap(list));
@@ -84,6 +100,10 @@ public final class RemovalLayoutTest extends InstrumentationTestCase {
 
     private static int gap(RecyclerView list) {
         layout(list);
+        return currentGap(list);
+    }
+
+    private static int currentGap(RecyclerView list) {
         return list.getChildAt(2).getTop() - list.getChildAt(0).getBottom();
     }
 
@@ -97,12 +117,17 @@ public final class RemovalLayoutTest extends InstrumentationTestCase {
         assertEquals("last item retains its span", 480, list.getChildAt(4).getLeft());
     }
 
-    private static void verifyWeights(Context context) {
+    private static LinearLayout weightedRow(Context context) {
         var row = new LinearLayout(context);
         row.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         row.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < 3; i++)
             row.addView(new View(context), new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
+        return row;
+    }
+
+    private static void verifyWeights(Context context) {
+        var row = weightedRow(context);
         layout(row);
         assertEquals(200, row.getChildAt(1).getWidth());
         var last = row.getChildAt(2);
@@ -113,5 +138,58 @@ public final class RemovalLayoutTest extends InstrumentationTestCase {
         layout(row);
         assertEquals(300, row.getChildAt(1).getWidth());
         assertEquals(600, row.getChildAt(1).getRight());
+    }
+
+    // Model one synchronous correction after a host write, before the first measure.
+    private static void verifyHostWrites(Context context, boolean repeated) {
+        var row = weightedRow(context);
+        var frame = new FrameLayout(context);
+        frame.addView(new View(context), MATCH_PARENT, 44);
+        frame.addView(new View(context), MATCH_PARENT, 88);
+        collapse(row, frame);
+        hostShow(row, frame);
+        collapse(row, frame);
+        if (repeated) hostShow(row, frame);
+        measureContainers(row, frame);
+        assertGeometry(row, frame, repeated ? 200 : 300, repeated ? 88 : 44);
+
+        if (repeated) {
+            collapse(row, frame);
+            // Late writes cannot change the sibling and parent bounds already laid out.
+            assertGeometry(row, frame, 200, 88);
+            measureContainers(row, frame);
+            assertGeometry(row, frame, 300, 44);
+        }
+        hostShow(row, frame);
+        measureContainers(row, frame);
+        assertGeometry(row, frame, 200, 88);
+    }
+
+    private static void collapse(LinearLayout row, FrameLayout frame) {
+        for (View target : new View[] { row.getChildAt(2), frame.getChildAt(1) }) {
+            target.setVisibility(View.GONE);
+            size(target, 0, 0);
+        }
+    }
+
+    private static void hostShow(LinearLayout row, FrameLayout frame) {
+        size(row.getChildAt(2), 0, MATCH_PARENT);
+        size(frame.getChildAt(1), MATCH_PARENT, 88);
+        row.getChildAt(2).setVisibility(View.VISIBLE);
+        frame.getChildAt(1).setVisibility(View.VISIBLE);
+    }
+
+    private static void measureContainers(LinearLayout row, FrameLayout frame) {
+        layout(row);
+        frame.measure(View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.AT_MOST));
+        frame.layout(0, 0, 600, frame.getMeasuredHeight());
+    }
+
+    private static void assertGeometry(LinearLayout row, FrameLayout frame, int width, int height) {
+        assertEquals(width, row.getChildAt(0).getWidth());
+        assertEquals(width, row.getChildAt(1).getWidth());
+        assertEquals(2 * width, row.getChildAt(1).getRight());
+        assertEquals(height, frame.getHeight());
     }
 }
