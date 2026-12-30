@@ -21,7 +21,9 @@ import java.util.function.Function;
 public final class RuleIndex {
     private record Scope(Rule.Kind kind, String host) {}
     private final Map<Scope, List<Rule>> candidates = new HashMap<>();
-    private final Map<Scope, int[]> shared = new HashMap<>();
+    // Each slot points to the first rule providing that evidence (one-based, zero if unshared).
+    private record Shared(int[] targets, int[] windows) {}
+    private final Map<Scope, Shared> shared = new HashMap<>();
     private record Evidence(Status window, ReferenceMatcher.Summary summary) {}
     private final Map<Scope, List<Rule.ElementSelector>> anchors = new HashMap<>();
     private final Map<Scope, List<Rule.ElementSelector>> layoutAnchors = new HashMap<>();
@@ -55,14 +57,25 @@ public final class RuleIndex {
 
     /** Preserve rule order for diagnostics. Only repeated selectors need snapshot-local slots. */
     private void indexRepeatedSelectors(Scope scope, List<Rule> rules) {
+        if (rules.size() < 2) return;
         Map<Rule.ElementTargetSelector, Integer> first = new HashMap<>();
+        Map<Rule.WindowSelector, Integer> firstWindow = new HashMap<>();
+        int[] targets = null, windows = null;
         for (int i = 0; i < rules.size(); i++) {
+            // Dismissals have stricter title checks and always run independently.
             if (!(rules.get(i) instanceof ElementRule element)) continue;
             Integer previous = first.putIfAbsent(element.selector(), i);
-            if (previous == null) continue;
-            int[] slots = shared.computeIfAbsent(scope, ignored -> new int[rules.size()]);
-            slots[i] = slots[previous] = previous + 1; // zero is an unshared rule
+            if (previous != null) {
+                if (targets == null) targets = new int[rules.size()];
+                targets[i] = targets[previous] = previous + 1;
+                continue;
+            }
+            Integer source = firstWindow.putIfAbsent(element.window(), i);
+            if (source == null) continue;
+            if (windows == null) windows = new int[rules.size()];
+            windows[i] = windows[source] = source + 1;
         }
+        if (targets != null || windows != null) shared.put(scope, new Shared(targets, windows));
     }
 
     public boolean hasCollapseRules() { return !anchors.isEmpty(); }
@@ -145,11 +158,13 @@ public final class RuleIndex {
     }
 
     private Plan evaluate(WindowSnapshot snapshot, ElementRule preview, List<Match> matches) {
-        return evaluate(snapshot, preview, matches, new IndexedMatcher(snapshot)::evaluate);
+        var matcher = new IndexedMatcher(snapshot);
+        return evaluate(snapshot, preview, matches, matcher::evaluate, matcher::matchElement);
     }
 
     Plan evaluate(WindowSnapshot snapshot, ElementRule preview, List<Match> matches,
-                  Function<Rule, ReferenceMatcher.Result> matcher) {
+                  Function<Rule, ReferenceMatcher.Result> matcher,
+                  Function<Rule.ElementTargetSelector, ReferenceMatcher.Summary> matchElement) {
         if (preview != null) ActiveRules.validate(preview);
         ReferenceMatcher.Summary temporary = null;
         boolean close = false;
@@ -158,23 +173,29 @@ public final class RuleIndex {
         Set<String> incomplete = new HashSet<>();
         Scope key = new Scope(snapshot.kind(), snapshot.host());
         var rules = candidates.getOrDefault(key, List.of());
-        int[] slots = shared.get(key);
+        Shared slots = shared.get(key);
         Evidence[] cache = slots == null ? null : new Evidence[rules.size()];
         for (int i = 0; i < rules.size(); i++) {
             Rule rule = rules.get(i);
-            int slot = slots == null ? -1 : slots[i] - 1;
-            Evidence prior = slot < 0 ? null : cache[slot];
+            int targetSlot = slots == null || slots.targets == null ? -1 : slots.targets[i] - 1;
+            int windowSlot = slots == null || slots.windows == null ? -1 : slots.windows[i] - 1;
             Status window;
             ReferenceMatcher.Summary summary;
-            if (prior == null) {
+            if (targetSlot >= 0 && targetSlot < i) {
+                window = cache[targetSlot].window;
+                summary = cache[targetSlot].summary;
+            } else if (windowSlot >= 0 && windowSlot < i) {
+                Evidence prior = cache[windowSlot];
+                window = prior.window;
+                // A failed L1 yields the same empty summary (including INCOMPLETE) for all targets.
+                summary = window == Status.MATCHED
+                        ? matchElement.apply(((ElementRule) rule).selector()) : prior.summary;
+            } else {
                 var result = matcher.apply(rule);
                 window = result.window();
                 summary = rule instanceof ElementRule ? result.summary() : null;
-                if (slot >= 0) cache[slot] = new Evidence(window, summary);
-            } else {
-                window = prior.window;
-                summary = prior.summary;
             }
+            if (targetSlot == i || windowSlot == i) cache[i] = new Evidence(window, summary);
             if (rule instanceof Rule.WindowRule) {
                 close |= window == Status.MATCHED;
             } else {

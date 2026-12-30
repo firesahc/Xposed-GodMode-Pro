@@ -1,5 +1,6 @@
 package com.firesahc.xposed.godmodepro.runtime.execution;
 
+import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.rule.Rule.*;
 import com.firesahc.xposed.godmodepro.rule.RuleCodec;
 import com.firesahc.xposed.godmodepro.runtime.matching.IndexedMatcher;
@@ -52,7 +53,7 @@ public class RuleIndexTest {
                 assertEquals(detail.plan(), index.evaluate(snapshot, preview, null, rule -> {
                     calls[0]++;
                     return matcher.evaluate(rule);
-                }));
+                }, selector -> { throw new AssertionError("Expected full selector reuse"); }));
                 assertEquals(1, calls[0]);
                 assertEquals(52, detail.candidates());
                 assertEquals(48, detail.matches().size());
@@ -72,6 +73,87 @@ public class RuleIndexTest {
         }
     }
 
+    private static void checkAgainstReference(RuleIndex index, List<? extends Rule> rules, WindowSnapshot snapshot,
+                                              ElementRule preview, int windows, int elements) {
+        var matcher = new IndexedMatcher(snapshot);
+        var matches = new ArrayList<RuleIndex.Match>();
+        int[] calls = {0, 0};
+        var plan = index.evaluate(snapshot, preview, matches, rule -> {
+            var result = matcher.evaluate(rule);
+            calls[0]++;
+            if (result.window() == ReferenceMatcher.Status.MATCHED && rule instanceof ElementRule) calls[1]++;
+            return result;
+        }, selector -> {
+            calls[1]++;
+            return matcher.matchElement(selector);
+        });
+        assertArrayEquals(new int[]{windows, elements}, calls);
+        assertEquals(new RuleIndex.Detail(plan, rules.size(), matches), index.evaluateDetailed(snapshot, preview));
+        assertEquals(Math.min(48, rules.size()), matches.size());
+        boolean close = false;
+        for (int i = 0; i < rules.size(); i++) {
+            var rule = rules.get(i);
+            var result = ReferenceMatcher.evaluate(rule, snapshot);
+            if (i < matches.size()) {
+                assertEquals(rule.id(), matches.get(i).id());
+                assertEquals(result.window(), matches.get(i).window());
+                assertEquals(result.summary().evidenceCount(), matches.get(i).candidates());
+            }
+            if (rule instanceof ElementRule element) {
+                var summary = result.summary();
+                assertEquals(summary.targets(), plan.targets().getOrDefault(rule.id(), List.of()));
+                assertEquals(summary.targets().isEmpty() ? null : element.operation(), plan.operations().get(rule.id()));
+                assertEquals(summary.incomplete() && element.item() == null, plan.incomplete().contains(rule.id()));
+            } else close |= result.window() == ReferenceMatcher.Status.MATCHED;
+        }
+        assertEquals(close, plan.closeMatched());
+        if (preview != null) {
+            var summary = ReferenceMatcher.evaluate(preview, snapshot).summary();
+            assertEquals(summary.incomplete() ? List.of() : summary.targets(), plan.previewTargets());
+            assertEquals(summary.evidenceCount(), plan.previewEvidenceCount());
+            assertEquals(summary.ambiguousGroups(), plan.previewAmbiguousGroups());
+        }
+    }
+
+    @Test public void hundredDifferentTargetsShareOnlyTheirCurrentWindowObservation() {
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, LEFT);
+        var rules = new ArrayList<ElementRule>();
+        var nodes = new ArrayList<>(List.of(ROOT, BUTTON));
+        for (int i = 0; i < 100; i++) {
+            var target = new ElementSelector("Label", PKG + ":id/tag" + i, null, null, null, null);
+            rules.add(new ElementRule(id(), PKG, window, null, target, Target.ELEMENT));
+            nodes.add(new Node(0, i + 1, "Label", target.resource(), "", "", null, false));
+        }
+        var index = new RuleIndex(PKG, rules.stream().map(RuleCodec::encode).toList());
+        var matched = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", nodes, true);
+        var partial = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", nodes, false);
+        nodes.remove(1);
+        var missing = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", nodes, true);
+        checkAgainstReference(index, rules, matched, rules.get(99), 1, 100);
+        checkAgainstReference(index, rules, missing, rules.get(99), 1, 0);
+        checkAgainstReference(index, rules, partial, rules.get(99), 1, 0);
+        checkAgainstReference(index, rules, matched, hide(window), 2, 101); // New preview, independent check.
+    }
+
+    @Test public void interleavedWindowsRespectOwnerTitleMarkerAndStricterCloseChecks() {
+        var a = new WindowSelector(Kind.DIALOG, HOST, "Panel", null, null, LEFT);
+        var b = new WindowSelector(Kind.DIALOG, HOST, "Panel", UPDATE, null, LEFT);
+        var other = new WindowSelector(Kind.DIALOG, HOST, "Other", null, null, LEFT);
+        var right = new ElementSelector("Button", PKG + ":id/right", null, null, null, null);
+        var c = new WindowSelector(Kind.DIALOG, HOST, "Panel", null, null, right);
+        var second = new ElementRule(id(), PKG, a, null, right, Target.ELEMENT);
+        var rules = new ArrayList<Rule>(List.of(hide(a), hide(b), new WindowRule(id(), PKG, a), second,
+                hide(other), hide(c), new ElementRule(id(), PKG, second.selector(), new Remove(true)),
+                new ElementRule(id(), PKG, b, null, right, Target.ELEMENT)));
+        for (int order = 0; order < 2; order++) {
+            var index = new RuleIndex(PKG, rules.stream().map(RuleCodec::encode).toList());
+            checkAgainstReference(index, rules, panel(Kind.DIALOG, UPDATE.value()), second, 5, 4);
+            checkAgainstReference(index, rules, panel(Kind.DIALOG, null), second, 5, 2);
+            checkAgainstReference(index, rules, panel(Kind.DIALOG, "加载中"), second, 5, 2);
+            Collections.reverse(rules);
+        }
+    }
+
     @Test public void cardAndElementStayDistinctAcrossInterleavedGroupsAndIncompleteRows() {
         var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
         var list = new ElementSelector("List", PKG + ":id/feed", null, null, null, null);
@@ -86,6 +168,7 @@ public class RuleIndexTest {
                 new Node(1, 1, "Card", "", "", "", 2, true),
                 new Node(4, 0, "Button", null, "", "", null, false)), true);
         var index = new RuleIndex(PKG, List.of(RuleCodec.encode(card), RuleCodec.encode(child), RuleCodec.encode(resize)));
+        checkAgainstReference(index, List.of(card, child, resize), snapshot, card, 1, 2);
         var plan = index.evaluate(snapshot, card);
         assertEquals(Map.of(card.id(), List.of(2), resize.id(), List.of(2), child.id(), List.of(3)), plan.targets());
         assertTrue(plan.incomplete().isEmpty());

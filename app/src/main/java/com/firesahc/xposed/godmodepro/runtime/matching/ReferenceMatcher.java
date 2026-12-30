@@ -49,6 +49,10 @@ public final class ReferenceMatcher {
         public Summary summary() {
             if (window != Status.MATCHED)
                 return new Summary(List.of(), 0, 0, window == Status.INCOMPLETE, false, 0, 0, 0, List.of());
+            return summarize(groups);
+        }
+
+        private static Summary summarize(List<Group> groups) {
             List<Integer> targets = new ArrayList<>();
             List<Integer> anchors = new ArrayList<>();
             int evidence = 0, ambiguous = 0, attached = 0, eligible = 0, incompleteGroups = 0;
@@ -104,11 +108,12 @@ public final class ReferenceMatcher {
 
     /** Locate targets using only the element selector after the caller validates window scope. */
     public static Summary matchElement(ElementTargetSelector selector, WindowSnapshot snapshot) {
-        return new Result(Status.MATCHED, matchElement(selector, snapshot.nodes(), null)).summary();
+        return matchElement(selector, snapshot, null);
     }
 
     static Summary matchElement(ElementTargetSelector selector, WindowSnapshot snapshot, ResourceIndex index) {
-        return new Result(Status.MATCHED, matchElement(selector, snapshot.nodes(), index)).summary();
+        // No Result escapes this L2-only query. Consume the groups directly without a defensive copy.
+        return Result.summarize(matchElement(selector, snapshot.nodes(), index));
     }
 
     private static List<Group> matchElement(ElementTargetSelector element, List<Node> nodes,

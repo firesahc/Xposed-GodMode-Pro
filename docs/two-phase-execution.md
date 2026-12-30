@@ -26,9 +26,11 @@ flowchart TD
 
 | 时机 | 可以确定的内容 | 实现入口 |
 |---|---|---|
-| 规则版本更新 | 按包、窗口类型和宿主组织候选，建立收起和布局修改的预筛条件，标记重复的完整 `ElementTargetSelector` | [RuleIndex](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/execution/RuleIndex.java) |
+| 规则版本更新 | 按包、窗口类型和宿主组织候选，建立收起和布局修改的预筛条件。按原顺序标记元素规则中重复的完整目标选择器，以及不同目标共用的完整窗口选择器 | [RuleIndex](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/execution/RuleIndex.java) |
 | 每次读取窗口 | 同一范围内相同选择器只求值一次，各条规则按原序保留 ID、操作、观察完整性和诊断。显式预览独立校验，可复用本轮相同条件的证据 | [WindowBinding](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/window/WindowBinding.java) 与 `RuleIndex.evaluate` |
 | 确认实际目标后 | 不同选择器也可能指向同一 View。汇总该对象的贡献，再按当前阶段限制写入 | [WindowEffects](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/execution/WindowEffects.java) 的 `Effect.merge`、`applyEarly` 和 `reconcile` |
+
+优先复用完整目标的结果。不同目标共享 L1 时，仅在窗口命中后分别查询 L2，未命中或观察不完整时保留原判定。整窗关闭单独检查标题。结果只在本轮有效，提前处理、重绑、正式检查和关闭复验各自重新求值。
 
 ### 同一元素命中多条规则
 
