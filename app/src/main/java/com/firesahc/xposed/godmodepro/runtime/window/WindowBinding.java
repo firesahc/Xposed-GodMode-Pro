@@ -106,6 +106,10 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     }
 
     void viewAdded(View child) {
+        evaluateEarly(child, false);
+    }
+
+    private void evaluateEarly(View child, boolean rebound) {
         if (evaluating) {
             nestedAddition = dirty = true;
             return;
@@ -117,21 +121,26 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         evaluating = true;
         try {
             if (earlyScans >= SCANS_PER_PHASE) return;
-            var collapse = index.collapseAnchors(session.ruleKind(), session.host());
-            var layout = index.layoutAnchors(session.ruleKind(), session.host());
-            boolean allowLayout = collapse.isEmpty() || layoutScans < MIXED_LAYOUT_SCANS;
-            var candidate = EarlyElements.candidate(child, collapse, allowLayout ? layout : List.of());
-            if (candidate == EarlyElements.Candidate.NONE || !current(index, revision)) return;
-            if (candidate == EarlyElements.Candidate.LAYOUT) layoutScans++;
+            if (!rebound) {
+                var collapse = index.collapseAnchors(session.ruleKind(), session.host());
+                var layout = index.layoutAnchors(session.ruleKind(), session.host());
+                boolean allowLayout = collapse.isEmpty() || layoutScans < MIXED_LAYOUT_SCANS;
+                var candidate = EarlyElements.candidate(child, collapse, allowLayout ? layout : List.of());
+                if (candidate == EarlyElements.Candidate.NONE || !current(index, revision)) return;
+                if (candidate == EarlyElements.Candidate.LAYOUT) layoutScans++;
+            }
             dirty = true;
             earlyScans++;
             WindowTree tree = inspect(index.hasItems());
             if (tree == null || !tree.snapshot().complete() || !current(index, revision)) return;
+            if (rebound && tree.index(child) < 0) return;
             var plan = index.evaluate(tree.snapshot(), null);
             if (plan.closeMatched()) return;
             var targets = EarlyElements.targets(child, tree, plan);
             Set<View> collapsed = Collections.newSetFromMap(new IdentityHashMap<>());
             for (var entry : targets) {
+                // A rebind must not trigger unrelated layout edits or change rule precedence.
+                if (rebound && entry.collapses().isEmpty()) continue;
                 View target = entry.view();
                 if (!current(index, revision)) return;
                 if (!EarlyElements.within(target, child, collapsed)) continue;
@@ -291,14 +300,28 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         dirty = true;
     }
 
-    void endBinding(java.util.function.Predicate<View> affected, boolean stale) {
+    Runnable endBinding(java.util.function.Predicate<View> affected, boolean stale, View row) {
         expireTickets();
-        if (observer == null) return;
-        effects.endBinding(affected);
+        if (observer == null) return null;
+        // Capture before restoration: a host setter can synchronously start a newer binding.
+        long revision = session.bindingRevision();
+        RuleIndex index = rules;
+        WindowRuntime.Items reader = itemType;
+        var parent = row == null ? null : row.getParent();
+        boolean check = parent != null && reader != null && !stale && !evaluating && writing == null
+                && !closing && previewRule == null && earlyScans < SCANS_PER_PHASE
+                && !index.collapseAnchors(session.ruleKind(), session.host()).isEmpty();
+        boolean owned = effects.endBinding(affected, check);
         diagnostics.effects(visibility, false);
         if (stale) invalidatePreview();
-        // Binding callbacks run inside the host layout. Wait for its next pre-draw to read the new tree.
         dirty = true;
+        if (!owned) return null;
+        return () -> {
+            if (reader != itemType || !row.isAttachedToWindow() || row.getRootView() != session.root()
+                    || row.getParent() != parent || !reader.isRoot(row) || reader.viewType(row) == null
+                    || !current(index, revision)) return;
+            evaluateEarly(row, true);
+        };
     }
 
     void refresh(RuleIndex index) {

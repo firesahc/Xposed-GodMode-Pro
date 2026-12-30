@@ -19,6 +19,8 @@ import de.robv.android.xposed.XposedBridge;
 
 /** Installed on demand in the selected target process. Resolve AndroidX in its own class loader. */
 public final class ListHooks {
+    private static final String RECHECK = "godmodepro.rebindRecheck";
+
     private ListHooks() {}
 
     public static void install(ClassLoader loader, WindowRuntime runtime, BooleanSupplier active) {
@@ -40,14 +42,32 @@ public final class ListHooks {
                 @Override protected void beforeHookedMethod(MethodHookParam call) {
                     if (!ready || Looper.myLooper() != Looper.getMainLooper() || !active.getAsBoolean()) return;
                     try {
-                        runtime.beforeItemChange(call.method.equals(bind)
-                                ? (View) root.get(call.args[0]) : (View) call.args[0]);
+                        if (call.method.equals(bind)) {
+                            Runnable after = runtime.beforeItemBind((View) root.get(call.args[0]));
+                            if (after != null) call.setObjectExtra(RECHECK, after);
+                        } else {
+                            runtime.beforeItemChange((View) call.args[0]);
+                        }
                     } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-                        ready = false;
-                        runtime.disableItems();
-                        DiagnosticRuntime.failure(DiagnosticCodes.Code.HOOK_INSTALL, DiagnosticLevel.WARN,
-                                DiagnosticRole.TARGET, null, "LIST_HOOK_UNAVAILABLE", failure);
+                        disable(failure);
                     }
+                }
+
+                @Override protected void afterHookedMethod(MethodHookParam call) {
+                    if (!ready || !call.method.equals(bind) || call.hasThrowable()
+                            || Looper.myLooper() != Looper.getMainLooper() || !active.getAsBoolean()) return;
+                    try {
+                        if (call.getObjectExtra(RECHECK) instanceof Runnable after) after.run();
+                    } catch (RuntimeException | LinkageError failure) {
+                        disable(failure);
+                    }
+                }
+
+                private void disable(Throwable failure) {
+                    ready = false;
+                    runtime.disableItems();
+                    DiagnosticRuntime.failure(DiagnosticCodes.Code.HOOK_INSTALL, DiagnosticLevel.WARN,
+                            DiagnosticRole.TARGET, null, "LIST_HOOK_UNAVAILABLE", failure);
                 }
             }
             var observer = new Observer();

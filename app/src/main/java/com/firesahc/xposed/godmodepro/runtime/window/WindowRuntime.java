@@ -130,7 +130,16 @@ public final class WindowRuntime implements WindowRegistry.Events {
     }
 
     public void beforeItemChange(View root) {
-        if (root == null || itemType == null || bindings.isEmpty()) return;
+        beginItemChange(root, false);
+    }
+
+    /** Run the returned check synchronously only on a successful bind. */
+    public Runnable beforeItemBind(View root) {
+        return beginItemChange(root, !stopped && rules.hasCollapseRules());
+    }
+
+    private Runnable beginItemChange(View root, boolean bind) {
+        if (root == null || itemType == null || bindings.isEmpty()) return null;
         // A recycled holder can be rebound before it has a parent. In that case no frozen
         // slider in this process can prove that its old coordinates still identify the row.
         View window = root.isAttachedToWindow() ? root.getRootView() : null;
@@ -142,8 +151,10 @@ public final class WindowRuntime implements WindowRegistry.Events {
             if (binding == null) continue; // A host setter may detach another window.
             session.bindingChanged();
             if (window != null) binding.rebind();
-            binding.endBinding(affected, binding == stale);
+            Runnable after = binding.endBinding(affected, binding == stale, bind && window != null ? root : null);
+            if (after != null) return after;
         }
+        return null;
     }
 
     public boolean requiresEarlyObservation() { return !stopped && rules.hasEarlyCandidates(); }
