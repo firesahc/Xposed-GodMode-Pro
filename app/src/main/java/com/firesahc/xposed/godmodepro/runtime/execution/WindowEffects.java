@@ -5,7 +5,9 @@ import com.firesahc.xposed.godmodepro.runtime.execution.PropertyLedger.Key;
 import com.firesahc.xposed.godmodepro.runtime.matching.ObservationRetry;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.IdentityHashMap;
@@ -98,6 +100,30 @@ public final class WindowEffects<T> {
         var effective = fields(modify);
         effective.putAll(mask);
         return properties.owns(view, effective);
+    }
+
+    /** Only confirmed formal collapses from this observation. Do not reconcile unrelated
+     * views or restart existing observation deadlines during a synchronous host callback. */
+    public boolean tryCollapse(T view, Collection<String> ids) {
+        if (properties == null || ids.isEmpty()) return false;
+        long start = revision;
+        try {
+            if (!safeSize.test(view) || start != revision) return false;
+            Object owner = properties.sizeOwner(view);
+            if (owner == null || start != revision) return false;
+            if (!visibility.collapse(view, () -> start == revision) || start != revision) return false;
+            if (!properties.collapse(view, owner, COLLAPSE, () -> start == revision)
+                    || start != revision || !visibility.owns(view, false) || start != revision) return false;
+        } catch (RuntimeException unavailable) {
+            // The ledgers retain any writes still owed a restore. A failed attempt
+            // cannot authorize a synchronous retry or create a formal contribution.
+            return false;
+        }
+        removals.put(view, COLLAPSE);
+        var missing = new HashSet<>(ids);
+        for (Held<T> h : held) if (h.view() == view) missing.remove(h.ruleId());
+        for (String id : missing) held.add(new Held<>(id, view, DEFAULT, new ObservationRetry()));
+        return true;
     }
 
     private void apply(List<Held<T>> formal) {

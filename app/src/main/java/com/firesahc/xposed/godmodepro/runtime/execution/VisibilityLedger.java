@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 /** Only a successful VISIBLE -> GONE/INVISIBLE transition gives the module a value to restore. */
@@ -48,41 +49,55 @@ public final class VisibilityLedger<T> {
 
     void reconcile(Set<T> wanted, Set<T> keepSpace) {
         for (T item : new ArrayList<>(owned)) {
-            try {
-                if (!access.hidden(item, invisible.contains(item))) {
+            releaseChanged(item, wanted.contains(item), keepSpace.contains(item));
+        }
+        for (T item : wanted) hide(item, keepSpace.contains(item), () -> true);
+    }
+
+    boolean collapse(T item, BooleanSupplier current) {
+        if (owned.contains(item)) releaseChanged(item, true, false);
+        if (!current.getAsBoolean()) return false;
+        hide(item, false, current);
+        return current.getAsBoolean() && owns(item, false);
+    }
+
+    private void releaseChanged(T item, boolean wanted, boolean keepSpace) {
+        try {
+            if (!access.hidden(item, invisible.contains(item))) {
+                owned.remove(item);
+                invisible.remove(item);
+                record(Change.HOST_WRITE);
+            }
+            else if (!wanted || invisible.contains(item) != keepSpace) {
+                access.setHidden(item, false);
+                if (access.visible(item)) {
                     owned.remove(item);
                     invisible.remove(item);
-                    record(Change.HOST_WRITE);
-                }
-                else if (!wanted.contains(item) || invisible.contains(item) != keepSpace.contains(item)) {
-                    access.setHidden(item, false);
-                    if (access.visible(item)) {
-                        owned.remove(item);
-                        invisible.remove(item);
-                        record(Change.RESTORED);
-                    } else record(Change.RESTORE_FAILED);
-                }
-            } catch (RuntimeException ignored) {
-                record(Change.RESTORE_FAILED);
-                // Retain the recovery obligation until another pass or final teardown.
+                    record(Change.RESTORED);
+                } else record(Change.RESTORE_FAILED);
             }
+        } catch (RuntimeException ignored) {
+            record(Change.RESTORE_FAILED);
+            // Retain the recovery obligation until another pass or final teardown.
         }
-        for (T item : wanted) {
-            try {
-                if (!access.visible(item)) {
-                    if (!owned.contains(item)) record(Change.SKIPPED);
-                    continue;
-                }
-                access.hide(item, keepSpace.contains(item));
-                if (access.hidden(item, keepSpace.contains(item))) {
-                    owned.add(item);
-                    if (keepSpace.contains(item)) invisible.add(item);
-                    record(Change.HIDDEN);
-                } else record(Change.APPLY_FAILED);
-            } catch (RuntimeException ignored) {
-                record(Change.APPLY_FAILED);
-                // An unsuccessful write cannot confer restoration rights.
+    }
+
+    private void hide(T item, boolean keepSpace, BooleanSupplier current) {
+        try {
+            if (!access.visible(item)) {
+                if (!owned.contains(item)) record(Change.SKIPPED);
+                return;
             }
+            if (!current.getAsBoolean()) return;
+            access.hide(item, keepSpace);
+            if (access.hidden(item, keepSpace) && current.getAsBoolean()) {
+                owned.add(item);
+                if (keepSpace) invisible.add(item);
+                record(Change.HIDDEN);
+            } else record(Change.APPLY_FAILED);
+        } catch (RuntimeException ignored) {
+            record(Change.APPLY_FAILED);
+            // An unsuccessful write cannot confer restoration rights.
         }
     }
 
