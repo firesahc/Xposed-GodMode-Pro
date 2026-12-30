@@ -119,7 +119,8 @@ public final class ReferenceMatcher {
     private static List<Group> matchElement(ElementTargetSelector element, List<Node> nodes,
                                             ResourceIndex index) {
         if (element.item() == null) {
-            Candidates candidates = scan(nodes, element.element(), index);
+            Status[] evidence = element.descendant() == null ? null : evidenceByRoot(nodes, element.descendant());
+            Candidates candidates = scan(nodes, element.element(), index, evidence);
             return List.of(candidates.finish(Unit.WINDOW, 0, element.target()));
         }
         return matchItems(nodes, element, index);
@@ -150,15 +151,81 @@ public final class ReferenceMatcher {
     }
 
     private static Candidates scan(List<Node> nodes, ElementSelector selector, ResourceIndex index) {
+        return scan(nodes, selector, index, null);
+    }
+
+    private static Candidates scan(List<Node> nodes, ElementSelector selector, ResourceIndex index,
+                                   Status[] evidence) {
         Candidates candidates = new Candidates();
+        IntConsumer visit = i -> {
+            Status status = matchNode(nodes, i, 0, selector);
+            candidates.add(i, evidence == null ? status : and(status, evidence[i]));
+        };
         if (index == null || selector.resource() == null) {
-            for (int i = 1; i < nodes.size(); i++) {
-                candidates.add(i, matchNode(nodes, i, 0, selector));
-            }
+            for (int i = 1; i < nodes.size(); i++) visit.accept(i);
         } else {
-            index.visit(selector.resource(), i -> candidates.add(i, matchNode(nodes, i, 0, selector)));
+            index.visit(selector.resource(), visit);
         }
         return candidates;
+    }
+
+    private static boolean[] listContainers(List<Node> nodes) {
+        boolean[] lists = new boolean[nodes.size()];
+        for (int i = 1; i < nodes.size(); i++) {
+            Node node = nodes.get(i);
+            if (node.listContainer()) lists[i] = true;
+            if (node.itemRoot()) lists[node.parentIndex()] = true;
+        }
+        return lists;
+    }
+
+    /** Index zero is the entire window. Other roots must own their evidence locally. */
+    public static boolean[] descendants(WindowSnapshot snapshot, int root) {
+        var nodes = snapshot.nodes();
+        boolean[] result = new boolean[nodes.size()];
+        if (!snapshot.complete() || root < 0 || root >= nodes.size()) return result;
+        boolean[] lists = root == 0 ? null : listContainers(nodes);
+        for (int i = root + 1; i < nodes.size(); i++) {
+            int parent = nodes.get(i).parentIndex();
+            result[i] = root == 0 || !lists[i] && !lists[parent] && (parent == root || result[parent]);
+        }
+        return result;
+    }
+
+    public static boolean within(WindowSnapshot snapshot, int index, int root) {
+        return index > root && index < snapshot.nodes().size() && root >= 0 && descendants(snapshot, root)[index];
+    }
+
+    public static boolean matchesEvidence(WindowSnapshot snapshot, int index, int root, ElementSelector condition) {
+        return condition != null && within(snapshot, index, root)
+                && matchNode(snapshot.nodes(), index, root, condition) == Status.MATCHED;
+    }
+
+    /** Parents precede children. Fold evidence upward once, counting each target only once.
+     * A relative path instead identifies a single possible owner, at most 64 edges away. */
+    private static Status[] evidenceByRoot(List<Node> nodes, ElementSelector condition) {
+        boolean[] lists = listContainers(nodes);
+        Status[] evidence = new Status[nodes.size()];
+        java.util.Arrays.fill(evidence, Status.NOT_MATCHED);
+        for (int i = nodes.size() - 1; i > 0; i--) {
+            if (lists[i]) continue;
+            int parent = nodes.get(i).parentIndex();
+            if (condition.path() == null) {
+                if (lists[parent]) continue;
+                Status local = matchNode(nodes, i, 0, condition);
+                evidence[parent] = or(evidence[parent], or(local, evidence[i]));
+            } else {
+                int root = pathRoot(nodes, i, condition.path(), lists);
+                if (root > 0) evidence[root] = or(evidence[root], matchFields(nodes, i, condition));
+            }
+        }
+        return evidence;
+    }
+
+    private static Status or(Status a, Status b) {
+        if (a == Status.MATCHED || b == Status.MATCHED) return Status.MATCHED;
+        if (a == Status.INCOMPLETE || b == Status.INCOMPLETE) return Status.INCOMPLETE;
+        return Status.NOT_MATCHED;
     }
 
     public static Status containerStatus(ElementSelector container, WindowSnapshot snapshot) {
@@ -215,19 +282,23 @@ public final class ReferenceMatcher {
         return groups;
     }
 
-    private static Status matchNode(List<Node> nodes, int index, int root, ElementSelector selector) {
-        Node node = nodes.get(index);
-        if (selector.path() != null) {
-            int cursor = index;
-            List<Integer> path = selector.path();
-            for (int i = path.size() - 1; i >= 0; i--) {
-                if (cursor == root || nodes.get(cursor).childIndex() != path.get(i)) {
-                    return Status.NOT_MATCHED;
-                }
-                cursor = nodes.get(cursor).parentIndex();
-            }
-            if (cursor != root) return Status.NOT_MATCHED;
+    private static int pathRoot(List<Node> nodes, int cursor, List<Integer> path, boolean[] lists) {
+        for (int i = path.size() - 1; i >= 0; i--) {
+            if (cursor == 0 || nodes.get(cursor).childIndex() != path.get(i)) return -1;
+            cursor = nodes.get(cursor).parentIndex();
+            if (lists != null && lists[cursor]) return -1;
         }
+        return cursor;
+    }
+
+    private static Status matchNode(List<Node> nodes, int index, int root, ElementSelector selector) {
+        if (selector.path() != null && pathRoot(nodes, index, selector.path(), null) != root)
+            return Status.NOT_MATCHED;
+        return matchFields(nodes, index, selector);
+    }
+
+    private static Status matchFields(List<Node> nodes, int index, ElementSelector selector) {
+        Node node = nodes.get(index);
         Status status = same(selector.viewClass(), node.viewClass());
         status = and(status, same(selector.parentClass(), nodes.get(node.parentIndex()).viewClass()));
         status = and(status, same(selector.resource(), node.resource()));

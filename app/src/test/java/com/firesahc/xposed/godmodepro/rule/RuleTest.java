@@ -39,6 +39,14 @@ public class RuleTest {
         close(null, resource(PKG + ":id/update_version"));
     }
 
+    @Test public void structureDoesNotUpgradeGenericOrPartialDismissalEvidence() {
+        for (var text : List.of(new TextCondition(Mode.EXACT, "确定"), new TextCondition(Mode.PREFIX, "更新"))) {
+            var marker = new ElementSelector("TextView", null, text, null, List.of(0, 2), "Box");
+            assertThrows(IllegalArgumentException.class, () -> close(null, marker));
+            ActiveRules.validate(close(new TextCondition(Mode.EXACT, "更新说明"), marker));
+        }
+    }
+
     @Test public void sameWindowCanSupportElementsWithoutDismissalEvidence() {
         WindowSelector popup = new WindowSelector(Kind.POPUP, HOST, null, null, null, null);
         ElementSelector button = resource(PKG + ":id/close");

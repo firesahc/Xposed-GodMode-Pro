@@ -34,6 +34,26 @@ public class RuleIndexTest {
 
     private static String id() { return UUID.randomUUID().toString(); }
 
+    @Test public void distinctDescendantConditionsDoNotShareTargetsOrRequireFeedRules() {
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        var badge = new ElementSelector("Badge", null, UPDATE, null, null, null);
+        var other = new ElementSelector("Badge", null, new TextCondition(Mode.EXACT, "广告"), null, null, null);
+        var first = new ElementRule(id(), PKG,
+                new ElementTargetSelector(window, null, LEFT, badge, Target.ELEMENT), new Remove(true));
+        var second = new ElementRule(id(), PKG,
+                new ElementTargetSelector(window, null, LEFT, other, Target.ELEMENT), new Remove(true));
+        var index = new RuleIndex(PKG, List.of(RuleCodec.encode(first), RuleCodec.encode(second)));
+        assertFalse(index.hasItems());
+        assertTrue(index.hasDescendants());
+        assertTrue(index.requiresBindingObservation());
+        var marker = new Node(1, 0, "Badge", "", UPDATE.value(), "", null, false);
+        var snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", List.of(ROOT, BUTTON, marker), true);
+        var plan = index.evaluate(snapshot, second);
+        assertEquals(Map.of(first.id(), List.of(1)), plan.targets());
+        assertTrue(plan.previewTargets().isEmpty());
+        assertTrue(index.evaluate(panel(Kind.ACTIVITY, ""), first).targets().isEmpty());
+    }
+
     @Test public void repeatedSelectorsShareOneObservationButKeepRuleOrderAndPreviewEvidence() {
         var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
         var preview = hide(window);

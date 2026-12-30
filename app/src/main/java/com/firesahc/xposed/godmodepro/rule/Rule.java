@@ -27,16 +27,23 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
         if (this instanceof WindowRule && window().title() != null && window().contains() == null)
             return "关闭 · " + window().title().value();
         ElementSelector s = this instanceof ElementRule e ? e.element() : window().contains();
-        String name = s.text() != null ? s.text().value()
-                : s.description() != null ? s.description().value()
-                : s.resource() != null ? s.resource().substring(s.resource().lastIndexOf('/') + 1)
-                : s.viewClass() != null ? s.viewClass() : "元素";
+        String name = elementName(s);
         if (this instanceof ElementRule e) {
             String verb = e.operation() instanceof Remove ? "移除" : "修改";
-            if (e.item() == null) return verb + " · " + name;
+            if (e.item() == null) {
+                ElementSelector child = e.selector().descendant();
+                return verb + " · " + name + (child == null ? "" : " · 含「" + elementName(child) + "」");
+            }
             return "信息流 · " + verb + (e.target() == Target.ITEM_ROOT ? "整张卡片" : "对应元素") + " · " + name;
         }
         return "关闭 · " + (window().title() == null ? "" : window().title().value() + " · ") + name;
+    }
+
+    private static String elementName(ElementSelector s) {
+        if (s.text() != null) return s.text().value();
+        if (s.description() != null) return s.description().value();
+        if (s.resource() != null) return s.resource().substring(s.resource().lastIndexOf('/') + 1);
+        return s.viewClass() != null ? s.viewClass() : "元素";
     }
 
     record TextCondition(Mode mode, String value) {
@@ -103,10 +110,19 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
 
     /** A null item scope means the entire window. Target resolves the node before any operation. */
     record ElementTargetSelector(WindowSelector window, ItemScope item, ElementSelector element,
-                                 Target target) {
+                                 ElementSelector descendant, Target target) {
+        public ElementTargetSelector(WindowSelector window, ItemScope item, ElementSelector element, Target target) {
+            this(window, item, element, null, target);
+        }
+
         public ElementTargetSelector {
             require(window != null && element != null && target != null);
             require(item != null || target == Target.ELEMENT);
+            if (descendant != null) {
+                require(item == null && element.viewClass() != null && descendant.viewClass() != null);
+                require(descendant.resource() != null || descendant.text() != null || descendant.description() != null
+                        || descendant.parentClass() != null || descendant.path() != null);
+            }
         }
     }
 

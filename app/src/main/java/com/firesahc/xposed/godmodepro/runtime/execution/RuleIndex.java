@@ -28,14 +28,17 @@ public final class RuleIndex {
     private final Map<Scope, List<Rule.ElementSelector>> anchors = new HashMap<>();
     private final Map<Scope, List<Rule.ElementSelector>> layoutAnchors = new HashMap<>();
     private final boolean hasItems;
+    private final boolean hasDescendants;
     private final boolean requiresBindingObservation;
 
     public RuleIndex(String packageName, List<String> snapshot) {
         boolean items = false;
+        boolean descendants = false;
         for (Rule rule : ActiveRules.decodeSnapshot(packageName, snapshot)) {
             Scope key = new Scope(rule.window().kind(), rule.window().host());
             if (rule instanceof ElementRule element) {
                 items |= element.item() != null;
+                descendants |= element.selector().descendant() != null;
                 if (element.operation() instanceof Rule.Remove remove && !remove.invisible())
                     anchors.computeIfAbsent(key, ignored -> new ArrayList<>()).add(element.element());
                 else if (layoutChange(element.operation())) {
@@ -49,10 +52,11 @@ public final class RuleIndex {
             candidates.computeIfAbsent(key, ignored -> new ArrayList<>()).add(rule);
         }
         hasItems = items;
+        hasDescendants = descendants;
         candidates.forEach(this::indexRepeatedSelectors);
         anchors.replaceAll((key, list) -> Collections.unmodifiableList(list));
         layoutAnchors.replaceAll((key, list) -> Collections.unmodifiableList(list));
-        requiresBindingObservation = items || hasEarlyCandidates();
+        requiresBindingObservation = items || descendants || hasEarlyCandidates();
     }
 
     /** Preserve rule order for diagnostics. Only repeated selectors need snapshot-local slots. */
@@ -97,6 +101,7 @@ public final class RuleIndex {
     }
 
     public boolean hasItems() { return hasItems; }
+    public boolean hasDescendants() { return hasDescendants; }
 
     /** Unique selectors can affect a recycled row without requiring any feed metadata. */
     public boolean requiresBindingObservation() { return requiresBindingObservation; }

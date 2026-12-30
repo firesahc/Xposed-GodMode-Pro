@@ -46,6 +46,22 @@ public class RuleCodecTest {
         assertEquals("版本更新 🛰", DIALOG.title().value());
     }
 
+    @Test public void scopedEvidenceSurvivesRoundTripAndChangesBehavior() {
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, LABEL);
+        var box = new ElementSelector("FrameLayout", null, null, null, null, null);
+        var selector = new ElementTargetSelector(window, null, box, LABEL, Target.ELEMENT);
+        var rule = new ElementRule(id(1), PKG, selector, new Remove(false));
+        var other = new ElementRule(id(2), PKG, window, null, box, Target.ELEMENT);
+        assertEquals(rule, ActiveRules.decode(encode(rule)));
+        assertEquals(List.of(rule, other), decodeSnapshot(PKG, List.of(encode(rule), encode(other))));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ElementTargetSelector(window, ITEM, box, LABEL, Target.ELEMENT));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ElementTargetSelector(window, null, box, box, Target.ELEMENT));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ElementTargetSelector(window, null, box, LABEL, Target.ITEM_ROOT));
+    }
+
     @Test public void separateIdentityAndBehaviorIncludingScopeAndTarget() {
         String unique = encode(new ElementRule(id(1), PKG, DIALOG, null, LABEL, Target.ELEMENT));
         String feed = encode(new ElementRule(id(2), PKG, DIALOG, ITEM, LABEL, Target.ELEMENT));
@@ -112,10 +128,10 @@ public class RuleCodecTest {
         rejects(Reason.MALFORMED, () -> decode(valid + "="));
         byte[] bytes = Base64.getUrlDecoder().decode(valid);
         Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
-        assertEquals(5, bytes[0]);
-        bytes[0] = 4;
+        assertEquals(6, bytes[0]);
+        bytes[0] = 5;
         rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
-        bytes[0] = 6;
+        bytes[0] = 7;
         rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
         bytes[0] = SCHEMA;
         bytes[1] = 99;

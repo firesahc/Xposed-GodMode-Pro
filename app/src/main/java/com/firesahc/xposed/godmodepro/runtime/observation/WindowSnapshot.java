@@ -14,7 +14,12 @@ public record WindowSnapshot(String packageName, Rule.Kind kind, String host, St
     public static final int MAX_NODES = 2048;
 
     public record Node(int parentIndex, int childIndex, String viewClass, String resource,
-                       String text, String description, Integer viewType, boolean itemRoot) {
+                       String text, String description, Integer viewType, boolean itemRoot, boolean listContainer) {
+        public Node(int parentIndex, int childIndex, String viewClass, String resource,
+                    String text, String description, Integer viewType, boolean itemRoot) {
+            this(parentIndex, childIndex, viewClass, resource, text, description, viewType, itemRoot, false);
+        }
+
         public Node {
             text = observedText(text);
             description = observedText(description);
@@ -54,6 +59,7 @@ public record WindowSnapshot(String packageName, Rule.Kind kind, String host, St
         default String description(T value) { return null; }
         default Integer viewType(T value) { return null; }
         default boolean itemRoot(T value) { return false; }
+        default boolean listContainer(T value) { return false; }
     }
 
     /** Pending siblings are fetched lazily, even for a very wide host tree. */
@@ -74,7 +80,7 @@ public record WindowSnapshot(String packageName, Rule.Kind kind, String host, St
                     int index = nodes.size();
                     nodes.add(new Node(parentIndex, childIndex, source.viewClass(value),
                             source.resource(value), source.text(value), source.description(value),
-                            source.viewType(value), source.itemRoot(value)));
+                            source.viewType(value), source.itemRoot(value), source.listContainer(value)));
                     int count = source.childCount(value);
                     if (count < 0) break;
                     if (count > 0) pending.push(new Pending<>(value, index, 0, count));

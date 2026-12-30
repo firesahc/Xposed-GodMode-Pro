@@ -131,7 +131,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             }
             dirty = true;
             earlyScans++;
-            WindowTree tree = inspect(index.hasItems());
+            WindowTree tree = inspect(index.hasItems(), index.hasDescendants());
             if (tree == null || !tree.snapshot().complete() || !current(index, revision)) return;
             if (rebound && tree.index(child) < 0) return;
             var plan = index.evaluate(tree.snapshot(), null);
@@ -172,13 +172,13 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     }
 
     WindowTree inspect() {
-        return inspect(true);
+        return inspect(true, true);
     }
 
-    private WindowTree inspect(boolean observeItems) {
+    private WindowTree inspect(boolean observeItems, boolean observeLists) {
         if (!registry.contains(session)) return null;
         try {
-            return new WindowTree(session, visibility, properties, observeItems ? itemType : null);
+            return new WindowTree(session, visibility, properties, observeItems ? itemType : null, observeLists);
         } catch (RuntimeException ignored) {
             diagnostics.failure(WindowDiagnostics.Failure.INSPECTION_FAILED);
             return null;
@@ -195,7 +195,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             if (parent instanceof android.widget.AdapterView<?>) return false;
             if (reader != null && reader.isRoot(child)) {
                 if (reader.viewType(child) == null) return false;
-            } else if (inherits(parent.getClass(), "androidx.recyclerview.widget.RecyclerView")) {
+            } else if (WindowTree.recyclerView(parent)) {
                 // Hook installation failed, or the host loaded a second AndroidX copy.
                 return false;
             }
@@ -208,8 +208,8 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             if (parent instanceof android.widget.ScrollView
                     || parent instanceof android.widget.HorizontalScrollView
                     || parent instanceof android.widget.AbsListView
-                    || inherits(parent.getClass(), "androidx.recyclerview.widget.RecyclerView")
-                    || inherits(parent.getClass(), "androidx.core.widget.NestedScrollView")) return true;
+                    || WindowTree.recyclerView(parent)
+                    || WindowTree.inherits(parent.getClass(), "androidx.core.widget.NestedScrollView")) return true;
             try {
                 if (parent.canScrollVertically(-1) || parent.canScrollVertically(1)
                         || parent.canScrollHorizontally(-1) || parent.canScrollHorizontally(1)) return true;
@@ -217,12 +217,6 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
                 return true;
             }
         }
-        return false;
-    }
-
-    private static boolean inherits(Class<?> type, String name) {
-        for (; type != null && type != View.class; type = type.getSuperclass())
-            if (type.getName().equals(name)) return true;
         return false;
     }
 
@@ -263,7 +257,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         evaluating = true;
         try {
             rechecks++;
-            WindowTree tree = inspect(ticket.index.hasItems());
+            WindowTree tree = inspect(ticket.index.hasItems(), ticket.index.hasDescendants());
             if (tree == null || !tree.snapshot().complete()) return;
             var plan = ticket.index.evaluate(tree.snapshot(), null);
             if (plan.closeMatched()) return;
@@ -415,7 +409,9 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         try {
             RuleIndex current = rules;
             boolean observeItems = current.hasItems() || previewRule != null && previewRule.item() != null;
-            WindowTree tree = inspect(observeItems);
+            boolean observeLists = current.hasDescendants()
+                    || previewRule != null && previewRule.selector().descendant() != null;
+            WindowTree tree = inspect(observeItems, observeLists);
             if (current != rules || !registry.contains(session)) return false;
             RuleIndex.Plan plan = match(current, tree);
             if (plan != null && plan.closeMatched()) {
@@ -430,7 +426,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
                     diagnostics.failure(WindowDiagnostics.Failure.CLOSE_FAILED);
                     // A custom owner can throw or synchronously replace content in dismiss().
                     if (!registry.contains(session) || current != rules) return false;
-                    tree = inspect(observeItems);
+                    tree = inspect(observeItems, observeLists);
                     plan = match(current, tree);
                 }
             }

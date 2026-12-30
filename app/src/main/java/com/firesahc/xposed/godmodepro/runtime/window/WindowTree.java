@@ -5,6 +5,7 @@ import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -24,7 +25,7 @@ final class WindowTree {
     private final WindowSnapshot snapshot;
 
     WindowTree(WindowSession session, VisibilityLedger<View> visibility, PropertyLedger<View> properties,
-               WindowRuntime.Items itemType) {
+               WindowRuntime.Items itemType, boolean observeLists) {
         String host = session.host();
         int slash = host.indexOf('/');
         String pkg = slash > 0 ? host.substring(0, slash) : "";
@@ -37,6 +38,13 @@ final class WindowTree {
                 return itemRoot ? itemType.viewType(v) : null;
             }
             @Override public boolean itemRoot(View v) { return itemRoot; }
+
+            // A list can be empty or its binding hooks unavailable. Neither permits taking
+            // evidence from a distinct list, including the container itself.
+            @Override public boolean listContainer(View v) {
+                if (!observeLists || !(v instanceof ViewGroup)) return false;
+                return v instanceof AdapterView<?> || recyclerView(v);
+            }
             private String resource;
             private String title = "";
             private boolean headingSeen;
@@ -87,6 +95,16 @@ final class WindowTree {
                 return ((ViewGroup) v).getChildAt(index);
             }
         });
+    }
+
+    static boolean recyclerView(View view) {
+        return inherits(view.getClass(), "androidx.recyclerview.widget.RecyclerView");
+    }
+
+    static boolean inherits(Class<?> type, String name) {
+        for (; type != null && type != View.class; type = type.getSuperclass())
+            if (type.getName().equals(name)) return true;
+        return false;
     }
 
     static boolean password(TextView label) {

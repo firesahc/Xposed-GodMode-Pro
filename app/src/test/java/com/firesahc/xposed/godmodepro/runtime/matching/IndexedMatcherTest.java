@@ -13,6 +13,8 @@ import java.util.List;
 import static com.firesahc.xposed.godmodepro.rule.Rule.Mode.*;
 import static com.firesahc.xposed.godmodepro.runtime.matching.ReferenceMatcher.Status.*;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public class IndexedMatcherTest {
     private static final String PKG = "example.app";
@@ -41,6 +43,86 @@ public class IndexedMatcherTest {
     private static ElementRule hide(ElementSelector evidence, ElementSelector action) {
         WindowSelector window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, evidence);
         return new ElementRule("00000000-0000-4000-8000-000000000001", PKG, window, null, action, Target.ELEMENT);
+    }
+
+    private static ElementRule guardedBy(ElementSelector condition) {
+        var rule = hide(null, ACTION);
+        var selector = new ElementTargetSelector(rule.window(), null, ACTION, condition, Target.ELEMENT);
+        return new ElementRule(rule.id(), PKG, selector, rule.operation());
+    }
+
+    private static Group compare(WindowSnapshot page, ElementSelector condition) {
+        ElementRule rule = guardedBy(condition);
+        var indexed = new IndexedMatcher(page);
+        var result = ReferenceMatcher.evaluate(rule, page);
+        assertEquals(result, indexed.evaluate(rule));
+        assertEquals(result.summary(), indexed.matchElement(rule.selector()));
+        assertEquals(result.summary(), ReferenceMatcher.locate(PKG, rule.selector(), page));
+        return result.groups().get(0);
+    }
+
+    private static final ElementSelector BADGE = new ElementSelector("Badge", MARKER,
+            new TextCondition(EXACT, "广告"), null, null, null);
+
+    private static Node badge(int parent, int position, String resource) {
+        return new Node(parent, position, "Badge", resource, "广告", "", null, false);
+    }
+
+    @Test public void strictDescendantExistenceFiltersBeforeUniquenessAndCountsOnlyTargets() {
+        Node first = badge(1, 0, MARKER);
+        Node duplicate = badge(1, 1, MARKER);
+        Node unknown = badge(1, 2, null);
+        Node second = badge(2, 0, MARKER);
+        var onlyFirst = page(ROOT, FIRST, SECOND, first, duplicate, unknown);
+        assertEquals(new Group(ReferenceMatcher.Unit.WINDOW, 0, MATCHED, 1, List.of(1)), compare(onlyFirst, BADGE));
+        assertEquals(AMBIGUOUS, compare(page(ROOT, FIRST, SECOND, first, second), BADGE).status());
+        assertEquals(NOT_MATCHED, compare(page(ROOT, FIRST, badge(0, 2, MARKER)), BADGE).status());
+        assertEquals(NOT_MATCHED, compare(page(ROOT, FIRST), ACTION).status());
+        assertEquals(INCOMPLETE, compare(page(ROOT, FIRST, SECOND, unknown, second), BADGE).status());
+        Node unknownTarget = node(1, null, "", "");
+        assertEquals(INCOMPLETE, compare(page(ROOT, unknownTarget, SECOND, first, second), BADGE).status());
+        assertEquals(List.of(2), compare(page(ROOT, unknownTarget, SECOND, second), BADGE).targets());
+    }
+
+    @Test public void fullDepthRequiresAnExplicitPathToDisambiguateAncestors() {
+        var nodes = new Node[WindowSnapshot.MAX_NODES];
+        nodes[0] = ROOT;
+        for (int i = 1; i < nodes.length - 1; i++)
+            nodes[i] = new Node(i - 1, 0, "Box", "", "", "", null, false);
+        nodes[nodes.length - 1] = badge(nodes.length - 2, 0, MARKER);
+        var snapshot = page(nodes);
+        var box = new ElementSelector("Box", null, null, null, null, null);
+        var window = hide(null, ACTION).window();
+        var all = new ElementTargetSelector(window, null, box, BADGE, Target.ELEMENT);
+        var indexed = new IndexedMatcher(snapshot);
+        assertEquals(nodes.length - 2, indexed.matchElement(all).evidenceCount());
+        assertTrue(indexed.matchElement(all).targets().isEmpty());
+        var path = new ElementSelector("Badge", MARKER, null, null, java.util.Collections.nCopies(64, 0), "Box");
+        var one = new ElementTargetSelector(window, null, box, path, Target.ELEMENT);
+        assertEquals(List.of(nodes.length - 65), indexed.matchElement(one).targets());
+    }
+
+    @Test public void markerPathStartsAtTargetAndCannotCrossAnIndependentList() {
+        var path = new ElementSelector("Badge", MARKER, null, null, List.of(4, 3), "Row");
+        Node row = new Node(1, 4, "Row", "", "", "", null, false);
+        Node marker = badge(2, 3, MARKER);
+        var ordinary = page(ROOT, FIRST, row, marker);
+        assertEquals(List.of(1), compare(ordinary, path).targets());
+        assertEquals(NOT_MATCHED, compare(page(ROOT, FIRST, row, badge(2, 0, MARKER)), path).status());
+        assertTrue(ReferenceMatcher.matchesEvidence(ordinary, 3, 1, path));
+        assertFalse(ReferenceMatcher.matchesEvidence(ordinary, 3, 0, path));
+        assertFalse(ReferenceMatcher.within(ordinary, 1, 1));
+        for (boolean observed : List.of(false, true)) {
+            Node list = new Node(1, 4, "Row", "", "", "", null, false, !observed);
+            Node item = new Node(2, 3, "Badge", MARKER, "广告", "", null, observed);
+            var nested = page(ROOT, FIRST, list, item, badge(3, 1, MARKER));
+            assertEquals(NOT_MATCHED, compare(nested, BADGE).status());
+            assertEquals(NOT_MATCHED, compare(nested, path).status());
+            assertFalse(ReferenceMatcher.within(nested, 2, 1));
+            assertFalse(ReferenceMatcher.within(nested, 3, 1));
+            assertTrue(ReferenceMatcher.matchesEvidence(nested, 4, 3, BADGE));
+            assertTrue(ReferenceMatcher.matchesEvidence(nested, 4, 0, BADGE));
+        }
     }
 
     @Test public void sharedObservationPreservesTargetsAndAmbiguityAcrossPermutations() {
