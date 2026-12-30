@@ -2,11 +2,15 @@ package com.firesahc.xposed.godmodepro.runtime.execution;
 
 import com.firesahc.xposed.godmodepro.rule.Rule.*;
 import com.firesahc.xposed.godmodepro.rule.RuleCodec;
+import com.firesahc.xposed.godmodepro.runtime.matching.IndexedMatcher;
+import com.firesahc.xposed.godmodepro.runtime.matching.ReferenceMatcher;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot.Node;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -28,6 +32,66 @@ public class RuleIndexTest {
     }
 
     private static String id() { return UUID.randomUUID().toString(); }
+
+    @Test public void repeatedSelectorsShareOneObservationButKeepRuleOrderAndPreviewEvidence() {
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        var preview = hide(window);
+        var rules = new ArrayList<ElementRule>();
+        for (int i = 0; i < 52; i++)
+            rules.add(new ElementRule(id(), PKG, preview.selector(), new Modify(i, null, null, null, null, null)));
+        var unreadable = new Node(0, 1, "Button", null, "", "", null, false);
+        for (int order = 0; order < 2; order++) {
+            Collections.reverse(rules);
+            var index = new RuleIndex(PKG, rules.stream().map(RuleCodec::encode).toList());
+            for (var nodes : List.of(List.of(ROOT, BUTTON), List.of(ROOT, BUTTON, BUTTON),
+                    List.of(ROOT, BUTTON, unreadable))) {
+                var snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", nodes, true);
+                var detail = index.evaluateDetailed(snapshot, preview);
+                var matcher = new IndexedMatcher(snapshot);
+                int[] calls = {0};
+                assertEquals(detail.plan(), index.evaluate(snapshot, preview, null, rule -> {
+                    calls[0]++;
+                    return matcher.evaluate(rule);
+                }));
+                assertEquals(1, calls[0]);
+                assertEquals(52, detail.candidates());
+                assertEquals(48, detail.matches().size());
+                for (int i = 0; i < rules.size(); i++) {
+                    var rule = rules.get(i);
+                    if (i < 48) assertEquals(rule.id(), detail.matches().get(i).id());
+                    var summary = ReferenceMatcher.evaluate(rule, snapshot).summary();
+                    assertEquals(summary.targets(), detail.plan().targets().getOrDefault(rule.id(), List.of()));
+                    assertEquals(summary.incomplete(), detail.plan().incomplete().contains(rule.id()));
+                    if (!summary.targets().isEmpty()) assertEquals(rule.operation(), detail.plan().operations().get(rule.id()));
+                }
+                var evidence = ReferenceMatcher.evaluate(preview, snapshot).summary();
+                assertEquals(evidence.targets(), detail.plan().previewTargets());
+                assertEquals(evidence.evidenceCount(), detail.plan().previewEvidenceCount());
+                assertEquals(evidence.ambiguousGroups(), detail.plan().previewAmbiguousGroups());
+            }
+        }
+    }
+
+    @Test public void cardAndElementStayDistinctAcrossInterleavedGroupsAndIncompleteRows() {
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        var list = new ElementSelector("List", PKG + ":id/feed", null, null, null, null);
+        var item = new ItemScope(list, "Card", 2);
+        var card = new ElementRule(id(), PKG, window, item, LEFT, Target.ITEM_ROOT);
+        var child = new ElementRule(id(), PKG, window, item, LEFT, Target.ELEMENT);
+        var resize = new ElementRule(id(), PKG, card.selector(), new Modify(35, null, null, null, null, null));
+        var snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", List.of(ROOT,
+                new Node(0, 0, "List", list.resource(), "", "", null, false),
+                new Node(1, 0, "Card", "", "", "", 2, true),
+                new Node(2, 0, "Button", LEFT.resource(), "", "", null, false),
+                new Node(1, 1, "Card", "", "", "", 2, true),
+                new Node(4, 0, "Button", null, "", "", null, false)), true);
+        var index = new RuleIndex(PKG, List.of(RuleCodec.encode(card), RuleCodec.encode(child), RuleCodec.encode(resize)));
+        var plan = index.evaluate(snapshot, card);
+        assertEquals(Map.of(card.id(), List.of(2), resize.id(), List.of(2), child.id(), List.of(3)), plan.targets());
+        assertTrue(plan.incomplete().isEmpty());
+        assertTrue(plan.previewTargets().isEmpty());
+        assertEquals(1, plan.previewEvidenceCount());
+    }
 
     @Test public void coldStartProtectsCollapsedRowsWithoutChangingUniqueMatching() {
         WindowSelector window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);

@@ -15,11 +15,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /** One validated package snapshot. Host and kind only narrow candidates. */
 public final class RuleIndex {
     private record Scope(Rule.Kind kind, String host) {}
     private final Map<Scope, List<Rule>> candidates = new HashMap<>();
+    private final Map<Scope, int[]> shared = new HashMap<>();
+    private record Evidence(Status window, ReferenceMatcher.Summary summary) {}
     private final Map<Scope, List<Rule.ElementSelector>> anchors = new HashMap<>();
     private final boolean hasItems;
     private final boolean requiresBindingObservation;
@@ -36,8 +39,21 @@ public final class RuleIndex {
             candidates.computeIfAbsent(key, ignored -> new ArrayList<>()).add(rule);
         }
         hasItems = items;
+        candidates.forEach(this::indexRepeatedSelectors);
         anchors.replaceAll((key, list) -> Collections.unmodifiableList(list));
         requiresBindingObservation = items || hasCollapseRules();
+    }
+
+    /** Preserve rule order for diagnostics. Only repeated selectors need snapshot-local slots. */
+    private void indexRepeatedSelectors(Scope scope, List<Rule> rules) {
+        Map<Rule.ElementTargetSelector, Integer> first = new HashMap<>();
+        for (int i = 0; i < rules.size(); i++) {
+            if (!(rules.get(i) instanceof ElementRule element)) continue;
+            Integer previous = first.putIfAbsent(element.selector(), i);
+            if (previous == null) continue;
+            int[] slots = shared.computeIfAbsent(scope, ignored -> new int[rules.size()]);
+            slots[i] = slots[previous] = previous + 1; // zero is an unshared rule
+        }
     }
 
     public boolean hasCollapseRules() { return !anchors.isEmpty(); }
@@ -109,33 +125,56 @@ public final class RuleIndex {
     }
 
     private Plan evaluate(WindowSnapshot snapshot, ElementRule preview, List<Match> matches) {
-        IndexedMatcher matcher = new IndexedMatcher(snapshot);
+        return evaluate(snapshot, preview, matches, new IndexedMatcher(snapshot)::evaluate);
+    }
+
+    Plan evaluate(WindowSnapshot snapshot, ElementRule preview, List<Match> matches,
+                  Function<Rule, ReferenceMatcher.Result> matcher) {
+        if (preview != null) ActiveRules.validate(preview);
+        ReferenceMatcher.Summary temporary = null;
         boolean close = false;
         Map<String, List<Integer>> targets = new HashMap<>();
         Map<String, Rule.ElementOperation> operations = new HashMap<>();
         Set<String> incomplete = new HashSet<>();
         Scope key = new Scope(snapshot.kind(), snapshot.host());
-        for (Rule rule : candidates.getOrDefault(key, List.of())) {
-            ReferenceMatcher.Result result = matcher.evaluate(rule);
-            ReferenceMatcher.Summary summary = null;
-            if (rule instanceof Rule.WindowRule) {
-                close |= result.window() == Status.MATCHED;
+        var rules = candidates.getOrDefault(key, List.of());
+        int[] slots = shared.get(key);
+        Evidence[] cache = slots == null ? null : new Evidence[rules.size()];
+        for (int i = 0; i < rules.size(); i++) {
+            Rule rule = rules.get(i);
+            int slot = slots == null ? -1 : slots[i] - 1;
+            Evidence prior = slot < 0 ? null : cache[slot];
+            Status window;
+            ReferenceMatcher.Summary summary;
+            if (prior == null) {
+                var result = matcher.apply(rule);
+                window = result.window();
+                summary = rule instanceof ElementRule ? result.summary() : null;
+                if (slot >= 0) cache[slot] = new Evidence(window, summary);
             } else {
-                summary = result.summary();
+                window = prior.window;
+                summary = prior.summary;
+            }
+            if (rule instanceof Rule.WindowRule) {
+                close |= window == Status.MATCHED;
+            } else {
+                var element = (ElementRule) rule;
+                if (preview != null && temporary == null && preview.packageName().equals(element.packageName())
+                        && preview.selector().equals(element.selector())) temporary = summary;
                 // An incomplete item cannot extend stale effects from another group. Release it
                 // immediately, while continuing to use the fully observed sibling groups.
-                if (summary.incomplete() && ((ElementRule) rule).item() == null) incomplete.add(rule.id());
+                if (summary.incomplete() && element.item() == null) incomplete.add(rule.id());
                 if (!summary.targets().isEmpty()) {
                     targets.put(rule.id(), summary.targets());
-                    operations.put(rule.id(), ((ElementRule) rule).operation());
+                    operations.put(rule.id(), element.operation());
                 }
             }
             if (matches != null && matches.size() < 48)
-                matches.add(describe(rule, snapshot, result.window(), summary));
+                matches.add(describe(rule, snapshot, window, summary));
         }
         if (preview == null) return new Plan(close, targets, incomplete, List.of(),
                 0, 0, operations);
-        ReferenceMatcher.Summary temporary = matcher.evaluate(ActiveRules.validate(preview)).summary();
+        if (temporary == null) temporary = matcher.apply(preview).summary();
         // A preview must describe the whole observed scope, even when the remaining
         // confirmed rows happen to have the same identities as the previous preview.
         return new Plan(close, targets, incomplete, temporary.incomplete() ? List.of() : temporary.targets(),
