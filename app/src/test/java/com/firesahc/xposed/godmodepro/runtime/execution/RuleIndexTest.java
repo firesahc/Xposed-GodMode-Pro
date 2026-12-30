@@ -131,7 +131,8 @@ public class RuleIndexTest {
         var rows = new ArrayList<String>();
         for (var operation : List.of(new Modify(0, null, null, null, null, null),
                 new Modify(null, 0, null, null, null, null),
-                new Modify(null, null, null, 12f, null, null))) {
+                new Modify(null, null, null, 12f, null, null),
+                new Modify(null, null, null, null, "", null))) {
             assertTrue(RuleIndex.layoutChange(operation));
             var encoded = RuleCodec.encode(new ElementRule(id(), PKG, rule.selector(), operation));
             rows.add(encoded);

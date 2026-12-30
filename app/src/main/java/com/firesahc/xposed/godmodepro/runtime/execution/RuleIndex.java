@@ -69,7 +69,7 @@ public final class RuleIndex {
 
     public static boolean layoutChange(Rule.ElementOperation op) {
         return op instanceof Rule.Modify m && (m.width() != null || m.height() != null
-                || m.textSize() != null);
+                || m.textSize() != null || m.text() != null);
     }
 
     public boolean hasEarlyCandidates() { return hasCollapseRules() || !layoutAnchors.isEmpty(); }

@@ -136,7 +136,8 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
                 if (!current(index, revision)) return;
                 if (!EarlyElements.within(target, child, collapsed)) continue;
                 var parent = target.getParent();
-                boolean success = effects.applyEarly(target, entry.ids(), plan, false,
+                // A text watcher may synchronously invalidate other matches in this snapshot.
+                boolean success = effects.applyEarly(target, entry.ids(), plan, targets.size() == 1,
                         () -> current(index, revision) && target.isAttachedToWindow()
                                 && target.getRootView() == session.root() && target.getParent() == parent
                                 && EarlyElements.within(target, child, collapsed));
@@ -264,7 +265,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
                 if (positions.contains(position)) target.add(id, plan.operations().get(id));
             });
             if (Collections.disjoint(target.collapses(), ticket.ids)) return;
-            effects.applyEarly(view, target.ids(), plan, false,
+            effects.applyEarly(view, target.ids(), plan, true,
                     () -> current(ticket.index, ticket.revision) && ticket.sameParents(view)
                             && view.isAttachedToWindow() && view.getRootView() == session.root());
         } catch (RuntimeException unavailable) {

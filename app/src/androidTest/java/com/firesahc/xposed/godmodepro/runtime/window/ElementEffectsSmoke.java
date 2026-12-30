@@ -8,7 +8,9 @@ import android.graphics.BitmapFactory;
 import android.graphics.ImageDecoder;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.text.Editable;
 import android.text.InputFilter;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
@@ -207,6 +209,7 @@ public final class ElementEffectsSmoke {
             row.removeView(label);
             verifyMixedBudget(activity, runtime, binding, row, label, resize);
             verifyCombinedRecheck(activity, runtime, binding, row, label, font, px);
+            verifyEarlyText(activity, runtime, binding, row, label);
         } finally {
             runtime.setRules(List.of());
             content.removeView(scroll);
@@ -290,6 +293,72 @@ public final class ElementEffectsSmoke {
                 && label.getLayoutParams().height == 60, "restore after combined recheck");
         row.removeView(label);
         label.setText("sample");
+    }
+
+    private static void verifyEarlyText(Activity activity, WindowRuntime runtime, WindowBinding binding,
+                                        LinearLayout row, TextView label) {
+        String text = rule(activity, label, new Modify(null, null, null, null, "short", null));
+        check(runtime.setRules(List.of(text)) && runtime.requiresEarlyObservation(), "text activates additions");
+        row.addView(label);
+        runtime.viewAdded(label);
+        check("short".contentEquals(label.getText()), "early text");
+        binding.onGlobalLayout();
+        binding.onPreDraw();
+        check("short".contentEquals(label.getText()), "match against original text");
+        check(runtime.setRules(List.of()) && "sample".contentEquals(label.getText()), "text restored");
+        row.removeView(label);
+        label.setText("");
+        check(runtime.setRules(List.of(text)), "pending text");
+        row.addView(label);
+        runtime.viewAdded(label);
+        check(label.length() == 0, "missing text evidence");
+        label.setText("sample");
+        binding.onGlobalLayout();
+        binding.onPreDraw();
+        check("short".contentEquals(label.getText()), "late text");
+        label.setText("replaced by host");
+        check(runtime.setRules(List.of()) && "replaced by host".contentEquals(label.getText()),
+                "retain host override");
+
+        row.removeView(label);
+        label.setText("sample");
+        var sibling = new TextView(activity);
+        sibling.setId(android.R.id.button1);
+        sibling.setText("second");
+        String resize = rule(activity, sibling, new Modify(null, 25, null, null, null, null));
+        check(runtime.setRules(List.of(text, resize)), "combined text and sibling");
+        row.addView(label);
+        row.addView(sibling, 40, 50);
+        runtime.viewAdded(row);
+        check("sample".contentEquals(label.getText()) && sibling.getLayoutParams().height == 25,
+                "multi-target text waits while sibling is sized");
+        binding.onGlobalLayout();
+        binding.onPreDraw();
+        check("short".contentEquals(label.getText()), "deferred text applied");
+        check(runtime.setRules(List.of()), "reset text and sibling");
+        row.removeView(label);
+        row.removeView(sibling);
+        TextWatcher watcher = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (!"short".contentEquals(s) || sibling.getParent() != null) return;
+                row.addView(sibling);
+                runtime.viewAdded(sibling);
+            }
+        };
+        check(runtime.setRules(List.of(text, resize)), "nested text callback");
+        label.addTextChangedListener(watcher);
+        row.addView(label);
+        runtime.viewAdded(label);
+        label.removeTextChangedListener(watcher);
+        check(sibling.getParent() == row && sibling.getLayoutParams().height == 50,
+                "nested addition cannot write a second plan");
+        binding.onGlobalLayout();
+        binding.onPreDraw();
+        check(sibling.getLayoutParams().height == 25, "nested sibling resized formally");
+        check("short".contentEquals(label.getText()), "nested text retained");
+        check(runtime.setRules(List.of()) && "sample".contentEquals(label.getText()), "nested text restored");
     }
 
     private enum Scenario { EARLY, ONCE, REPEATED, HIDDEN, LATE, EXPIRED, CHANGED, BURST, STOPPED }

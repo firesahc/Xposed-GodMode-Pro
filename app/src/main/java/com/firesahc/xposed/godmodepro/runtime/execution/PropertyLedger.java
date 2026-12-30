@@ -103,9 +103,20 @@ public final class PropertyLedger<T> {
                 if (!Objects.equals(actual, desired)) {
                     // Record the intended value before calling host code. A custom setter may
                     // mutate the property and then throw, leaving no successful return to log.
-                    values.put(key, new Entry(baseline, request, desired, null));
+                    Entry staged = new Entry(baseline, request, desired, null);
+                    values.put(key, staged);
                     access.write(view, key, desired);
-                    if (!current.getAsBoolean()) return;
+                    if (!current.getAsBoolean()) {
+                        // A TextWatcher can add a child and end the batch while TextView converts
+                        // String to a styled buffer. Finish recording this write only, never rebind.
+                        if (key == Key.TEXT && entries.get(view) == values && values.get(key) == staged) {
+                            Object buffer = access.read(view, key);
+                            if (buffer instanceof CharSequence text && desired.toString().contentEquals(text)
+                                    && entries.get(view) == values && values.get(key) == staged)
+                                values.put(key, new Entry(baseline, request, buffer, null));
+                        }
+                        return;
+                    }
                 }
                 Object applied = access.read(view, key);
                 if (!current.getAsBoolean()) return;
