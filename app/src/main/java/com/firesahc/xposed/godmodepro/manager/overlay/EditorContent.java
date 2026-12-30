@@ -59,7 +59,8 @@ final class EditorContent {
         button.setTextColor(context.getColorStateList(primary ? R.color.tool_primary_text : R.color.tool_text));
     }
 
-    void renderWindow(Bundle state, boolean windows) {
+    void renderWindow(Bundle state, EditorPages.Recognition mode) {
+        boolean windows = mode == EditorPages.Recognition.EDIT;
         ui.windowPrev.setEnabled(state.getInt("windowIndex") > 0);
         ui.windowNext.setEnabled(state.getInt("windowIndex") + 1 < state.getInt("windowCount"));
         String kind = context.getString(switch (state.getString("windowKind", "")) {
@@ -73,29 +74,53 @@ final class EditorContent {
         String host = state.getString("host", "");
         String label = TextUtils.isEmpty(title) ? host.substring(Math.max(host.lastIndexOf('/'), host.lastIndexOf('.')) + 1) : title;
         if (label.isEmpty()) label = context.getString(R.string.window_unnamed);
-        if (!windows || state.getInt("windowCount") == 1) label = context.getString(R.string.condition_label, kind, label);
+        if (state.getInt("windowCount") == 1) label = context.getString(R.string.condition_label, kind, label);
         boolean feedback = windows && !TextUtils.isEmpty(state.getString("message"));
+        ui.windowLabel.setMaxLines(feedback ? Integer.MAX_VALUE : 2);
+        ui.windowLabel.setEllipsize(feedback ? null : TextUtils.TruncateAt.END);
         ui.windowLabel.setText(feedback ? state.getString("message") : label);
         ui.windowLabel.setTextColor(context.getColor(feedback && EditorFeedback.warning(state)
                 ? R.color.tool_warning : R.color.tool_on_surface));
-        ui.whole.setEnabled(state.getBoolean("canClose"));
-        if (windows) return;
+        boolean ready = state.getBoolean("windowReady");
+        boolean invalid = state.getBoolean("evidenceInvalid");
+        boolean canEnter = mode.canEnter(ready, invalid);
+        boolean canClose = state.getBoolean("canClose");
+        show(ui.whole, canClose);
+        ui.whole.setEnabled(canEnter && canClose);
+        ui.enterElements.setEnabled(canEnter);
+        renderRecognition(state, windows, kind, host, ready, invalid);
+    }
 
+    private void renderRecognition(Bundle state, boolean windows, String kind, String host, boolean ready, boolean invalid) {
         var recognition = ui.recognition;
-        boolean whole = state.getBoolean("whole");
-        show(recognition.heading, !whole);
-        show(recognition.kind.getRoot(), whole);
-        show(recognition.hintDivider, whole);
+        show(recognition.scopeHint, windows);
+        recognition.scopeHint.setText(invalid ? R.string.editor_evidence_invalid
+                : !state.containsKey("windowReady") ? R.string.editor_window_reload
+                : ready ? R.string.editor_window_scope : R.string.editor_window_pending);
+        recognition.scopeHint.setTextColor(context.getColor(invalid || !ready ? R.color.tool_warning : R.color.tool_secondary));
+        show(recognition.hintDivider, !windows);
         property(recognition.kind, R.string.editor_window_kind, kind, null, false);
         property(recognition.host, R.string.window_host, null, host.substring(host.lastIndexOf('/') + 1), false);
+        String owner = state.getString("owner");
+        show(recognition.owner.getRoot(), !TextUtils.isEmpty(owner));
+        property(recognition.owner, R.string.editor_window_owner, null, owner, false);
         String match = state.getString("matchedTitle");
-        show(recognition.title.getRoot(), whole || match != null);
-        property(recognition.title, R.string.editor_window_title,
-                context.getString(match == null ? R.string.editor_unused : R.string.mode_exact), match, match != null);
+        show(recognition.title.getRoot(), !"ACTIVITY".equals(state.getString("windowKind")));
+        int titleMode = match != null ? R.string.mode_exact : ready ? R.string.editor_unused : R.string.condition_unavailable;
+        property(recognition.title, R.string.editor_window_title, context.getString(titleMode), match, match != null);
         boolean pinned = state.getBoolean("evidence");
-        entry(recognition.beginEvidence, R.string.editor_evidence, pinned ? R.string.change_evidence : R.string.set_evidence,
-                pinned ? state.getString("evidenceLabel") : null, !state.getBoolean("previewing") && !state.getBoolean("browsing"), true);
-        show(recognition.clearEvidence, pinned);
+        String evidence = pinned ? state.getString("evidenceLabel") : null;
+        show(recognition.evidenceSummary.getRoot(), !windows);
+        show(recognition.beginEvidence.getRoot(), windows);
+        show(recognition.clearEvidence, windows && (pinned || invalid));
+        if (windows) {
+            entry(recognition.beginEvidence, R.string.editor_evidence,
+                    pinned || invalid ? R.string.change_evidence : R.string.set_evidence, evidence,
+                    (ready || invalid) && !state.getBoolean("previewing") && !state.getBoolean("browsing"), true);
+        } else {
+            property(recognition.evidenceSummary, R.string.editor_evidence,
+                    pinned ? null : context.getString(R.string.editor_unused), evidence, false);
+        }
     }
 
     void renderElement(Bundle state) {

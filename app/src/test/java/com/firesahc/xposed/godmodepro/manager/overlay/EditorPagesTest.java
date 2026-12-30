@@ -7,37 +7,37 @@ import static org.junit.Assert.*;
 public class EditorPagesTest {
     private final EditorPages pages = new EditorPages();
 
-    @Test public void evidenceReturnsToConditionsEvenAcrossHeartbeats() {
+    @Test public void onlyWindowPickerEditsRecognitionAndCloseOnlySummarizesIt() {
+        assertEquals(EditorPages.Recognition.EDIT, EditorPages.recognition("windows", true));
+        assertEquals(EditorPages.Recognition.SUMMARY, EditorPages.recognition("whole", true));
+        assertEquals(EditorPages.Recognition.HIDDEN, EditorPages.recognition("windows", false));
+        assertEquals(EditorPages.Recognition.HIDDEN, EditorPages.recognition("whole", false));
+        assertEquals(EditorPages.Recognition.HIDDEN, EditorPages.recognition("evidence", true));
+    }
+
+    @Test public void elementConditionsDoNotExposeWindowRecognition() {
         pages.open(CONDITIONS);
-        pages.transition("elements", "evidence", false, 96);
-        pages.transition("evidence", "evidence", false, 0);
-        pages.transition("evidence", "elements", false, 0);
+        assertEquals(EditorPages.Recognition.HIDDEN, EditorPages.recognition("elements", true));
         assertEquals(CONDITIONS, pages.panel());
-        assertEquals(96, pages.scroll());
     }
 
-    @Test public void wholeWindowEvidenceNeverOpensElementConditions() {
-        pages.transition("whole", "evidence", false, 32);
-        pages.transition("evidence", "whole", false, 0);
-        assertEquals(MAIN, pages.panel());
+    @Test public void onlyAReadyWindowWithoutInvalidEvidenceAllowsEitherAction() {
+        assertTrue(EditorPages.Recognition.EDIT.canEnter(true, false));
+        assertFalse(EditorPages.Recognition.EDIT.canEnter(false, false));
+        assertFalse(EditorPages.Recognition.EDIT.canEnter(true, true));
+        assertFalse(EditorPages.Recognition.EDIT.canEnter(false, true));
+        assertFalse(EditorPages.Recognition.SUMMARY.canEnter(true, false));
+        assertFalse(EditorPages.Recognition.HIDDEN.canEnter(true, false));
     }
 
-    @Test public void targetAndWindowLossClearLocalPanels() {
-        pages.open(DETAILS);
-        pages.transition("elements", "elements", true, 0);
-        assertEquals(MAIN, pages.panel());
+    @Test public void localTextInputRetainsScrollUntilLeavingConditions() {
         pages.open(CONDITIONS);
-        pages.transition("elements", "evidence", false, 60);
-        pages.transition("evidence", "windows", false, 0);
+        pages.rememberScroll(60);
+        assertEquals(60, pages.scroll());
+        pages.open(MAIN);
         assertEquals(MAIN, pages.panel());
         assertEquals(0, pages.scroll());
-    }
-
-    @Test public void ordinaryUpdatesKeepTheCurrentPage() {
-        pages.open(RANGE);
-        pages.transition("elements", "elements", false, 0);
-        assertEquals(RANGE, pages.panel());
-        pages.open(MAIN);
+        pages.open(CONDITIONS);
         assertEquals(0, pages.scroll());
     }
 }

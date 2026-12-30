@@ -567,7 +567,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (reconnected || whole || (!picking && "elements".equals(page) && windows)) recoverable = null;
         if (reconnected) showApp(id, null);
         if (changed) {
-            pages.transition(page, next, reconnected, ui.body.savedScroll());
+            pages.open(Panel.MAIN);
             closeInput();
             navigator.cancel();
         }
@@ -581,7 +581,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         show(ui.targets, false);
         show(ui.connection, false);
         drawPage();
-        if (changed) ui.body.restoreScroll(elements ? pages.scroll() : 0);
+        if (changed) ui.body.restoreScroll(0);
     }
 
     private void header() {
@@ -674,14 +674,14 @@ final class EditorWindow implements DisplayManager.DisplayListener,
                 ? context.getString(state.getBoolean("canSave") ? R.string.whole_hint : R.string.window_required)
                 : state.getString("message"));
         ui.wholeHint.setTextColor(context.getColor(EditorFeedback.warning(state) ? R.color.tool_warning : R.color.tool_secondary));
-        show(ui.recognition.getRoot(), whole || filters);
-        enable(ui.recognition.getRoot(), !preview && !browsing);
+        var recognition = EditorPages.recognition(page, hasWindow);
+        show(ui.recognition.getRoot(), recognition != EditorPages.Recognition.HIDDEN);
         ui.save.setText(whole ? R.string.save_window : R.string.block_element);
         ui.back.setEnabled(!browsing);
         show(ui.undo, main || windows && state.getBoolean("canUndo"));
         show(ui.preview, main);
         show(ui.save, main || whole);
-        if (windows || whole || filters) content.renderWindow(state, windows);
+        if (recognition != EditorPages.Recognition.HIDDEN) content.renderWindow(state, recognition);
         ui.confirmEvidence.setEnabled(!browsing && state.getBoolean("canConfirmEvidence"));
         boolean canInspect = main && !browsing && state.getInt("position", -1) >= 0;
         show(ui.navigator.detailArrow, canInspect);

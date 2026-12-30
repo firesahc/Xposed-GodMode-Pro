@@ -119,11 +119,18 @@ public final class EditSession implements View.OnAttachStateChangeListener {
         stale = false;
     }
 
-    public void releaseEvidence() {
+    // Keep the expected value after losing the instance until explicit replacement or clearing.
+    public boolean evidenceInvalid() { return marker != null && evidence == null; }
+
+    private void loseEvidence() {
         if (evidence != null && evidence != selected) evidence.removeOnAttachStateChangeListener(this);
         evidence = null;
-        marker = null;
         scope = null;
+    }
+
+    public void releaseEvidence() {
+        loseEvidence();
+        marker = null;
     }
 
     public void clearSelection() {
@@ -159,10 +166,27 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     }
 
     private WindowTree inspect() {
+        if (evidenceInvalid()) return null;
         WindowTree tree = observe();
-        if (tree == null) return null;
-        if (evidence != null && !RuleCapture.sameMarker(tree.snapshot(), tree.index(evidence), marker)) return null;
-        return tree;
+        if (evidence != null && (tree == null || !RuleCapture.sameMarker(tree.snapshot(), tree.index(evidence), marker)
+                || !previewing() && (!evidence.isShown() || !evidence.getGlobalVisibleRect(visible)))) {
+            loseEvidence();
+            return null;
+        }
+        return evidenceInvalid() ? null : tree;
+    }
+
+    private final android.graphics.Rect visible = new android.graphics.Rect();
+
+    /** Window editing has no element draft and does not require dismissal eligibility. */
+    public Rule.WindowSelector windowConditions() {
+        WindowTree tree = inspect();
+        return tree == null ? null : RuleCapture.window(tree.snapshot(), tree.index(evidence));
+    }
+
+    public void returnToWindow() {
+        clearSelection();
+        if (window != null) stale = false;
     }
 
     public boolean captureWindow() {
@@ -373,13 +397,14 @@ public final class EditSession implements View.OnAttachStateChangeListener {
 
     /** A layout callback may only invalidate. The binding drops its preview on the same stack. */
     WindowBinding invalidate(Predicate<View> affected) {
-        if (!(selected != null && affected.test(selected) || evidence != null && affected.test(evidence)
+        boolean lostPin = evidence != null && affected.test(evidence);
+        if (!(selected != null && affected.test(selected) || lostPin
                 || scope != null && (scope.views.stream().anyMatch(affected)
                 || scope.witnesses.stream().anyMatch(affected)))) return null;
         WindowBinding old = preview;
         preview = null;
         stale = true;
-        releaseEvidence();
+        if (lostPin) loseEvidence();
         clearSelection();
         return old;
     }
@@ -395,7 +420,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     @Override public void onViewDetachedFromWindow(View v) {
         if (v == selected || v == evidence) {
             stale = true;
-            releaseEvidence();
+            if (v == evidence) loseEvidence();
             clearSelection();
         }
     }

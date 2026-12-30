@@ -177,7 +177,9 @@ public final class ControlClient implements AutoCloseable {
                         : DiagnosticLevel.WARN, outcome);
             }
             state = send("reset");
-            state.putString("message", result.getString("message"));
+            String notice = state.getString("message", "");
+            String committed = result.getString("message", "");
+            state.putString("message", notice.isEmpty() ? committed : committed + " · " + notice);
         }
         return state;
     }

@@ -38,7 +38,6 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     private int position = -1;
     private int windowIndex;
     private int windowCount;
-    private String windowTitle;
 
     public TargetEditor(WindowRuntime runtime) {
         this.runtime = runtime;
@@ -76,6 +75,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             }
             break;
         }
+        reset();
         Bundle lost = stale("原控件已失效，请重新选择目标");
         lost.putBoolean("reselectPick", true);
         return lost;
@@ -135,7 +135,6 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             attach(windows.get(index));
             windowIndex = index;
             windowCount = windows.size();
-            windowTitle = runtime.title(session);
             if (switchWindow) return state("");
             if (lost || !("status".equals(action) || "reset".equals(action)))
                 return state("原窗口已失效，请重新选择");
@@ -146,10 +145,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if ("reset".equals(action)) {
             boolean stay = page == Page.ELEMENTS && !choosingEvidence;
             int old = position;
-            edit.clearSelection();
-            edit.releaseEvidence();
+            edit.returnToWindow();
             resetSequence();
-            if (stay) {
+            if (stay && edit.windowConditions() != null) {
                 refreshSequence();
                 return move(Math.min(Math.max(0, old), sequence.size() - 1));
             }
@@ -159,12 +157,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if ("cancelPreview".equals(action)) return state("");
         if (action.startsWith("finish:")) return seek(action, true);
         if ("back".equals(action)) {
-            edit.releaseEvidence();
-            edit.clearSelection();
-            page = Page.WINDOWS;
-            resetSequence();
-            windowTitle = runtime.title(session);
-            return state("");
+            return windowPage("");
         }
         if ("status".equals(action)) {
             if (browsing) return state("");
@@ -181,8 +174,8 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                     if (edit.options().item()) return stale("卡片已变化，请重新选择");
                     return update(cursor, edit.options());
                 }
-            } else if (!edit.previewing()) windowTitle = runtime.title(session);
-            if (page == Page.WHOLE && !choosingEvidence && edit.draft() == null) return restoreTarget();
+            }
+            if (page == Page.WHOLE && edit.draft() == null) return prepareClose();
             return state("");
         }
         if ("cancelEvidence".equals(action)) return closeEvidence(false);
@@ -194,35 +187,32 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             return closeEvidence(true);
         }
         if (choosingEvidence && !"prev".equals(action) && !"next".equals(action)) return state("请先结束证据选择");
+        if (page != Page.WINDOWS && ("beginEvidence".equals(action) || "clearEvidence".equals(action)
+                || "whole".equals(action) || "enterElements".equals(action))) return state("请先返回窗口页");
         if ("beginEvidence".equals(action)) {
-            // Only the cursor moves while choosing a marker. Keep the selected target, options,
-            // existing pin and its validity checks intact until confirmation succeeds.
-            edit.cancelPreview();
             choosingEvidence = true;
             resetCoordinates();
             refreshSequence();
-            int start = sequence.position(edit.evidence() != null ? edit.evidence() : edit.selected());
+            int start = sequence.position(edit.evidence());
             return move(Math.max(0, start));
         }
         if ("clearEvidence".equals(action)) {
-            edit.cancelPreview();
             edit.releaseEvidence();
-            return restoreTarget();
+            return state("");
         }
+        if (("whole".equals(action) || "enterElements".equals(action)) && edit.windowConditions() == null)
+            return state("窗口条件已变化，请重新确认");
         if ("whole".equals(action)) {
             if (!session.canClose()) return state("仅支持关闭独立弹窗");
             edit.clearSelection();
             resetSequence();
             page = Page.WHOLE;
-            return restoreTarget();
+            return prepareClose();
         }
         if ("enterElements".equals(action)) {
-            if (page == Page.WHOLE) edit.clearSelection();
             page = Page.ELEMENTS;
             resetSequence();
             refreshSequence();
-            position = sequence.position(edit.selected());
-            if (position >= 0) return restoreTarget();
             return move(0);
         }
         if ("prev".equals(action) || "next".equals(action)) {
@@ -301,7 +291,6 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         var next = runtime.elements(session);
         next.inheritVersion(sequence, choosingEvidence ? position : -1);
         sequence = next;
-        windowTitle = next.title();
     }
 
     private void resetCoordinates() {
@@ -317,7 +306,15 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
 
     private Bundle stale(String message) {
         report(Edit.STALE_SELECTION);
-        reset();
+        if (session == null || !session.root().isAttachedToWindow()) reset();
+        else return windowPage(message);
+        return state(message);
+    }
+
+    private Bundle windowPage(String message) {
+        edit.returnToWindow();
+        resetSequence();
+        page = Page.WINDOWS;
         return state(message);
     }
 
@@ -361,22 +358,11 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                     || !edit.pinEvidence(candidate.view(), candidate.marker()))
                 return stale("窗口证据已变化，请重新选择");
         }
-        resetSequence();
-        if (edit.selected() != null) page = Page.ELEMENTS;
-        return restoreTarget();
+        return windowPage("");
     }
 
-    private Bundle restoreTarget() {
-        if (page == Page.WHOLE) {
-            return state(!edit.captureWindow() ? "缺少可靠标题，请添加弹窗特有的识别特征" : "确认后将关闭匹配的弹窗");
-        }
-        if (page == Page.ELEMENTS && sequence == null) refreshSequence();
-        if (edit.selected() != null) {
-            position = sequence.position(edit.selected());
-            if (position < 0 || edit.stale()) return stale("原目标已失效，请重新选择");
-            return update(edit.selected(), edit.options());
-        }
-        return state("");
+    private Bundle prepareClose() {
+        return state(!edit.captureWindow() ? "缺少可靠标题，请返回窗口页添加识别特征" : "确认后将关闭匹配的弹窗");
     }
 
     private void attach(WindowSession next) {
@@ -438,6 +424,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     private Bundle state(String message) {
+        if (edit.evidenceInvalid() && page != Page.WINDOWS) return windowPage(message);
         highlight();
         var options = edit.options();
         var selection = edit.selection();
@@ -451,19 +438,24 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         out.putInt("windowIndex", windowIndex);
         out.putInt("windowCount", windowCount);
         out.putBoolean("canClose", session != null && session.canClose());
-        out.putString("windowTitle", windowTitle == null ? "" : windowTitle);
         out.putString("windowKind", session == null ? "" : session.kind().name());
         out.putString("evidenceLabel", edit.marker() == null ? "" : describe(edit.marker()));
         out.putBoolean("browsing", browsing);
         var entry = sequence == null ? null : sequence.at(position);
         out.putBoolean("canConfirmEvidence", choosingEvidence && !browsing && entry != null && entry.marker() != null);
-        Rule active = editing || whole ? edit.draft() : null;
         if (session != null && !browsing) out.putString("host", session.host());
         var rule = editing ? edit.selector() : null;
-        if (active != null || rule != null) {
-            var selector = rule == null ? active.window() : rule.window();
+        Rule.WindowSelector selector = rule == null ? null : rule.window();
+        if (session != null && !choosingEvidence && (whole || page == Page.WINDOWS)) {
+            selector = whole && edit.draft() != null ? edit.draft().window() : edit.windowConditions();
+            if (whole && edit.evidenceInvalid()) return windowPage(message);
+            out.putBoolean("windowReady", selector != null);
+            out.putBoolean("evidenceInvalid", edit.evidenceInvalid());
+            out.putString("windowTitle", selector == null || selector.title() == null ? "" : selector.title().value());
+        }
+        if (selector != null) {
+            out.putString("owner", selector.owner());
             if (selector.title() != null) out.putString("matchedTitle", selector.title().value());
-            if (whole) out.putString("windowTitle", selector.title() == null ? "" : selector.title().value());
         }
         if (sequence != null && !sequence.complete()) message = "窗口结构过大或正在变化，无法完整读取元素";
         // A rule may ignore a field or match just a substring. Always show the actual cursor node.
@@ -590,7 +582,6 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         resetSequence();
         page = Page.WINDOWS;
         windowIndex = windowCount = 0;
-        windowTitle = null;
         try {
             edit.reset();
         } finally {

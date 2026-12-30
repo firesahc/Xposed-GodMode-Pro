@@ -36,6 +36,33 @@ public class RuleCaptureTest {
         return remove(snapshot, draft);
     }
 
+    @Test public void windowSummaryMatchesSavedConditionsWithoutRequiringDismissal() {
+        for (Kind kind : Kind.values()) {
+            var page = panel(kind, "", "section", "one", "two");
+            var plain = RuleCapture.window(page, -1);
+            assertNotNull(plain);
+            assertNull(plain.title());
+            assertNull(plain.contains());
+            assertNull(RuleCapture.close(page, -1));
+            var pinned = RuleCapture.window(page, 1);
+            for (int target : new int[]{2, 3}) {
+                var rule = remove(page, RuleCapture.select(page, target, 1, null));
+                assertEquals(pinned, RuleCodec.decode(RuleCodec.encode(rule)).window());
+                assertFalse(RuleCapture.matches(rule, panel(kind, "", "other", "one", "two"), target));
+            }
+            var titled = RuleCapture.window(panel(kind, "Heading"), -1);
+            if (kind == Kind.ACTIVITY) {
+                assertNull(titled.owner());
+                assertNull(titled.title());
+            } else {
+                assertEquals("Panel", titled.owner());
+                assertEquals("Heading", titled.title().value());
+                assertNull(RuleCapture.window(panel(kind, null), -1));
+                assertEquals(pinned, RuleCapture.close(page, 1).window());
+            }
+        }
+    }
+
     @Test public void capturePreviewReloadAndUndoUseSameConditions() {
         for (Kind kind : Kind.values()) {
             var initial = panel(kind, "", "消息 1");

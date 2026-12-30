@@ -83,11 +83,6 @@ public final class WindowRuntime implements WindowRegistry.Events {
         return true;
     }
 
-    public String title(WindowSession session) {
-        WindowTree tree = inspect(session);
-        return tree != null && tree.snapshot().complete() ? tree.snapshot().title() : null;
-    }
-
     public ElementSequence<View> elements(WindowSession session) {
         long revision = session.bindingRevision();
         WindowTree tree = inspect(session);

@@ -50,7 +50,7 @@ final class RuleCapture {
         }
     }
 
-    private static WindowSelector window(WindowSnapshot snapshot, int evidence) {
+    static WindowSelector window(WindowSnapshot snapshot, int evidence) {
         if (!snapshot.complete() || snapshot.kind() == null || snapshot.host().isEmpty()) return null;
         boolean activity = snapshot.kind() == Kind.ACTIVITY;
         String heading = snapshot.title();
