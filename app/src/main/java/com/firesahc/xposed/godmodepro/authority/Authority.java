@@ -39,7 +39,7 @@ public final class Authority extends IAuthority.Stub {
     private final StoreConnection storage;
     private final DiagnosticRelay diagnostics;
     private final Map<String, Target> targets = new HashMap<>();
-    private final Map<String, Snapshot> snapshots = new HashMap<>();
+    private final SnapshotLoads<Snapshot> snapshots = new SnapshotLoads<>();
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
             r -> new Thread(r, "GodModePro-storage"));
     private final ForegroundTargets foreground = new ForegroundTargets();
@@ -100,7 +100,10 @@ public final class Authority extends IAuthority.Stub {
             record(DiagnosticCodes.Code.TARGET_REGISTER, app, null, -1);
             Snapshot current = snapshots.get(app);
             if (current != null) send(target, current);
-            else worker.execute(() -> load(app, 0, null));
+            else {
+                var job = snapshots.initial(app);
+                if (job != null) worker.execute(() -> load(job, 0));
+            }
         }
     }
 
@@ -114,26 +117,37 @@ public final class Authority extends IAuthority.Stub {
             snapshots.remove(target.app);
     }
 
-    private void load(String app, int attempt, Snapshot previous) {
-        long expected;
+    private void load(SnapshotLoads.Load job, int attempt) {
+        String app = job.app;
         synchronized (this) {
-            if (snapshots.get(app) != previous || targets.values().stream().noneMatch(t -> t.app.equals(app))) return;
-            expected = epoch;
+            if (!snapshots.current(job)) return;
         }
+        var timing = new StoreConnection.Timing();
+        Bundle data;
         try {
-            Bundle data = storage.request(app, null, null, null);
-            synchronized (this) {
-                if (epoch == expected) {
-                    publish(app, data, null);
-                    DiagnosticRuntime.emit(DiagnosticCodes.Code.SNAPSHOT_LOAD, DiagnosticLevel.INFO,
-                            DiagnosticRole.SYSTEM, app, b -> b.revision(revision).count((long) data.getStringArrayList("rules").size()));
-                }
-            }
+            data = storage.request(app, null, null, null, timing);
         } catch (Exception unavailable) {
-            if (attempt == 0) DiagnosticRuntime.failure(DiagnosticCodes.Code.STORAGE_FAILED,
-                    DiagnosticLevel.ERROR, DiagnosticRole.SYSTEM, app, "STORAGE_NOT_READY", unavailable);
-            worker.schedule(() -> load(app, attempt + 1, previous), Math.min(60, 1L << Math.min(6, attempt)), TimeUnit.SECONDS);
+            long duration = timing.phaseUs();
+            synchronized (this) {
+                if (!snapshots.current(job)) return;
+                worker.schedule(() -> load(job, attempt + 1),
+                        Math.min(60, 1L << Math.min(6, attempt)), TimeUnit.SECONDS);
+            }
+            if (attempt == 0) DiagnosticRuntime.emit(DiagnosticCodes.Code.STORAGE_FAILED,
+                    DiagnosticLevel.ERROR, DiagnosticRole.SYSTEM, app,
+                    b -> b.errorCode("STORAGE_NOT_READY").phase(timing.phase()).durationUs(duration));
+            return;
         }
+        long duration = timing.totalUs();
+        long version;
+        synchronized (this) {
+            if (!snapshots.current(job)) return;
+            publish(app, data, null);
+            version = revision;
+        }
+        long count = data.getStringArrayList("rules").size();
+        DiagnosticRuntime.emit(DiagnosticCodes.Code.SNAPSHOT_LOAD, DiagnosticLevel.INFO,
+                DiagnosticRole.SYSTEM, app, b -> b.revision(version).count(count).durationUs(duration));
     }
 
     private static void send(Target target, Snapshot snapshot) {
@@ -149,7 +163,7 @@ public final class Authority extends IAuthority.Stub {
         record(DiagnosticCodes.Code.SNAPSHOT_PUBLISHED, app, request, next.version);
         for (Target target : targets.values()) {
             if (!app.equals(target.app)) continue;
-            snapshots.put(app, next);
+            snapshots.publish(app, next);
             send(target, next);
         }
     }
@@ -280,14 +294,17 @@ public final class Authority extends IAuthority.Stub {
         requireOwner(Discovery.APP);
         if (app == null || ruleId == null) throw new IllegalArgumentException();
         // Queue behind editor commits so an older response cannot replace this reload.
+        long expected;
+        synchronized (this) { expected = epoch; }
         worker.execute(() -> {
-            Snapshot previous;
+            SnapshotLoads.Load job;
             synchronized (this) {
+                if (expected != epoch || targets.values().stream().noneMatch(t -> t.app.equals(app))) return;
                 if (active != null && active.target.app.equals(app)) active.history.forget(ruleId);
                 // Keep the last validated snapshot until storage confirms its replacement.
-                previous = snapshots.get(app);
+                job = snapshots.refresh(app);
             }
-            load(app, 0, previous);
+            load(job, 0);
         });
     }
 
@@ -331,8 +348,10 @@ public final class Authority extends IAuthority.Stub {
                     synchronized (this) {
                         if (epoch != expected) throw new SecurityException();
                         if (!stillVisible || !current(grant)) {
-                            Snapshot previous = snapshots.get(app);
-                            worker.execute(() -> load(app, 0, previous));
+                            if (targets.values().stream().anyMatch(t -> t.app.equals(app))) {
+                                var job = snapshots.refresh(app);
+                                worker.execute(() -> load(job, 0));
+                            }
                             throw new SecurityException();
                         }
                     }

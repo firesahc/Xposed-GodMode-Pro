@@ -24,6 +24,10 @@ public class DiagnosticEventContractTest {
                 .outcome("REQUESTED").build());
         DiagnosticCodes.validate(event(STORAGE_FAILED, SYSTEM).authorityId("scope")
                 .errorCode("STORAGE_NOT_READY").build());
+        for (String phase : new String[]{"BIND", "TRANSACT", "VALIDATE"})
+            DiagnosticCodes.validate(event(STORAGE_FAILED, SYSTEM).phase(phase)
+                    .durationUs(10L).errorCode("STORAGE_NOT_READY").build());
+        DiagnosticCodes.validate(event(SNAPSHOT_LOAD, SYSTEM).durationUs(10L).build());
         DiagnosticCodes.validate(event(STORAGE_FAILED, MANAGER).phase("LOAD").build());
         DiagnosticCodes.validate(event(MATCH_WINDOW, TARGET).phase("EVALUATION").windowSeq(1L)
                 .count(4L).durationUs(30L).authorityId("scope").appRef("owner").build());
@@ -32,6 +36,8 @@ public class DiagnosticEventContractTest {
         for (var invalid : new DiagnosticEvent[]{
                 event(EDIT_COMMAND, TARGET).outcome("REQUESTED").build(),
                 event(EDIT_COMMAND, MANAGER).windowSeq(1L).build(),
+                event(STORAGE_FAILED, MANAGER).phase("BIND").build(),
+                event(STORAGE_FAILED, SYSTEM).phase("LOAD").build(),
                 event(STORAGE_FAILED, MANAGER).errorCode("STORAGE_NOT_READY").build(),
                 event(COMMIT_CONFIRMED, TARGET).build(),
                 event(MATCH_WINDOW, TARGET).firstNs(3L).lastNs(1L).build(),

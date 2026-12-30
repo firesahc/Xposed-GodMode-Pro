@@ -131,7 +131,7 @@ public final class DiagnosticCodes {
         allow(LINK_LOST, TARGET).labels(ERROR_CODE, "AUTHORITY_UNAVAILABLE");
         allow(LINK_RECOVERED, SYSTEM, APP_REF);
         allow(LINK_RECOVERED, TARGET);
-        allow(SNAPSHOT_LOAD, SYSTEM, APP_REF, REVISION, COUNT);
+        allow(SNAPSHOT_LOAD, SYSTEM, APP_REF, REVISION, COUNT, DURATION_US);
         allow(SNAPSHOT_PUBLISHED, SYSTEM, APP_REF, TRACE_REF, REVISION);
         allow(SNAPSHOT_APPLIED, TARGET, REVISION, COUNT).labels(OUTCOME, "applied");
         allow(SNAPSHOT_REJECTED, TARGET, REVISION).labels(REASON, "INVALID_SNAPSHOT")
@@ -139,7 +139,8 @@ public final class DiagnosticCodes {
         for (Code code : new Code[]{STORAGE_COMMITTED, STORAGE_REPLAYED})
             allow(code, MANAGER, APP_REF, RULE_REF, TRACE_REF).labels(PHASE, "SAVE", "UNDO");
         allow(STORAGE_FAILED, MANAGER, APP_REF, RULE_REF, TRACE_REF).labels(PHASE, "SAVE", "UNDO", "LOAD");
-        allow(STORAGE_FAILED, SYSTEM, APP_REF).labels(ERROR_CODE, "STORAGE_NOT_READY");
+        allow(STORAGE_FAILED, SYSTEM, APP_REF, DURATION_US).labels(ERROR_CODE, "STORAGE_NOT_READY")
+                .labels(PHASE, "BIND", "TRANSACT", "VALIDATE");
         for (Code code : new Code[]{COMMIT_BEGIN, COMMIT_CONFIRMED, COMMIT_UNCONFIRMED})
             allow(code, SYSTEM, APP_REF, TRACE_REF);
         allow(GRANT_OPEN, SYSTEM, APP_REF);
