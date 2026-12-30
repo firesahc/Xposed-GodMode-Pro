@@ -61,23 +61,42 @@ public final class WindowEffects<T> {
         removals.clear();
     }
 
-    private void forget(Predicate<T> affected) {
+    private boolean forget(Predicate<T> affected, boolean checkCollapse) {
         revision++;
         held.removeIf(effect -> affected.test(effect.view()));
-        removals.keySet().removeIf(affected);
+        boolean owned = false;
+        var entries = removals.entrySet().iterator();
+        while (entries.hasNext()) {
+            var entry = entries.next();
+            T view = entry.getKey();
+            if (!affected.test(view)) continue;
+            Removal removal = entry.getValue();
+            if (checkCollapse && !owned && properties != null && !removal.requestedInvisible
+                    && !removal.invisible && COLLAPSE.equals(removal.fields)) {
+                owned = visibility.owns(view, false) && properties.owns(view, COLLAPSE);
+            }
+            entries.remove();
+        }
+        return owned;
     }
 
     public void invalidate(Predicate<T> affected, boolean restore) {
-        forget(affected);
+        forget(affected, false);
         visibility.invalidate(affected, restore);
         if (properties != null) properties.invalidate(affected);
     }
 
     /** Called synchronously before the host reuses or detaches this subtree. */
     public void endBinding(Predicate<T> affected) {
-        forget(affected);
+        endBinding(affected, false);
+    }
+
+    /** Signals whether a fresh check is useful. Never transfers ownership to the next binding. */
+    public boolean endBinding(Predicate<T> affected, boolean checkCollapse) {
+        boolean owned = forget(affected, checkCollapse);
         visibility.endBinding(affected);
         if (properties != null) properties.endBinding(affected);
+        return owned;
     }
 
     private static Map<Key, Object> fields(Modify m) {

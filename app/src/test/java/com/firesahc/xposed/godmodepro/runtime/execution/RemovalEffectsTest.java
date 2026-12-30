@@ -84,6 +84,37 @@ public class RemovalEffectsTest {
         return effects.applyEarly(row, rules.keySet(), plan(rules), true, () -> true);
     }
 
+    @Test public void onlyAffectedOwnedCollapseRequestsFreshCheckAndRestoresFirst() {
+        row.scrolling = true;
+        assertTrue(collapse(row, List.of("ad")));
+        assertFalse(effects.endBinding(v -> v == other, true));
+        row.check(8, 0, 0, 0f);
+        assertTrue(effects.endBinding(v -> v == row, true));
+        row.check(0, -1, -2, 1f);
+        assertFalse(effects.endBinding(v -> true, true));
+        assertTrue(early(Map.of("new", GONE, "resize", RESIZE)));
+        apply(Map.of("new", GONE, "resize", RESIZE), null);
+        row.check(8, 0, 0, 0f);
+        effects.endBinding(v -> true);
+        row.check(0, -1, -2, 1f);
+    }
+
+    @Test public void invisibleOrHostOwnedFieldsDoNotQualifyForRebind() {
+        row.scrolling = true;
+        for (Remove request : List.of(GONE, KEEP)) {
+            apply(Map.of("rule", request), null);
+            row.check(4, -1, -2, 0f);
+            assertFalse(effects.endBinding(v -> true, true));
+        }
+        assertTrue(collapse(row, List.of("ad")));
+        row.values.put(Key.ALPHA, .5f);
+        assertFalse(effects.endBinding(v -> true, true));
+        assertEquals(.5f, row.values.get(Key.ALPHA));
+        assertTrue(collapse(row, List.of("ad")));
+        row.owner = new Object();
+        assertFalse(effects.endBinding(v -> true, true));
+    }
+
     @Test public void earlyAndFullUseSameWinnersAndStableBaselines() {
         var override = new Modify(null, 77, null, 18f, "new", null);
         var rules = Map.<String, ElementOperation>of("z", override, "a", RESIZE, "b", KEEP);
