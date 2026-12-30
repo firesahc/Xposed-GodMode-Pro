@@ -2,21 +2,33 @@ package com.firesahc.xposed.godmodepro.manager.overlay;
 
 /** Local panels belong to one remote page and never change the target's selection. */
 final class EditorPages {
-    enum Panel { MAIN, CONDITIONS, RANGE, DETAILS }
+    enum Panel { MAIN, CONDITIONS, RANGE, DETAILS, WINDOW_DETAILS }
     enum Recognition {
-        HIDDEN, EDIT, SUMMARY;
+        HIDDEN, EDIT, SUMMARY, DETAILS;
 
         boolean canEnter(boolean windowReady, boolean evidenceInvalid) {
             return this == EDIT && windowReady && !evidenceInvalid;
         }
     }
     private Panel panel = Panel.MAIN;
-    private int conditionsScroll;
+    private int conditionsScroll, windowScroll;
 
     Panel panel() { return panel; }
     void open(Panel next) {
         panel = next;
         conditionsScroll = 0;
+    }
+
+    int navigate(Panel next, int scroll) {
+        int restore = panel == Panel.WINDOW_DETAILS && next == Panel.MAIN ? windowScroll : 0;
+        windowScroll = next == Panel.WINDOW_DETAILS ? scroll : 0;
+        open(next);
+        return restore;
+    }
+
+    Recognition windowMode(String page, boolean hasWindow) {
+        Recognition mode = recognition(page, hasWindow);
+        return panel == Panel.WINDOW_DETAILS && mode != Recognition.HIDDEN ? Recognition.DETAILS : mode;
     }
 
     void rememberScroll(int y) { conditionsScroll = y; }

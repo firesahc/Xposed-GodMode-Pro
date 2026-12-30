@@ -110,8 +110,9 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         ui.collapse.setOnClickListener(v -> fold(!folded));
         ui.switchTarget.setOnClickListener(v -> service.choose(null));
         ui.follow.setOnClickListener(v -> service.follow());
-        ui.windowPrev.setOnClickListener(v -> service.runCommand("windowPrev"));
-        ui.windowNext.setOnClickListener(v -> service.runCommand("windowNext"));
+        ui.recognition.windowSummary.setOnClickListener(v -> open(Panel.WINDOW_DETAILS));
+        ui.recognition.windowPrev.setOnClickListener(v -> service.runCommand("windowPrev"));
+        ui.recognition.windowNext.setOnClickListener(v -> service.runCommand("windowNext"));
         ui.whole.setOnClickListener(v -> service.runCommand("whole"));
         ui.enterElements.setOnClickListener(v -> service.runCommand("enterElements"));
         ui.back.setOnClickListener(v -> {
@@ -181,7 +182,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     }
 
     private void chooseApplication() {
-        if (!busy && !folded && "windows".equals(page)) service.choose(null);
+        if (!busy && !folded && "windows".equals(page) && pages.panel() == Panel.MAIN) service.choose(null);
     }
 
     private void fold(boolean collapse) {
@@ -215,9 +216,9 @@ final class EditorWindow implements DisplayManager.DisplayListener,
 
     private void open(Panel panel) {
         if (busy || latest == null || navigator.tracking()) return;
-        pages.open(panel);
+        int scroll = pages.navigate(panel, ui.body.savedScroll());
         drawPage();
-        ui.body.restoreScroll(0);
+        ui.body.restoreScroll(scroll);
     }
 
     private void openOperation(boolean remove) {
@@ -560,6 +561,11 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         returningFocus = false;
         boolean reconnected = !id.equals(target);
         boolean changed = !next.equals(page) || reconnected;
+        if (!changed && (windows || whole) && latest != null) {
+            boolean lostMarker = state.getBoolean("evidenceInvalid") && !latest.getBoolean("evidenceInvalid");
+            changed = latest.getLong("windowId") != state.getLong("windowId")
+                    || pages.panel() == Panel.WINDOW_DETAILS && (state.getInt("windowCount") == 0 || lostMarker);
+        }
         if (OPERATION.equals(editing) && latest != null
                 && !java.util.Objects.equals(latest.getString("selectionId"), state.getString("selectionId"))) {
             closeInput();
@@ -585,19 +591,20 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     }
 
     private void header() {
-        boolean windows = "windows".equals(page);
+        boolean windows = "windows".equals(page) && pages.panel() == Panel.MAIN;
         show(ui.back, !windows && !folded);
         show(ui.down, windows && !folded);
         int title = 0;
         if (!folded) {
             if ("evidence".equals(page)) title = R.string.editor_pick;
-            else if ("whole".equals(page)) title = R.string.whole;
+            else if ("whole".equals(page) && pages.panel() == Panel.MAIN) title = R.string.whole;
             else if (OPERATION.equals(editing)) title = operation.removing() ? R.string.remove_element : R.string.modify_element;
             else if (editing != null) title = "text".equals(editing) ? R.string.editor_text_match : R.string.editor_description_match;
             else title = switch (pages.panel()) {
                 case CONDITIONS -> R.string.conditions;
                 case RANGE -> R.string.target_range;
                 case DETAILS -> R.string.editor_details;
+                case WINDOW_DETAILS -> R.string.editor_window_details;
                 case MAIN -> 0;
             };
         }
@@ -611,11 +618,11 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     private void chrome() {
         header();
         boolean windows = "windows".equals(page);
-        boolean details = "elements".equals(page) && pages.panel() == Panel.DETAILS;
+        boolean details = pages.panel() == Panel.DETAILS || pages.panel() == Panel.WINDOW_DETAILS;
         show(ui.footer, !folded && !details && editing == null && (!windows || latest.getInt("windowCount") > 0
                 || latest.getBoolean("canUndo")));
         show(ui.status, !folded && editing == null && ("elements".equals(page) && (!details || EditorFeedback.warning(latest))
-                || windows && latest.getInt("windowCount") == 0));
+                || !details && (windows || "whole".equals(page)) && ui.status.length() > 0));
     }
 
     private void markOperation(android.widget.TextView button, int label, boolean selected) {
@@ -639,6 +646,16 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         boolean filters = elements && pages.panel() == Panel.CONDITIONS;
         boolean range = elements && pages.panel() == Panel.RANGE;
         boolean details = elements && pages.panel() == Panel.DETAILS;
+        enable(ui.actions, true);
+        enable(ui.footer, true);
+        var recognition = pages.windowMode(page, hasWindow);
+        ui.status.setMinHeight(0);
+        if (recognition != EditorPages.Recognition.HIDDEN) content.renderWindow(state, recognition);
+        else {
+            ui.status.setText(EditorFeedback.summary(state));
+            ui.status.setTextColor(context.getColor(EditorFeedback.warning(state) ? R.color.tool_warning
+                    : preview ? R.color.tool_primary : R.color.tool_secondary));
+        }
         chrome();
         ui.down.setEnabled(true);
         show(ui.actions, editing == null);
@@ -646,15 +663,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         show(ui.operationEditor.getRoot(), operationForm);
         if (operationForm) operation.setBusy(busy);
         show(ui.conditionEditor.getRoot(), editing != null && !operationForm);
-        enable(ui.actions, true);
-        enable(ui.footer, true);
-        ui.status.setMinHeight(0);
-        ui.status.setText(EditorFeedback.summary(state));
-        ui.status.setTextColor(context.getColor(EditorFeedback.warning(state) ? R.color.tool_warning
-                : preview ? R.color.tool_primary : R.color.tool_secondary));
-        show(ui.windowBar, windows && state.getInt("windowCount") > 1);
-        show(ui.windowPanel, windows && hasWindow);
-        show(ui.windowLabel, windows && hasWindow);
+        show(ui.windowPanel, windows && hasWindow && pages.panel() == Panel.MAIN);
         show(ui.navigator.getRoot(), main || evidence);
         show(ui.evidencePanel, evidence);
         show(ui.evidenceHint, evidence);
@@ -669,19 +678,12 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         show(ui.rangePanel.getRoot(), range);
         show(ui.details.getRoot(), details);
         show(ui.done, filters || range);
-        show(ui.wholeHint, whole);
-        ui.wholeHint.setText(TextUtils.isEmpty(state.getString("message"))
-                ? context.getString(state.getBoolean("canSave") ? R.string.whole_hint : R.string.window_required)
-                : state.getString("message"));
-        ui.wholeHint.setTextColor(context.getColor(EditorFeedback.warning(state) ? R.color.tool_warning : R.color.tool_secondary));
-        var recognition = EditorPages.recognition(page, hasWindow);
         show(ui.recognition.getRoot(), recognition != EditorPages.Recognition.HIDDEN);
         ui.save.setText(whole ? R.string.save_window : R.string.block_element);
         ui.back.setEnabled(!browsing);
         show(ui.undo, main || windows && state.getBoolean("canUndo"));
         show(ui.preview, main);
         show(ui.save, main || whole);
-        if (recognition != EditorPages.Recognition.HIDDEN) content.renderWindow(state, recognition);
         ui.confirmEvidence.setEnabled(!browsing && state.getBoolean("canConfirmEvidence"));
         boolean canInspect = main && !browsing && state.getInt("position", -1) >= 0;
         show(ui.navigator.detailArrow, canInspect);

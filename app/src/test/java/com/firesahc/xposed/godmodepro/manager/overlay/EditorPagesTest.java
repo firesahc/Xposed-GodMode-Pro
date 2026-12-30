@@ -15,6 +15,20 @@ public class EditorPagesTest {
         assertEquals(EditorPages.Recognition.HIDDEN, EditorPages.recognition("evidence", true));
     }
 
+    @Test public void windowDetailsAreReadOnlyAndReturnToEachOriginAtItsScrollPosition() {
+        for (String page : new String[]{"windows", "whole"}) {
+            var origin = pages.windowMode(page, true);
+            assertEquals(0, pages.navigate(WINDOW_DETAILS, 73));
+            assertEquals(EditorPages.Recognition.DETAILS, pages.windowMode(page, true));
+            assertFalse(pages.windowMode(page, true).canEnter(true, false));
+            assertEquals(EditorPages.Recognition.HIDDEN, pages.windowMode(page, false));
+            assertEquals(73, pages.navigate(MAIN, 140));
+            assertEquals(origin, pages.windowMode(page, true));
+            assertEquals(0, pages.navigate(DETAILS, 120));
+            assertEquals(0, pages.navigate(MAIN, 40));
+        }
+    }
+
     @Test public void elementConditionsDoNotExposeWindowRecognition() {
         pages.open(CONDITIONS);
         assertEquals(EditorPages.Recognition.HIDDEN, EditorPages.recognition("elements", true));

@@ -9,6 +9,7 @@ import android.view.View;
 import com.firesahc.xposed.godmodepro.R;
 import com.firesahc.xposed.godmodepro.databinding.EditorOperationBinding;
 import com.firesahc.xposed.godmodepro.databinding.EditorRangeBinding;
+import com.firesahc.xposed.godmodepro.databinding.EditorToolbarBinding;
 import com.firesahc.xposed.godmodepro.ipc.OperationCommand;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 
@@ -22,6 +23,7 @@ public final class EditorOperationSmoke {
     public static void verify(Context context, String png) {
         var inflater = LayoutInflater.from(new ContextThemeWrapper(context, R.style.Theme_GodModePro_Editor));
         verifyScope(inflater);
+        verifyWindowPages(inflater);
         var ui = EditorOperationBinding.inflate(inflater);
         var commands = new ArrayList<String>();
         var form = new EditorOperation(ui, commands::add, () -> commands.add("pick"));
@@ -136,6 +138,47 @@ public final class EditorOperationSmoke {
         check(ui.feedElement.isChecked() && !ui.feedElement.isEnabled() && !ui.matchUnique.isEnabled());
         check(ui.cardWarning.getVisibility() == View.GONE);
         check(EditorFeedback.summary(state).equals("预览中 · 已隐藏 2 个元素 · 跳过 1 张歧义卡片"));
+    }
+
+    private static void verifyWindowPages(LayoutInflater inflater) {
+        var toolbar = EditorToolbarBinding.inflate(inflater);
+        var content = new EditorContent(toolbar);
+        var pane = toolbar.recognition;
+        var state = new Bundle();
+        state.putString("windowKind", "POPUP");
+        state.putString("owner", "android.widget.PopupWindow");
+        state.putString("host", "example.app/example.app.MainActivity");
+        state.putInt("windowCount", 2);
+        state.putBoolean("canClose", true);
+        state.putBoolean("windowReady", true);
+        state.putString("matchedTitle", "更新应用");
+        state.putString("titleState", "EXACT");
+        state.putBoolean("evidence", true);
+        state.putString("evidenceClass", "android.widget.TextView");
+        state.putString("evidenceResource", "example.app:id/tab");
+        state.putString("evidenceText", "推荐");
+        state.putString("message", "规则已保存");
+        content.renderWindow(state, EditorPages.Recognition.EDIT);
+        check(pane.windowBar.getVisibility() == View.VISIBLE && !pane.windowPrev.isEnabled() && pane.windowNext.isEnabled());
+        check("PopupWindow".contentEquals(pane.windowName.getText()) && "更新应用".contentEquals(pane.windowCaption.getText()));
+        check("规则已保存".contentEquals(toolbar.status.getText()));
+        check("TextView · tab\n推荐".contentEquals(pane.beginEvidence.propertyValue.getText()));
+        check(pane.windowConditions.getVisibility() == View.GONE && pane.clearEvidence.getVisibility() == View.VISIBLE);
+        content.renderWindow(state, EditorPages.Recognition.DETAILS);
+        check(pane.windowSummary.getVisibility() == View.GONE && pane.windowBar.getVisibility() == View.GONE);
+        check("example.app.MainActivity".contentEquals(pane.host.propertyValue.getText()));
+        check("example.app:id/tab".contentEquals(pane.markerResource.propertyValue.getText()));
+        check(pane.markerDescription.getRoot().getVisibility() == View.GONE);
+        content.renderWindow(state, EditorPages.Recognition.SUMMARY);
+        check(pane.beginEvidence.getRoot().getVisibility() == View.GONE && pane.clearEvidence.getVisibility() == View.GONE);
+        check(pane.windowConditions.getVisibility() == View.VISIBLE && pane.markerDetails.getVisibility() == View.GONE);
+        state.putInt("windowCount", 1);
+        state.putBoolean("evidenceInvalid", true);
+        state.putBoolean("windowReady", false);
+        content.renderWindow(state, EditorPages.Recognition.EDIT);
+        check(!toolbar.whole.isEnabled() && !toolbar.enterElements.isEnabled());
+        check(pane.windowBar.getVisibility() == View.GONE && pane.beginEvidence.getRoot().isEnabled());
+        check(toolbar.status.getText().toString().startsWith("规则已保存"));
     }
 
     private static void check(boolean ok) {

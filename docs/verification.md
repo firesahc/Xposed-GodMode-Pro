@@ -1,5 +1,11 @@
 # GodMode Pro 验证记录
 
+## 窗口摘要、详情和屏蔽确认（2026-12-30）
+
+本地 Gradle 执行管理端 testDebugUnitTest、lintDebug、assembleDebug、assembleRelease 和 assembleDebugAndroidTest。44 套件 253 项 JVM 测试通过，无失败或跳过。lint 0 错误、14 警告。导航测试覆盖两种详情入口、只读模式与返回滚动位置，窗口观察测试区分标题匹配、未采用、等待与不可读取。
+
+ADB 未列出真机，AndroidTest 仅编译。待在设备检查两行摘要、单窗口隐藏切换栏、多窗口切换、详情返回、特征失效、长文本及字体和主题变化。未执行模拟器或托管 CI。下方旧版真机记录不覆盖此次布局。
+
 ## 两级编辑、窗口判定复用与管理端分组（2026-12-30）
 
 基线 `d568e65e` 和集成工作区在调整组标题前均通过 `python -B scripts/verify.py`。代码提交 `fe1b0feb`、`14d2d940`、`d88bdfac` 集成后用 Gradle 复核。JVM 44 套件 251 项全部通过，无跳过。管理端 lint 0 错误、14 警告。Debug、未签名 Release 和 Debug AndroidTest 均构建成功，Debug 版本码 680。

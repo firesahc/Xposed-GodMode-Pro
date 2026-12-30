@@ -23,13 +23,6 @@
         <LinearLayout style="@style/ToolStack">
             <LinearLayout android:id="@+id/targets" style="@style/ToolStack"/>
             <LinearLayout android:id="@+id/actions" style="@style/ToolStack" android:visibility="gone">
-                <LinearLayout style="@style/ToolRow" android:id="@+id/windowBar">
-                    <ImageButton style="@style/ToolIcon" android:id="@+id/windowPrev" android:src="@drawable/ic_tool_prev" android:contentDescription="@string/previous_window"/>
-                    <TextView style="@style/ToolCounter" android:id="@+id/windowPosition" android:lines="1" android:ellipsize="end"/>
-                    <ImageButton style="@style/ToolIcon" android:id="@+id/windowNext" android:src="@drawable/ic_tool_next" android:contentDescription="@string/next_window"/>
-                </LinearLayout>
-                <TextView style="@style/ToolNote" android:id="@+id/windowLabel" android:gravity="center"
-                    android:accessibilityLiveRegion="polite"/>
                 <include android:id="@+id/recognition" layout="@layout/editor_recognition"/>
                 <include android:id="@+id/navigator" layout="@layout/editor_navigator"/>
                 <TextView style="@style/ToolFeedback" android:id="@+id/evidenceHint" android:text="@string/choose_evidence"/>
@@ -50,7 +43,6 @@
                 <include android:id="@+id/filters" layout="@layout/editor_filters"/>
                 <include android:id="@+id/rangePanel" layout="@layout/editor_range"/>
                 <include android:id="@+id/details" layout="@layout/editor_details"/>
-                <TextView android:id="@+id/wholeHint" style="@style/ToolNote" android:text="@string/whole_hint"/>
             </LinearLayout>
             <include android:id="@+id/operationEditor" layout="@layout/editor_operation"/>
             <include android:id="@+id/conditionEditor" layout="@layout/editor_input"/>
