@@ -8,6 +8,7 @@ import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.rule.RuleCodec;
 import com.firesahc.xposed.godmodepro.runtime.matching.ReferenceMatcher;
+import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -178,10 +179,27 @@ public final class EditSession implements View.OnAttachStateChangeListener {
 
     private final android.graphics.Rect visible = new android.graphics.Rect();
 
+    public enum TitleState { UNUSED, EXACT, PENDING, UNAVAILABLE }
+
+    /** Render only the conditions from this observation, even when the title prevents capture. */
+    public record WindowInfo(Rule.WindowSelector selector, String owner, TitleState titleState) {
+        public static WindowInfo from(Rule.WindowSelector selector) {
+            return new WindowInfo(selector, selector.owner(), selector.title() == null ? TitleState.UNUSED : TitleState.EXACT);
+        }
+
+        static WindowInfo observe(WindowSnapshot snapshot, int evidence) {
+            if (snapshot == null || !snapshot.complete() || snapshot.kind() == null || snapshot.host().isEmpty())
+                return new WindowInfo(null, null, TitleState.UNAVAILABLE);
+            var selector = RuleCapture.window(snapshot, evidence);
+            // A known empty title yields a selector. An unreadable or placeholder title does not.
+            return selector != null ? from(selector) : new WindowInfo(null, snapshot.owner(), TitleState.PENDING);
+        }
+    }
+
     /** Window editing has no element draft and does not require dismissal eligibility. */
-    public Rule.WindowSelector windowConditions() {
+    public WindowInfo windowInfo() {
         WindowTree tree = inspect();
-        return tree == null ? null : RuleCapture.window(tree.snapshot(), tree.index(evidence));
+        return tree == null ? WindowInfo.observe(null, -1) : WindowInfo.observe(tree.snapshot(), tree.index(evidence));
     }
 
     public void returnToWindow() {

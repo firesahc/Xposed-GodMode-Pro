@@ -147,7 +147,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             int old = position;
             edit.returnToWindow();
             resetSequence();
-            if (stay && edit.windowConditions() != null) {
+            if (stay && edit.windowInfo().selector() != null) {
                 refreshSequence();
                 return move(Math.min(Math.max(0, old), sequence.size() - 1));
             }
@@ -200,7 +200,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             edit.releaseEvidence();
             return state("");
         }
-        if (("whole".equals(action) || "enterElements".equals(action)) && edit.windowConditions() == null)
+        if (("whole".equals(action) || "enterElements".equals(action)) && edit.windowInfo().selector() == null)
             return state("窗口条件已变化，请重新确认");
         if ("whole".equals(action)) {
             if (!session.canClose()) return state("仅支持关闭独立弹窗");
@@ -436,6 +436,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         out.putInt("position", position);
         out.putInt("total", sequence == null ? 0 : sequence.size());
         out.putInt("windowIndex", windowIndex);
+        out.putLong("windowId", session == null ? 0L : session.id());
         out.putInt("windowCount", windowCount);
         out.putBoolean("canClose", session != null && session.canClose());
         out.putString("windowKind", session == null ? "" : session.kind().name());
@@ -447,16 +448,19 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         var rule = editing ? edit.selector() : null;
         Rule.WindowSelector selector = rule == null ? null : rule.window();
         if (session != null && !choosingEvidence && (whole || page == Page.WINDOWS)) {
-            selector = whole && edit.draft() != null ? edit.draft().window() : edit.windowConditions();
+            var info = whole && edit.draft() != null ? EditSession.WindowInfo.from(edit.draft().window()) : edit.windowInfo();
             if (whole && edit.evidenceInvalid()) return windowPage(message);
+            selector = info.selector();
+            out.putString("titleState", info.titleState().name());
+            out.putString("owner", info.owner());
+            if (edit.evidence() != null) putEvidence(out, edit.marker());
             out.putBoolean("windowReady", selector != null);
             out.putBoolean("evidenceInvalid", edit.evidenceInvalid());
             out.putString("windowTitle", selector == null || selector.title() == null ? "" : selector.title().value());
-        }
-        if (selector != null) {
+        } else if (selector != null) {
             out.putString("owner", selector.owner());
-            if (selector.title() != null) out.putString("matchedTitle", selector.title().value());
         }
+        if (selector != null && selector.title() != null) out.putString("matchedTitle", selector.title().value());
         if (sequence != null && !sequence.complete()) message = "窗口结构过大或正在变化，无法完整读取元素";
         // A rule may ignore a field or match just a substring. Always show the actual cursor node.
         ElementInfo observed = ElementInfo.from(entry == null ? null : entry.node());
@@ -534,6 +538,13 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if (item.rootClass() != null) details += "\n项根 · " + item.rootClass();
         if (item.viewType() != null) details += " · 类型 " + item.viewType();
         return details;
+    }
+
+    private static void putEvidence(Bundle out, Rule.ElementSelector marker) {
+        if (marker.viewClass() != null) out.putString("evidenceClass", marker.viewClass());
+        if (marker.resource() != null) out.putString("evidenceResource", marker.resource());
+        if (marker.text() != null) out.putString("evidenceText", marker.text().value());
+        if (marker.description() != null) out.putString("evidenceDescription", marker.description().value());
     }
 
     private static String describe(Rule.ElementSelector marker) {

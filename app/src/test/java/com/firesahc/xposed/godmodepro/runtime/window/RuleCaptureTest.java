@@ -36,6 +36,30 @@ public class RuleCaptureTest {
         return remove(snapshot, draft);
     }
 
+    @Test public void windowInfoDistinguishesAbsentPendingAndUnavailableTitles() {
+        assertEquals(EditSession.TitleState.UNAVAILABLE, EditSession.WindowInfo.observe(null, -1).titleState());
+        var incomplete = new WindowSnapshot(PKG, Kind.DIALOG, PKG + "/.Main", "Panel", "", "", List.of(), false);
+        assertEquals(EditSession.TitleState.UNAVAILABLE, EditSession.WindowInfo.observe(incomplete, -1).titleState());
+        for (Kind kind : new Kind[]{Kind.DIALOG, Kind.POPUP}) {
+            for (String title : new String[]{null, "加载中…"}) {
+                var pending = EditSession.WindowInfo.observe(panel(kind, title), -1);
+                assertNull(pending.selector());
+                assertEquals("Panel", pending.owner());
+                assertEquals(EditSession.TitleState.PENDING, pending.titleState());
+            }
+            var empty = EditSession.WindowInfo.observe(panel(kind, ""), -1);
+            assertNotNull(empty.selector());
+            assertEquals(EditSession.TitleState.UNUSED, empty.titleState());
+            var exact = EditSession.WindowInfo.observe(panel(kind, "Heading"), -1);
+            assertEquals(EditSession.TitleState.EXACT, exact.titleState());
+            assertEquals("Heading", exact.selector().title().value());
+            assertEquals(exact, EditSession.WindowInfo.from(exact.selector()));
+        }
+        var page = EditSession.WindowInfo.observe(panel(Kind.ACTIVITY, "Heading"), -1);
+        assertEquals(EditSession.TitleState.UNUSED, page.titleState());
+        assertNull(page.owner());
+    }
+
     @Test public void windowSummaryMatchesSavedConditionsWithoutRequiringDismissal() {
         for (Kind kind : Kind.values()) {
             var page = panel(kind, "", "section", "one", "two");

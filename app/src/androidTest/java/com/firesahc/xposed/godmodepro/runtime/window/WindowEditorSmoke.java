@@ -23,6 +23,7 @@ final class WindowEditorSmoke {
         var column = new LinearLayout(activity);
         column.setOrientation(LinearLayout.VERTICAL);
         var marker = label(column, android.R.id.text1, "Section X");
+        marker.setContentDescription("Section description");
         label(column, android.R.id.button1, "First target");
         label(column, android.R.id.button2, "Second target");
         content.addView(column, 300, 240);
@@ -32,7 +33,14 @@ final class WindowEditorSmoke {
             column.layout(0, 0, 300, 240);
             var initial = editor.command("status");
             check(initial.getBoolean("windowReady") && !initial.getBoolean("canClose"), "activity");
+            check("UNUSED".equals(initial.getString("titleState")) && initial.getLong("windowId") != 0, "window identity");
             pin(editor, "Section X");
+            var pinned = editor.command("status");
+            check(pinned.getLong("windowId") == initial.getLong("windowId")
+                    && TextView.class.getName().equals(pinned.getString("evidenceClass"))
+                    && marker.getResources().getResourceName(marker.getId()).equals(pinned.getString("evidenceResource"))
+                    && "Section X".equals(pinned.getString("evidenceText"))
+                    && "Section description".equals(pinned.getString("evidenceDescription")), "window details");
             editor.command("beginEvidence");
             check(editor.command("cancelEvidence").getBoolean("evidence"), "cancel retains pin");
             var first = capture(editor, editor.command("enterElements"), "First target");
@@ -42,10 +50,12 @@ final class WindowEditorSmoke {
             check("Section X".equals(second.window().contains().text().value()), "encoded pin");
             check(editor.command("back").getBoolean("evidence"), "back retains pin");
             pin(editor, "First target");
+            check(!editor.command("status").containsKey("evidenceDescription"), "absent description");
             var replacement = capture(editor, editor.command("enterElements"), "First target");
             check(!first.window().equals(replacement.window()), "replace pin and select same view");
             column.removeViewAt(1);
-            check(editor.command("reset").getBoolean("evidenceInvalid"), "lost pin");
+            var lost = editor.command("reset");
+            check(lost.getBoolean("evidenceInvalid") && !lost.containsKey("evidenceClass"), "lost pin");
             check("windows".equals(editor.command("enterElements").getString("page")), "block widening");
             pin(editor, "Section X");
             marker.setText("Changed");
