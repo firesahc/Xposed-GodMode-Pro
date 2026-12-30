@@ -68,7 +68,9 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private RuleIndex rules;
     private boolean evaluating, nestedAddition;
     private static final int SCANS_PER_PHASE = 8;
-    private int earlyScans, rechecks;
+    // Reserve most scans for collapsing rows when layout edits share the same scope.
+    private static final int MIXED_LAYOUT_SCANS = 2;
+    private int earlyScans, layoutScans, rechecks;
     private record Ticket(RuleIndex index, long revision, List<String> ids, List<View> parents) {
         boolean sameParents(View view) {
             for (View parent : parents) {
@@ -114,23 +116,34 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         long revision = session.bindingRevision();
         evaluating = true;
         try {
-            var anchors = index.collapseAnchors(session.ruleKind(), session.host());
-            if (anchors.isEmpty() || earlyScans >= SCANS_PER_PHASE || !EarlyRemoval.candidate(child, anchors)
-                    || !current(index, revision)) return;
+            if (earlyScans >= SCANS_PER_PHASE) return;
+            var collapse = index.collapseAnchors(session.ruleKind(), session.host());
+            var layout = index.layoutAnchors(session.ruleKind(), session.host());
+            boolean allowLayout = collapse.isEmpty() || layoutScans < MIXED_LAYOUT_SCANS;
+            var candidate = EarlyElements.candidate(child, collapse, allowLayout ? layout : List.of());
+            if (candidate == EarlyElements.Candidate.NONE || !current(index, revision)) return;
+            if (candidate == EarlyElements.Candidate.LAYOUT) layoutScans++;
             dirty = true;
             earlyScans++;
             WindowTree tree = inspect(index.hasItems());
             if (tree == null || !tree.snapshot().complete() || !current(index, revision)) return;
             var plan = index.evaluate(tree.snapshot(), null);
             if (plan.closeMatched()) return;
-            var targets = EarlyRemoval.targets(child, tree, plan);
-            for (var entry : targets.entrySet()) {
-                View target = entry.getKey();
+            var targets = EarlyElements.targets(child, tree, plan);
+            Set<View> collapsed = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (var entry : targets) {
+                View target = entry.view();
                 if (!current(index, revision)) return;
-                if (EarlyRemoval.outermost(target, child, targets)
-                        && target.isAttachedToWindow() && target.getRootView() == session.root()
-                        && effects.applyEarly(target, entry.getValue(), plan, false, () -> current(index, revision)) && current(index, revision))
-                    remember(target, index, revision, entry.getValue());
+                if (!EarlyElements.within(target, child, collapsed)) continue;
+                var parent = target.getParent();
+                boolean success = effects.applyEarly(target, entry.ids(), plan, false,
+                        () -> current(index, revision) && target.isAttachedToWindow()
+                                && target.getRootView() == session.root() && target.getParent() == parent
+                                && EarlyElements.within(target, child, collapsed));
+                if (success && current(index, revision)) {
+                    collapsed.add(target);
+                    remember(target, index, revision, entry.collapses());
+                }
             }
         } catch (RuntimeException unavailable) {
             diagnostics.failure(WindowDiagnostics.Failure.EVALUATION_FAILED);
@@ -245,12 +258,15 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             var plan = ticket.index.evaluate(tree.snapshot(), null);
             if (plan.closeMatched()) return;
             int position = tree.index(view);
-            var ids = new ArrayList<String>();
-            for (String id : ticket.ids)
-                if (plan.targets().getOrDefault(id, List.of()).contains(position)) ids.add(id);
-            if (!ids.isEmpty() && current(ticket.index, ticket.revision) && ticket.sameParents(view)
-                    && view.getVisibility() == View.VISIBLE) effects.applyEarly(view, ids, plan, false,
-                            () -> current(ticket.index, ticket.revision) && ticket.sameParents(view));
+            if (position < 0 || view.getVisibility() != View.VISIBLE) return;
+            var target = new EarlyElements.Target(view);
+            plan.targets().forEach((id, positions) -> {
+                if (positions.contains(position)) target.add(id, plan.operations().get(id));
+            });
+            if (Collections.disjoint(target.collapses(), ticket.ids)) return;
+            effects.applyEarly(view, target.ids(), plan, false,
+                    () -> current(ticket.index, ticket.revision) && ticket.sameParents(view)
+                            && view.isAttachedToWindow() && view.getRootView() == session.root());
         } catch (RuntimeException unavailable) {
             diagnostics.failure(WindowDiagnostics.Failure.EVALUATION_FAILED);
         } finally {
@@ -336,7 +352,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
 
     @Override public boolean onPreDraw() {
         expireTickets();
-        earlyScans = rechecks = 0;
+        earlyScans = layoutScans = rechecks = 0;
         if (closing) return false;
         long now = SystemClock.uptimeMillis();
         if (dirty || now >= nextScan) return !evaluate(false);

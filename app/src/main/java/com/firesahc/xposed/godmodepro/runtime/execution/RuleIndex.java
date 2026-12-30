@@ -24,6 +24,7 @@ public final class RuleIndex {
     private final Map<Scope, int[]> shared = new HashMap<>();
     private record Evidence(Status window, ReferenceMatcher.Summary summary) {}
     private final Map<Scope, List<Rule.ElementSelector>> anchors = new HashMap<>();
+    private final Map<Scope, List<Rule.ElementSelector>> layoutAnchors = new HashMap<>();
     private final boolean hasItems;
     private final boolean requiresBindingObservation;
 
@@ -35,13 +36,21 @@ public final class RuleIndex {
                 items |= element.item() != null;
                 if (element.operation() instanceof Rule.Remove remove && !remove.invisible())
                     anchors.computeIfAbsent(key, ignored -> new ArrayList<>()).add(element.element());
+                else if (layoutChange(element.operation())) {
+                    var anchor = element.element();
+                    if (anchor.viewClass() != null || anchor.resource() != null || anchor.parentClass() != null) {
+                        var list = layoutAnchors.computeIfAbsent(key, ignored -> new ArrayList<>());
+                        if (!list.contains(anchor)) list.add(anchor);
+                    }
+                }
             }
             candidates.computeIfAbsent(key, ignored -> new ArrayList<>()).add(rule);
         }
         hasItems = items;
         candidates.forEach(this::indexRepeatedSelectors);
         anchors.replaceAll((key, list) -> Collections.unmodifiableList(list));
-        requiresBindingObservation = items || hasCollapseRules();
+        layoutAnchors.replaceAll((key, list) -> Collections.unmodifiableList(list));
+        requiresBindingObservation = items || hasEarlyCandidates();
     }
 
     /** Preserve rule order for diagnostics. Only repeated selectors need snapshot-local slots. */
@@ -58,6 +67,17 @@ public final class RuleIndex {
 
     public boolean hasCollapseRules() { return !anchors.isEmpty(); }
 
+    public static boolean layoutChange(Rule.ElementOperation op) {
+        return op instanceof Rule.Modify m && (m.width() != null || m.height() != null
+                || m.textSize() != null);
+    }
+
+    public boolean hasEarlyCandidates() { return hasCollapseRules() || !layoutAnchors.isEmpty(); }
+
+    public List<Rule.ElementSelector> layoutAnchors(Rule.Kind kind, String host) {
+        return layoutAnchors.getOrDefault(new Scope(kind, host), List.of());
+    }
+
     /** Necessary conditions only. Item-root rules also need their anchor in the new subtree. */
     public List<Rule.ElementSelector> collapseAnchors(Rule.Kind kind, String host) {
         return anchors.getOrDefault(new Scope(kind, host), List.of());
@@ -65,7 +85,7 @@ public final class RuleIndex {
 
     public boolean hasItems() { return hasItems; }
 
-    /** Unique selectors can collapse a recycled row without requiring any feed metadata. */
+    /** Unique selectors can affect a recycled row without requiring any feed metadata. */
     public boolean requiresBindingObservation() { return requiresBindingObservation; }
 
     public boolean watches(Rule.Kind kind, String host) {

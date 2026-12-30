@@ -109,6 +109,7 @@ public class RuleIndexTest {
         ElementRule modify = new ElementRule(id(), PKG, collapse.selector(),
                 new Modify(null, null, 0.5f, null, null, null));
         RuleIndex other = new RuleIndex(PKG, List.of(RuleCodec.encode(keep), RuleCodec.encode(modify)));
+        assertFalse(other.hasEarlyCandidates());
         assertFalse(other.requiresBindingObservation());
         assertFalse(new RuleIndex(PKG, List.of()).requiresBindingObservation());
 
@@ -122,6 +123,36 @@ public class RuleIndexTest {
         var root = new RuleIndex(PKG, List.of(RuleCodec.encode(feed.withOperation(new Remove(false)))));
         assertEquals(List.of(LEFT), root.collapseAnchors(Kind.ACTIVITY, HOST));
         assertTrue(cards.requiresBindingObservation());
+    }
+
+    @Test public void layoutAnchorsTriggerObservationOncePerFilterAndOnlyInTheirScope() {
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        var rule = hide(window);
+        var rows = new ArrayList<String>();
+        for (var operation : List.of(new Modify(0, null, null, null, null, null),
+                new Modify(null, 0, null, null, null, null),
+                new Modify(null, null, null, 12f, null, null))) {
+            assertTrue(RuleIndex.layoutChange(operation));
+            var encoded = RuleCodec.encode(new ElementRule(id(), PKG, rule.selector(), operation));
+            rows.add(encoded);
+            var index = new RuleIndex(PKG, List.of(encoded));
+            assertFalse(index.hasItems());
+            assertFalse(index.hasCollapseRules());
+            assertTrue(index.hasEarlyCandidates());
+            assertTrue(index.requiresBindingObservation());
+        }
+        rows.add(RuleCodec.encode(rule));
+        var mixed = new RuleIndex(PKG, rows);
+        assertEquals(List.of(LEFT), mixed.collapseAnchors(Kind.ACTIVITY, HOST));
+        assertEquals(List.of(LEFT), mixed.layoutAnchors(Kind.ACTIVITY, HOST));
+        assertTrue(mixed.layoutAnchors(Kind.DIALOG, HOST).isEmpty());
+        assertTrue(mixed.layoutAnchors(Kind.ACTIVITY, HOST + "2").isEmpty());
+        var weak = new ElementSelector(null, null, UPDATE, null, null, null);
+        var weakRule = new ElementRule(id(), PKG, window, null, weak, Target.ELEMENT)
+                .withOperation(new Modify(24, null, null, null, null, null));
+        var formal = new RuleIndex(PKG, List.of(RuleCodec.encode(weakRule)));
+        assertFalse(formal.hasEarlyCandidates());
+        assertTrue(formal.watches(Kind.ACTIVITY, HOST));
     }
 
     @Test public void detailPreservesPlanAndSeparatesWindowFromElementEvidence() {

@@ -94,6 +94,7 @@ public final class ElementEffectsSmoke {
         }
         try {
             var attached = new FutureTask<Void>(() -> {
+                verifyModifications(activity, runtime, icon);
                 for (Scenario scenario : Scenario.values()) verifyWindow(activity, runtime, scenario);
                 return null;
             });
@@ -102,6 +103,193 @@ public final class ElementEffectsSmoke {
         } finally {
             instrumentation.runOnMainSync(() -> { runtime.stop(); activity.finish(); });
         }
+    }
+
+    private static String rule(Activity activity, View view, ElementOperation operation) {
+        var window = new Rule.WindowSelector(Rule.Kind.ACTIVITY, activity.getComponentName().flattenToString(),
+                null, null, null, null);
+        var text = view instanceof TextView label
+                ? new Rule.TextCondition(Rule.Mode.EXACT, label.getText().toString()) : null;
+        var selector = new Rule.ElementSelector(view.getClass().getName(),
+                view.getResources().getResourceName(view.getId()), text, null, null, null);
+        return RuleCodec.encode(new Rule.ElementRule(UUID.randomUUID().toString(), activity.getPackageName(),
+                window, null, selector, Rule.Target.ELEMENT).withOperation(operation));
+    }
+
+    private static void verifyModifications(Activity activity, WindowRuntime runtime, String icon) {
+        var scroll = new ScrollView(activity);
+        var column = new LinearLayout(activity);
+        column.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(column);
+        var next = new View(activity);
+        column.addView(next, 200, 400);
+        var row = new LinearLayout(activity);
+        row.setId(android.R.id.widget_frame);
+        var label = new TextView(activity);
+        label.setId(android.R.id.button3);
+        label.setText("sample");
+        label.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f);
+        label.setClickable(true);
+        row.addView(label, 160, 60);
+        var resize = rule(activity, label, new Modify(100, 44, null, null, null, null));
+        var font = rule(activity, label, new Modify(null, null, null, 19f, null, null));
+        var alpha = rule(activity, label, new Modify(null, null, 0.25f, null, null, null));
+        var keep = rule(activity, label, new Remove(true));
+        var height = rule(activity, row, new Modify(null, 90, null, null, null, null));
+        float px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 19f,
+                label.getResources().getDisplayMetrics());
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        content.addView(scroll, 200, 200);
+        try {
+            var session = runtime.windows().stream().filter(s -> s.root() == scroll.getRootView())
+                    .findFirst().orElseThrow();
+            WindowBinding binding = runtime.binding(session);
+            check(runtime.setRules(List.of(height, resize, font, alpha))
+                    && runtime.requiresEarlyObservation(), "layout rules activate additions");
+            column.addView(row, 0, new LinearLayout.LayoutParams(200, 120));
+            runtime.viewAdded(row);
+            for (int pass = 0; pass < 2; pass++) {
+                layout(scroll);
+                check(next.getTop() == 90 && label.getWidth() == 100 && label.getHeight() == 44
+                        && Math.abs(label.getTextSize() - px) < 0.01f && label.getAlpha() == 0.25f,
+                        "parent, child and shared selector pass " + pass);
+                binding.onGlobalLayout();
+                binding.onPreDraw();
+            }
+            check(runtime.setRules(List.of()), "clear combined rules");
+            layout(scroll);
+            check(next.getTop() == 120 && label.getWidth() == 160 && label.getHeight() == 60
+                    && label.getTextSize() == 14f && label.getAlpha() == 1f, "combined restoration");
+
+            row.removeView(label);
+            check(runtime.setRules(List.of(resize, keep)), "keep with resize");
+            row.addView(label);
+            runtime.viewAdded(label);
+            layout(scroll);
+            check(label.getVisibility() == View.INVISIBLE && !label.isClickable()
+                    && label.getWidth() == 100 && label.getHeight() == 44, "invisible retains modified size");
+            binding.onGlobalLayout();
+            binding.onPreDraw();
+            check(label.getVisibility() == View.INVISIBLE && label.getLayoutParams().height == 44,
+                    "keep with resize confirmed");
+            check(runtime.setRules(List.of()) && label.getVisibility() == View.VISIBLE
+                    && label.isClickable() && label.getLayoutParams().height == 60, "keep restored");
+
+            row.removeView(label);
+            check(runtime.setRules(List.of(alpha, keep)) && !runtime.requiresEarlyObservation(),
+                    "appearance alone does not activate additions");
+            row.addView(label);
+            runtime.viewAdded(label);
+            check(label.getVisibility() == View.VISIBLE && label.getAlpha() == 1f, "appearance waits");
+            binding.onGlobalLayout();
+            binding.onPreDraw();
+            check(label.getVisibility() == View.INVISIBLE && label.getAlpha() == 0f, "formal appearance");
+            check(runtime.setRules(List.of()), "clear appearance");
+
+            var image = new ImageView(activity);
+            image.setId(android.R.id.icon);
+            var original = new ColorDrawable(0xff112233);
+            image.setImageDrawable(original);
+            check(runtime.setRules(List.of(rule(activity, image,
+                    new Modify(null, 36, null, null, null, icon)))), "image and height");
+            row.addView(image, 24, 48);
+            runtime.viewAdded(image);
+            check(image.getDrawable() == original && image.getLayoutParams().height == 36,
+                    "decode deferred but height applied");
+            binding.onGlobalLayout();
+            binding.onPreDraw();
+            check(image.getDrawable() instanceof BitmapDrawable && image.getLayoutParams().height == 36,
+                    "formal image");
+            check(runtime.setRules(List.of()) && image.getDrawable() == original
+                    && image.getLayoutParams().height == 48, "image restoration");
+            row.removeView(image);
+            row.removeView(label);
+            verifyMixedBudget(activity, runtime, binding, row, label, resize);
+            verifyCombinedRecheck(activity, runtime, binding, row, label, font, px);
+        } finally {
+            runtime.setRules(List.of());
+            content.removeView(scroll);
+        }
+    }
+
+    private static void verifyMixedBudget(Activity activity, WindowRuntime runtime, WindowBinding binding,
+                                          LinearLayout row, TextView label, String resize) {
+        var other = new View(activity);
+        other.setId(android.R.id.button2);
+        check(runtime.setRules(List.of(resize, rule(activity, other, new Remove(false)))), "mixed rules");
+        runtime.enableItems(new WindowRuntime.Items() {
+            @Override public boolean isRoot(View view) { return view == label; }
+            @Override public Integer viewType(View view) { return view == label ? 1 : null; }
+        });
+        try {
+            long[] micros = new long[40];
+            for (int batch = 0; batch < 20; batch++) {
+                binding.onPreDraw();
+                for (int i = 0; i < 3; i++) {
+                    row.addView(label);
+                    long start = System.nanoTime();
+                    runtime.viewAdded(label);
+                    long elapsed = (System.nanoTime() - start) / 1000;
+                    if (i < 2) micros[batch * 2 + i] = elapsed;
+                    check(label.getLayoutParams().height == (i < 2 ? 44 : 60), "mixed budget " + i);
+                    runtime.beforeItemChange(label);
+                    check(label.getLayoutParams().width == 160 && label.getLayoutParams().height == 60,
+                            "rebind releases both dimensions");
+                    row.removeView(label);
+                }
+            }
+            java.util.Arrays.sort(micros);
+            android.util.Log.i("ElementEffectsSmoke", "resize us p50=" + micros[19] + " p95=" + micros[37]);
+            row.addView(other, 24, 48);
+            runtime.viewAdded(other);
+            check(other.getVisibility() == View.GONE && other.getLayoutParams().height == 0,
+                    "mixed burst still permits collapse");
+            row.addView(label);
+            runtime.viewAdded(label);
+            check(label.getLayoutParams().height == 60, "exhausted layout quota");
+            binding.onGlobalLayout();
+            binding.onPreDraw();
+            check(label.getLayoutParams().height == 44 && other.getVisibility() == View.GONE,
+                    "formal resize after quota");
+            runtime.beforeItemChange(label);
+            label.setText("different");
+            binding.onPreDraw();
+            check(label.getLayoutParams().height == 60, "no inherited size on reused instance");
+            label.setText("sample");
+        } finally {
+            runtime.setRules(List.of());
+            runtime.disableItems();
+            row.removeView(other);
+            row.removeView(label);
+        }
+    }
+
+    private static void verifyCombinedRecheck(Activity activity, WindowRuntime runtime, WindowBinding binding,
+                                               LinearLayout row, TextView label, String font, float px) {
+        // Change the text after the before callback. Only the ID-based removal remains applicable.
+        var selector = new Rule.ElementSelector(TextView.class.getName(),
+                activity.getResources().getResourceName(label.getId()), null, null, null, null);
+        var window = new Rule.WindowSelector(Rule.Kind.ACTIVITY, activity.getComponentName().flattenToString(),
+                null, null, null, null);
+        var remove = new Rule.ElementRule(UUID.randomUUID().toString(), activity.getPackageName(),
+                window, null, selector, Rule.Target.ELEMENT);
+        check(runtime.setRules(List.of(font, RuleCodec.encode(remove))), "combined recheck rules");
+        binding.onPreDraw();
+        row.addView(label);
+        runtime.viewAdded(label);
+        check(label.getVisibility() == View.GONE && Math.abs(label.getTextSize() - px) < 0.01f,
+                "combined collapse and font");
+        Runnable retry = runtime.beforeVisibility(label, View.VISIBLE);
+        check(retry != null, "collapse grants recheck");
+        label.setText("different");
+        label.setVisibility(View.VISIBLE);
+        retry.run();
+        check(label.getVisibility() == View.GONE && label.getTextSize() == 14f, "fresh recheck omits old font");
+        check(runtime.setRules(List.of()) && label.getVisibility() == View.VISIBLE
+                && label.getLayoutParams().height == 60, "restore after combined recheck");
+        row.removeView(label);
+        label.setText("sample");
     }
 
     private enum Scenario { EARLY, ONCE, REPEATED, HIDDEN, LATE, EXPIRED, CHANGED, BURST, STOPPED }

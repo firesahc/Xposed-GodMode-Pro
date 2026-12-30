@@ -46,7 +46,7 @@ public final class WindowRuntime implements WindowRegistry.Events {
         registry.start();
     }
 
-    /** Install once for editing, feed matching, or protecting collapsed rows on cold start. */
+    /** Install once for editing, feed matching, or protecting early writes on cold start. */
     private void ensureItems() {
         Runnable views = installViews;
         installViews = null;
@@ -146,7 +146,7 @@ public final class WindowRuntime implements WindowRegistry.Events {
         }
     }
 
-    public boolean requiresEarlyObservation() { return !stopped && rules.hasCollapseRules(); }
+    public boolean requiresEarlyObservation() { return !stopped && rules.hasEarlyCandidates(); }
 
     public void viewAdded(View child) {
         if (!requiresEarlyObservation() || !child.isAttachedToWindow()) return;
