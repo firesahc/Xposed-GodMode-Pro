@@ -158,22 +158,20 @@ public final class WindowRuntime implements WindowRegistry.Events {
         }
     }
 
-    public Runnable beforeVisibility(View view, int value) {
-        hostVisibility(view);
-        return null;
-    }
+    public void hostVisibility(View view) { beforeVisibility(view, View.GONE); }
 
-    public void hostVisibility(View view) {
-        if (stopped || bindings.isEmpty()) return;
+    public Runnable beforeVisibility(View view, int value) {
+        if (stopped || bindings.isEmpty()) return null;
         WindowBinding owner = null;
         for (WindowBinding b : bindings.values()) {
-            if (b.moduleWrite(view)) return;
+            if (b.moduleWrite(view)) return null;
             if (b.tracksVisibility(view)) owner = b;
         }
-        if (owner == null && edit.selected() == null && edit.evidence() == null) return;
+        if (owner == null && edit.selected() == null && edit.evidence() == null) return null;
         WindowBinding stale = edit.invalidate(subtree(view));
-        if (owner != null) owner.hostVisibility(view);
+        Runnable after = owner == null ? null : owner.beforeVisibility(view, value);
         if (stale != null) stale.invalidatePreview();
+        return after;
     }
 
     private static Predicate<View> subtree(View root) {

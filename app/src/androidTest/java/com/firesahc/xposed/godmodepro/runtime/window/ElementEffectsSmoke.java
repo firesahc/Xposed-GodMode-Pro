@@ -1,7 +1,9 @@
 package com.firesahc.xposed.godmodepro.runtime.window;
 
+import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.ImageDecoder;
@@ -12,10 +14,15 @@ import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.firesahc.xposed.godmodepro.manager.MainActivity;
 import com.firesahc.xposed.godmodepro.manager.ReplacementImageKt;
 import com.firesahc.xposed.godmodepro.manager.overlay.EditorOperationSmoke;
+import com.firesahc.xposed.godmodepro.rule.Rule;
+import com.firesahc.xposed.godmodepro.rule.RuleCodec;
 import com.firesahc.xposed.godmodepro.rule.Rule.ElementOperation;
 import com.firesahc.xposed.godmodepro.rule.Rule.Modify;
 import com.firesahc.xposed.godmodepro.rule.Rule.Remove;
@@ -32,9 +39,10 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.FutureTask;
 
-/** Exercises real framework setters on the UI thread without an injected process or a visible window. */
+/** Exercises framework setters and window callbacks on the UI thread without injection. */
 public final class ElementEffectsSmoke {
     private final PropertyLedger<View> properties = new PropertyLedger<>(new ViewProperties());
     private final WindowEffects<View> effects = new WindowEffects<>(
@@ -68,6 +76,140 @@ public final class ElementEffectsSmoke {
         });
         instrumentation.runOnMainSync(task);
         task.get();
+
+        Activity activity = instrumentation.startActivitySync(
+                new Intent(instrumentation.getTargetContext(), MainActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            var attached = new FutureTask<Void>(() -> {
+                for (Scenario scenario : Scenario.values()) verifyWindow(activity, scenario);
+                return null;
+            });
+            instrumentation.runOnMainSync(attached);
+            attached.get();
+        } finally {
+            instrumentation.runOnMainSync(activity::finish);
+        }
+    }
+
+    private enum Scenario { EARLY, ONCE, REPEATED, HIDDEN, LATE, CHANGED, STOPPED }
+
+    // Drive the same before/after boundary as the hook. All writes until layout() run
+    // within one main-thread turn, on a registered window without an AndroidX observer.
+    private static void verifyWindow(Activity activity, Scenario scenario) {
+        String pkg = activity.getPackageName();
+        String host = activity.getComponentName().flattenToString();
+        var window = new Rule.WindowSelector(Rule.Kind.ACTIVITY, host, null, null, null, null);
+        var selector = new Rule.ElementSelector(TextView.class.getName(),
+                activity.getResources().getResourceName(android.R.id.button3),
+                new Rule.TextCondition(Rule.Mode.EXACT, "target"), null, null, null);
+        var rule = new Rule.ElementRule(UUID.randomUUID().toString(), pkg, window, null,
+                selector, Rule.Target.ELEMENT);
+        var rules = List.of(RuleCodec.encode(rule));
+        var runtime = new WindowRuntime(activity.getApplication(), pkg);
+        var scroll = new ScrollView(activity);
+        var column = new LinearLayout(activity);
+        column.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(column);
+        var next = new View(activity);
+        column.addView(next, 200, 400);
+        var target = new TextView(activity);
+        target.setId(android.R.id.button3);
+        target.setText("target");
+        target.setClickable(true);
+        target.setAlpha(0.5f);
+        if (scenario == Scenario.HIDDEN) target.setVisibility(View.GONE);
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        content.addView(scroll, 200, 200);
+        try {
+            if (scenario == Scenario.EARLY) check(runtime.setRules(rules), "cold rules");
+            runtime.start(() -> {}, () -> {});
+            var session = runtime.windows().stream()
+                    .filter(s -> s.root() == scroll.getRootView()).findFirst().orElseThrow();
+            var binding = runtime.binding(session);
+            if (scenario != Scenario.LATE && scenario != Scenario.EARLY)
+                check(runtime.setRules(rules), "live rules");
+            column.addView(target, 0, new LinearLayout.LayoutParams(200, 80));
+            runtime.viewAdded(target);
+            if (scenario == Scenario.HIDDEN || scenario == Scenario.LATE) {
+                check(target.getLayoutParams().height == 80 && target.isClickable(),
+                        "no premature ownership " + scenario);
+                if (scenario == Scenario.HIDDEN) {
+                    check(target.getVisibility() == View.GONE, "host hidden");
+                    show(runtime, target);
+                }
+            } else {
+                checkCollapsed(target, "before measure " + scenario);
+                if (scenario == Scenario.ONCE || scenario == Scenario.REPEATED) {
+                    show(runtime, target);
+                    checkCollapsed(target, "first host write");
+                    if (scenario == Scenario.REPEATED) {
+                        for (int i = 2; i <= 4; i++) {
+                            show(runtime, target);
+                            check(target.getVisibility() == View.VISIBLE,
+                                    "no repeated synchronous write " + i);
+                        }
+                    }
+                } else if (scenario == Scenario.CHANGED || scenario == Scenario.STOPPED) {
+                    Runnable after = runtime.beforeVisibility(target, View.VISIBLE);
+                    check(after != null, "pending recheck");
+                    target.setVisibility(View.VISIBLE);
+                    if (scenario == Scenario.CHANGED) target.setText("different");
+                    else runtime.stop();
+                    after.run();
+                    checkRestored(target, "obsolete callback " + scenario);
+                    return;
+                }
+            }
+            boolean early = scenario == Scenario.EARLY || scenario == Scenario.ONCE;
+            layout(scroll);
+            check(next.getTop() == (early ? 0 : 80), "first geometry " + scenario);
+            if (scenario == Scenario.LATE) check(runtime.setRules(rules), "late activation");
+            binding.onGlobalLayout();
+            binding.onPreDraw();
+            if (early) {
+                checkCollapsed(target, "formal confirmation");
+                check(runtime.setRules(rules), "resend");
+                checkCollapsed(target, "resend retains collapse");
+            } else {
+                check(target.getVisibility() == View.INVISIBLE && target.getAlpha() == 0f
+                        && !target.isClickable() && target.getLayoutParams().height == 80,
+                        "late scroll protection " + scenario);
+            }
+            layout(scroll);
+            check(next.getTop() == (early ? 0 : 80), "stable geometry " + scenario);
+            check(runtime.setRules(List.of()), "clear rules");
+            checkRestored(target, "rule removal " + scenario);
+            layout(scroll);
+            check(next.getTop() == 80, "restored geometry " + scenario);
+        } finally {
+            runtime.stop();
+            content.removeView(scroll);
+        }
+    }
+
+    private static void show(WindowRuntime runtime, View target) {
+        Runnable after = runtime.beforeVisibility(target, View.VISIBLE);
+        target.setVisibility(View.VISIBLE);
+        if (after != null) after.run();
+    }
+
+    private static void layout(ScrollView scroll) {
+        int spec = View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY);
+        scroll.measure(spec, spec);
+        scroll.layout(0, 0, 200, 200);
+    }
+
+    private static void checkCollapsed(View target, String message) {
+        check(target.getVisibility() == View.GONE && target.getAlpha() == 0f
+                && !target.isClickable() && target.getLayoutParams().width == 0
+                && target.getLayoutParams().height == 0, message);
+    }
+
+    private static void checkRestored(View target, String message) {
+        check(target.getVisibility() == View.VISIBLE && target.getAlpha() == 0.5f
+                && target.isClickable() && target.getLayoutParams().width == 200
+                && target.getLayoutParams().height == 80, message);
     }
 
     private static String importedImage() throws IOException {

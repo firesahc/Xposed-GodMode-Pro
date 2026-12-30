@@ -12,6 +12,8 @@ import com.firesahc.xposed.godmodepro.runtime.execution.RuleIndex;
 import com.firesahc.xposed.godmodepro.runtime.execution.VisibilityLedger;
 import com.firesahc.xposed.godmodepro.runtime.execution.WindowEffects;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -22,7 +24,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         ViewTreeObserver.OnGlobalLayoutListener {
     private View writing;
     boolean moduleWrite(View view) { return writing == view; }
-    boolean tracksVisibility(View view) { return visibility.tracks(view); }
+    boolean tracksVisibility(View view) { return visibility.tracks(view) || pending.containsKey(view); }
     private WindowRuntime.Items itemType;
     private final VisibilityLedger.Access<View> access = new VisibilityLedger.Access<>() {
         @Override public boolean visible(View v) { return v.getVisibility() == View.VISIBLE; }
@@ -64,7 +66,34 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private long nextScan;
     private RuleIndex rules;
     private boolean evaluating;
-    private int earlyScans;
+    private static final int SCANS_PER_PHASE = 8;
+    private int earlyScans, rechecks;
+    private record Ticket(RuleIndex index, long revision, List<String> ids, List<View> parents) {
+        boolean sameParents(View view) {
+            for (View parent : parents) {
+                if (view.getParent() != parent) return false;
+                view = parent;
+            }
+            return true;
+        }
+    }
+
+    // A ticket with no IDs marks an in-flight setter. Nested calls revoke that exact attempt.
+    private final IdentityHashMap<View, Ticket> pending = new IdentityHashMap<>();
+    private final Runnable expire = pending::clear;
+
+    private void expireTickets() {
+        pending.clear();
+        main.removeCallbacks(expire);
+    }
+
+    private void remember(View view, RuleIndex index, long revision, List<String> ids) {
+        var parents = new ArrayList<View>();
+        for (View v = view; v.getParent() instanceof View parent; v = parent) parents.add(parent);
+        if (parents.isEmpty() || parents.get(parents.size() - 1) != session.root()) return;
+        if (!main.hasCallbacks(expire) && !main.post(expire)) return;
+        pending.put(view, new Ticket(index, revision, ids, parents));
+    }
 
     private boolean current(RuleIndex index, long revision) {
         return rules == index && session.bindingRevision() == revision && registry.contains(session)
@@ -78,7 +107,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         evaluating = true;
         try {
             var anchors = index.collapseAnchors(session.ruleKind(), session.host());
-            if (anchors.isEmpty() || earlyScans >= 8 || !EarlyRemoval.candidate(child, anchors)
+            if (anchors.isEmpty() || earlyScans >= SCANS_PER_PHASE || !EarlyRemoval.candidate(child, anchors)
                     || !current(index, revision)) return;
             dirty = true;
             earlyScans++;
@@ -91,8 +120,9 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
                 View target = entry.getKey();
                 if (!current(index, revision)) return;
                 if (EarlyRemoval.outermost(target, child, targets)
-                        && target.isAttachedToWindow() && target.getRootView() == session.root())
-                    effects.tryCollapse(target, entry.getValue());
+                        && target.isAttachedToWindow() && target.getRootView() == session.root()
+                        && effects.tryCollapse(target, entry.getValue()) && current(index, revision))
+                    remember(target, index, revision, entry.getValue());
             }
         } catch (RuntimeException unavailable) {
             diagnostics.failure(WindowDiagnostics.Failure.EVALUATION_FAILED);
@@ -166,6 +196,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     }
 
     void disableItems() {
+        expireTickets();
         itemType = null;
         // The next bind may happen before pre-draw, with no further observer callbacks.
         effects.endBinding(view -> !safeSize(view));
@@ -177,6 +208,45 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         }
     }
 
+    Runnable beforeVisibility(View view, int value) {
+        Ticket ticket = pending.remove(view);
+        if (ticket == null || ticket.ids.isEmpty() || value != View.VISIBLE || evaluating) {
+            hostVisibility(view);
+            return null;
+        }
+        Ticket attempt = new Ticket(ticket.index, ticket.revision, List.of(), ticket.parents);
+        pending.put(view, attempt);
+        hostVisibility(view);
+        return () -> {
+            if (pending.get(view) != attempt) return;
+            pending.remove(view);
+            recheck(view, ticket);
+        };
+    }
+
+    private void recheck(View view, Ticket ticket) {
+        if (evaluating || rechecks >= SCANS_PER_PHASE || !current(ticket.index, ticket.revision)
+                || view.getVisibility() != View.VISIBLE || !ticket.sameParents(view)) return;
+        evaluating = true;
+        try {
+            rechecks++;
+            WindowTree tree = inspect(ticket.index.hasItems());
+            if (tree == null || !tree.snapshot().complete()) return;
+            var plan = ticket.index.evaluate(tree.snapshot(), null);
+            if (plan.closeMatched()) return;
+            int position = tree.index(view);
+            var ids = new ArrayList<String>();
+            for (String id : ticket.ids)
+                if (plan.targets().getOrDefault(id, List.of()).contains(position)) ids.add(id);
+            if (!ids.isEmpty() && current(ticket.index, ticket.revision) && ticket.sameParents(view)
+                    && view.getVisibility() == View.VISIBLE) effects.tryCollapse(view, ids);
+        } catch (RuntimeException unavailable) {
+            diagnostics.failure(WindowDiagnostics.Failure.EVALUATION_FAILED);
+        } finally {
+            evaluating = false;
+        }
+    }
+
     void hostVisibility(View view) {
         effects.invalidate(v -> v == view, false);
         diagnostics.effects(visibility, false);
@@ -184,6 +254,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     }
 
     void invalidatePreview() {
+        expireTickets();
         // A same-value host write may not schedule a traversal to restore the other cards.
         if (previewRule != null) session.root().postInvalidateOnAnimation();
         selected = null;
@@ -193,6 +264,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     }
 
     void endBinding(java.util.function.Predicate<View> affected, boolean stale) {
+        expireTickets();
         if (observer == null) return;
         effects.endBinding(affected);
         diagnostics.effects(visibility, false);
@@ -202,6 +274,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     }
 
     void refresh(RuleIndex index) {
+        expireTickets();
         if (rules != index) {
             diagnostics.resetRules();
             effects.clear();
@@ -248,10 +321,11 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         refresh(rules);
     }
 
-    @Override public void onGlobalLayout() { dirty = true; }
+    @Override public void onGlobalLayout() { expireTickets(); dirty = true; }
 
     @Override public boolean onPreDraw() {
-        earlyScans = 0;
+        expireTickets();
+        earlyScans = rechecks = 0;
         if (closing) return false;
         long now = SystemClock.uptimeMillis();
         if (dirty || now >= nextScan) return !evaluate(false);
@@ -341,6 +415,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     }
 
     void dispose() {
+        expireTickets();
         selected = null;
         previewRule = null;
         previewApplied = false;
