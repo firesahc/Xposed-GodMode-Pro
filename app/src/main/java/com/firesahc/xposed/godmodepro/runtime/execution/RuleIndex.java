@@ -20,21 +20,31 @@ import java.util.Set;
 public final class RuleIndex {
     private record Scope(Rule.Kind kind, String host) {}
     private final Map<Scope, List<Rule>> candidates = new HashMap<>();
+    private final Map<Scope, List<Rule.ElementSelector>> anchors = new HashMap<>();
     private final boolean hasItems;
     private final boolean requiresBindingObservation;
 
     public RuleIndex(String packageName, List<String> snapshot) {
-        boolean items = false, collapses = false;
+        boolean items = false;
         for (Rule rule : ActiveRules.decodeSnapshot(packageName, snapshot)) {
+            Scope key = new Scope(rule.window().kind(), rule.window().host());
             if (rule instanceof ElementRule element) {
                 items |= element.item() != null;
-                collapses |= element.operation() instanceof Rule.Remove remove && !remove.invisible();
+                if (element.operation() instanceof Rule.Remove remove && !remove.invisible())
+                    anchors.computeIfAbsent(key, ignored -> new ArrayList<>()).add(element.element());
             }
-            Scope key = new Scope(rule.window().kind(), rule.window().host());
             candidates.computeIfAbsent(key, ignored -> new ArrayList<>()).add(rule);
         }
         hasItems = items;
-        requiresBindingObservation = items || collapses;
+        anchors.replaceAll((key, list) -> Collections.unmodifiableList(list));
+        requiresBindingObservation = items || hasCollapseRules();
+    }
+
+    public boolean hasCollapseRules() { return !anchors.isEmpty(); }
+
+    /** Necessary conditions only. Item-root rules also need their anchor in the new subtree. */
+    public List<Rule.ElementSelector> collapseAnchors(Rule.Kind kind, String host) {
+        return anchors.getOrDefault(new Scope(kind, host), List.of());
     }
 
     public boolean hasItems() { return hasItems; }

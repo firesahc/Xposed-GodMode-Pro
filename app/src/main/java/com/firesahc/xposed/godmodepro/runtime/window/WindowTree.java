@@ -98,7 +98,7 @@ final class WindowTree {
                 || type == (InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
     }
 
-    private static String resourceName(View v) {
+    static String resourceName(View v) {
         int id = v.getId();
         if (id == View.NO_ID || id == android.R.id.content) return "";
         try {

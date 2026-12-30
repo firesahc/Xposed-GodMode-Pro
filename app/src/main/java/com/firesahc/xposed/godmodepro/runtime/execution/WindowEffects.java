@@ -25,9 +25,10 @@ public final class WindowEffects<T> {
     private static final Map<Key, Object> HIDE = Map.of(Key.ALPHA, 0f, Key.CLICKABLE, false);
     private static final Map<Key, Object> COLLAPSE = Map.of(
             Key.ALPHA, 0f, Key.CLICKABLE, false, Key.WIDTH, 0, Key.HEIGHT, 0);
-    private final Predicate<T> safeSize;
+    private final Predicate<T> safeSize, hasScrollableAncestor;
+    private record Removal(boolean requestedInvisible, boolean invisible, Map<Key, Object> fields) {}
     // Keep the actual requirements of the last pass. A failed read must not weaken preview checks.
-    private final Map<T, Map<Key, Object>> removals = new IdentityHashMap<>();
+    private final Map<T, Removal> removals = new IdentityHashMap<>();
     private long revision;
     private final VisibilityLedger<T> visibility;
     private final PropertyLedger<T> properties;
@@ -40,6 +41,12 @@ public final class WindowEffects<T> {
     }
 
     public WindowEffects(VisibilityLedger<T> visibility, PropertyLedger<T> properties, Predicate<T> safeSize) {
+        this(visibility, properties, safeSize, view -> false);
+    }
+
+    public WindowEffects(VisibilityLedger<T> visibility, PropertyLedger<T> properties,
+                         Predicate<T> safeSize, Predicate<T> hasScrollableAncestor) {
+        this.hasScrollableAncestor = hasScrollableAncestor;
         this.visibility = visibility;
         this.properties = properties;
         this.safeSize = safeSize;
@@ -84,8 +91,9 @@ public final class WindowEffects<T> {
     public boolean applied(T view, ElementOperation operation) {
         if (operation instanceof Remove remove) {
             if (!visibility.owns(view, remove.invisible())) return false;
-            Map<Key, Object> expected = removals.get(view);
-            return properties == null || expected != null && properties.owns(view, expected);
+            Removal expected = removals.get(view);
+            return properties == null || expected != null && expected.requestedInvisible == remove.invisible()
+                    && expected.invisible == remove.invisible() && properties.owns(view, expected.fields);
         }
         return properties == null || properties.owns(view, fields((Modify) operation));
     }
@@ -94,11 +102,12 @@ public final class WindowEffects<T> {
     // keep the contribution only while we still own its effective values.
     private boolean retained(T view, ElementOperation operation) {
         var mask = removals.get(view);
-        if (properties == null || mask == null || !(operation instanceof Modify modify))
-            return applied(view, operation);
-        if (!visibility.owns(view)) return false;
-        var effective = fields(modify);
-        effective.putAll(mask);
+        if (properties == null || mask == null) return applied(view, operation);
+        if (!visibility.owns(view, mask.invisible)) return false;
+        if (operation instanceof Remove remove)
+            return mask.requestedInvisible == remove.invisible() && properties.owns(view, mask.fields);
+        var effective = fields((Modify) operation);
+        effective.putAll(mask.fields);
         return properties.owns(view, effective);
     }
 
@@ -119,14 +128,28 @@ public final class WindowEffects<T> {
             // cannot authorize a synchronous retry or create a formal contribution.
             return false;
         }
-        removals.put(view, COLLAPSE);
+        removals.put(view, new Removal(false, false, COLLAPSE));
         var missing = new HashSet<>(ids);
         for (Held<T> h : held) if (h.view() == view) missing.remove(h.ruleId());
         for (String id : missing) held.add(new Held<>(id, view, DEFAULT, new ObservationRetry()));
         return true;
     }
 
-    private void apply(List<Held<T>> formal) {
+    // Resolve automatic risk once before preview writes. A failed preview batch cannot
+    // authorize its own partial collapses when we restore the formal plan.
+    private Set<T> lateCollapses(List<Held<T>> formal) {
+        Set<T> late = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Held<T> h : formal) {
+            if (!(h.operation instanceof Remove remove) || remove.invisible()) continue;
+            T view = h.view;
+            // A rule refresh clears contributions but leaves both physical ledgers intact.
+            if (properties != null && visibility.owns(view, false) && properties.owns(view, COLLAPSE)) continue;
+            if (hasScrollableAncestor.test(view)) late.add(view);
+        }
+        return late;
+    }
+
+    private void apply(List<Held<T>> formal, Set<T> late, Set<T> previewCollapses) {
         Map<T, Boolean> modes = new IdentityHashMap<>();
         Map<T, Map<Key, Object>> desired = new IdentityHashMap<>();
         for (var h : formal) {
@@ -135,19 +158,21 @@ public final class WindowEffects<T> {
             else desired.computeIfAbsent(h.view, v -> new EnumMap<>(Key.class)).putAll(fields((Modify) h.operation));
         }
         Set<T> invisible = Collections.newSetFromMap(new IdentityHashMap<>());
-        modes.forEach((view, mode) -> { if (mode) invisible.add(view); });
+        modes.forEach((view, mode) -> {
+            if (mode || (late.contains(view) && !previewCollapses.contains(view))) invisible.add(view);
+        });
         long start = revision;
         visibility.reconcile(modes.keySet(), invisible);
         if (properties == null || start != revision) return;
         removals.clear();
         for (var entry : modes.entrySet()) {
             T view = entry.getKey();
-            boolean keep = entry.getValue();
+            boolean keep = invisible.contains(view);
             if (!visibility.owns(view, keep)) continue;
             Map<Key, Object> required = HIDE;
             try {
                 if (!keep && safeSize.test(view) && properties.supportsSize(view)) required = COLLAPSE;
-                removals.put(view, required);
+                if (start == revision) removals.put(view, new Removal(entry.getValue(), keep, required));
             } catch (RuntimeException unavailable) {
                 // Formal effects retain visibility and interaction protection. Preview must fail.
             }
@@ -191,17 +216,19 @@ public final class WindowEffects<T> {
             for (int index : plan.previewTargets()) actual.add(viewAt.apply(index));
             preview = actual.size() == expected.size() && actual.containsAll(expected);
         }
+        Set<T> late = lateCollapses(next);
+        if (start != revision) return new Outcome(false, Long.MAX_VALUE);
         if (preview) {
             // Evaluate the candidate with its persisted priority. A losing field cannot
             // be previewed as a success and then silently disappear after publication.
             var combined = new ArrayList<>(next);
             for (T view : expected) combined.add(new Held<>(previewId, view, temporary, new ObservationRetry()));
             combined.sort(Comparator.comparing(Held::ruleId));
-            apply(combined);
-        } else apply(next);
+            apply(combined, late, DEFAULT.equals(temporary) ? expected : Set.of());
+        } else apply(next, late, Set.of());
         if (start != revision) return new Outcome(false, Long.MAX_VALUE);
         if (preview && expected.stream().anyMatch(view -> !applied(view, temporary))) {
-            apply(next);
+            apply(next, late, Set.of());
             preview = false;
         }
         if (start != revision) return new Outcome(false, Long.MAX_VALUE);

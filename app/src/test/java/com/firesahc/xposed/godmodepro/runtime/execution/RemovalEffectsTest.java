@@ -21,7 +21,7 @@ public class RemovalEffectsTest {
         int mode, writes;
         Object owner = this;
         Runnable onHide, onSize;
-        boolean safe = true, refuse, broken;
+        boolean safe = true, refuse, broken, scrolling;
         final Map<Key, Object> values = new EnumMap<>(Map.of(
                 Key.WIDTH, -1, Key.HEIGHT, -2, Key.ALPHA, 1f, Key.CLICKABLE, true));
 
@@ -62,7 +62,7 @@ public class RemovalEffectsTest {
             if (v.onSize != null) v.onSize.run();
         }
     });
-    private final WindowEffects<Row> effects = new WindowEffects<>(visibility, properties, v -> v.safe);
+    private final WindowEffects<Row> effects = new WindowEffects<>(visibility, properties, v -> v.safe, v -> v.scrolling);
 
     private boolean apply(Map<String, ElementOperation> rules, ElementOperation preview) {
         var targets = rules.keySet().stream().collect(Collectors.toMap(id -> id, id -> List.of(1)));
@@ -191,5 +191,60 @@ public class RemovalEffectsTest {
         assertFalse(effects.applied(row, GONE));
         apply(Map.of(), null);
         row.check(0, -1, -2, 1f);
+    }
+
+    @Test public void scrollingLateMatchKeepsSpaceUntilEarlyCollapseAndSurvivesRefresh() {
+        row.scrolling = true;
+        apply(Map.of("a", GONE), null);
+        row.check(4, -1, -2, 0f);
+        assertFalse(effects.applied(row, GONE));
+        assertFalse(effects.applied(row, KEEP));
+        var partial = new RuleIndex.Plan(false, Map.of(), Set.of("a"), List.of());
+        assertEquals(210, effects.reconcile(partial, i -> row, null, v -> true, 10).deadline());
+        row.check(4, -1, -2, 0f);
+        assertTrue(effects.tryCollapse(row, List.of("a")));
+        int writes = row.writes;
+        effects.clear();
+        apply(Map.of("b", GONE), null);
+        assertEquals(writes, row.writes);
+        row.check(8, 0, 0, 0f);
+        apply(Map.of("c", KEEP), null);
+        row.check(4, -1, -2, 0f);
+        apply(Map.of(), null);
+        row.check(0, -1, -2, 1f);
+    }
+
+    @Test public void lateFallbackPreservesResizeAndCannotMasqueradeAsPreview() {
+        row.scrolling = true;
+        var formal = Map.<String, ElementOperation>of("a", GONE, "b", RESIZE);
+        assertFalse(apply(formal, KEEP));
+        row.check(4, 300, 120, 0f);
+        assertTrue(apply(formal, GONE));
+        row.check(8, 0, 0, 0f);
+        apply(Map.of("b", RESIZE), null);
+        row.check(0, 300, 120, 0.4f);
+        apply(Map.of(), null);
+        row.check(0, -1, -2, 1f);
+    }
+
+    @Test public void failedPreviewBatchCannotPromoteLateFormalTarget() {
+        row.scrolling = true;
+        other.refuse = true;
+        var plan = new RuleIndex.Plan(false, Map.of("a", List.of(1)), Set.of(), List.of(1, 2),
+                2, 0, Map.of("a", GONE));
+        assertFalse(effects.reconcile(plan, i -> i == 1 ? row : other, Set.of(row, other),
+                v -> true, 0, GONE, "preview").previewApplied());
+        row.check(4, -1, -2, 0f);
+        other.check(0, -1, -2, 1f);
+    }
+
+    @Test public void partialOwnershipAfterHostWriteCannotAuthorizeCollapse() {
+        row.scrolling = true;
+        assertTrue(effects.tryCollapse(row, List.of("a")));
+        row.values.put(Key.HEIGHT, 250);
+        apply(Map.of("a", GONE), null);
+        row.check(4, -1, 250, 0f);
+        effects.endBinding(v -> v == row);
+        row.check(0, -1, 250, 1f);
     }
 }

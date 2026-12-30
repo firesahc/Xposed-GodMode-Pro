@@ -32,9 +32,15 @@ public final class WindowRuntime implements WindowRegistry.Events {
         registry = new WindowRegistry(application, this);
     }
 
-    private Runnable installItems;
+    private Runnable installItems, installViews;
+    private boolean stopped;
 
     public void start(Runnable installItems) {
+        start(installItems, null);
+    }
+
+    public void start(Runnable installItems, Runnable installViews) {
+        this.installViews = installViews;
         this.installItems = installItems;
         if (requiresBindingObservation()) ensureItems();
         registry.start();
@@ -42,15 +48,20 @@ public final class WindowRuntime implements WindowRegistry.Events {
 
     /** Install once for editing, feed matching, or protecting collapsed rows on cold start. */
     private void ensureItems() {
+        Runnable views = installViews;
+        installViews = null;
+        if (views != null) views.run();
         Runnable install = installItems;
         if (install == null) return;
         installItems = null;
         install.run();
     }
 
-    public boolean requiresBindingObservation() { return rules.requiresBindingObservation(); }
+    public boolean requiresBindingObservation() { return !stopped && rules.requiresBindingObservation(); }
 
     public void stop() {
+        stopped = true;
+        installItems = installViews = null;
         edit.reset();
         listener = null;
         registry.stop();
@@ -135,8 +146,25 @@ public final class WindowRuntime implements WindowRegistry.Events {
         }
     }
 
+    public boolean requiresEarlyObservation() { return !stopped && rules.hasCollapseRules(); }
+
+    public void viewAdded(View child) {
+        if (!requiresEarlyObservation() || !child.isAttachedToWindow()) return;
+        View root = child.getRootView();
+        for (var entry : bindings.entrySet()) {
+            if (entry.getKey().root() != root) continue;
+            entry.getValue().viewAdded(child);
+            return;
+        }
+    }
+
+    public Runnable beforeVisibility(View view, int value) {
+        hostVisibility(view);
+        return null;
+    }
+
     public void hostVisibility(View view) {
-        if (itemType == null || bindings.isEmpty()) return;
+        if (stopped || bindings.isEmpty()) return;
         WindowBinding owner = null;
         for (WindowBinding b : bindings.values()) {
             if (b.moduleWrite(view)) return;

@@ -22,7 +22,7 @@ public final class ListHooks {
     private ListHooks() {}
 
     public static void install(ClassLoader loader, WindowRuntime runtime, BooleanSupplier active) {
-        var installed = new ArrayList<XC_MethodHook.Unhook>(3);
+        var installed = new ArrayList<XC_MethodHook.Unhook>(2);
         try {
             String name = "androidx.recyclerview.widget.RecyclerView";
             Class<?> list = loader.loadClass(name);
@@ -34,26 +34,24 @@ public final class ListHooks {
             Method child = list.getMethod("getChildViewHolder", View.class);
             Method bind = adapter.getMethod("bindViewHolder", holder, int.class);
             Method detach = list.getDeclaredMethod("dispatchChildDetached", View.class);
-            Method visibility = View.class.getMethod("setVisibility", int.class);
             class Observer extends XC_MethodHook {
                 boolean ready;
 
                 @Override protected void beforeHookedMethod(MethodHookParam call) {
                     if (!ready || Looper.myLooper() != Looper.getMainLooper() || !active.getAsBoolean()) return;
                     try {
-                        if (call.method.equals(visibility)) runtime.hostVisibility((View) call.thisObject);
-                        else runtime.beforeItemChange(call.method.equals(bind)
+                        runtime.beforeItemChange(call.method.equals(bind)
                                 ? (View) root.get(call.args[0]) : (View) call.args[0]);
                     } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
                         ready = false;
                         runtime.disableItems();
                         DiagnosticRuntime.failure(DiagnosticCodes.Code.HOOK_INSTALL, DiagnosticLevel.WARN,
-                                DiagnosticRole.TARGET, null, "LIST_OBSERVER_DISABLED", failure);
+                                DiagnosticRole.TARGET, null, "LIST_HOOK_UNAVAILABLE", failure);
                     }
                 }
             }
             var observer = new Observer();
-            for (Method method : new Method[]{bind, detach, visibility}) {
+            for (Method method : new Method[]{bind, detach}) {
                 var handle = XposedBridge.hookMethod(method, observer);
                 if (handle == null) throw new IllegalStateException("List observer unavailable");
                 installed.add(handle);

@@ -35,6 +35,10 @@ public class RuleIndexTest {
         RuleIndex unique = new RuleIndex(PKG, List.of(RuleCodec.encode(collapse)));
         assertTrue(unique.requiresBindingObservation());
         assertFalse(unique.hasItems());
+        assertTrue(unique.hasCollapseRules());
+        assertEquals(List.of(LEFT), unique.collapseAnchors(Kind.ACTIVITY, HOST));
+        assertTrue(unique.collapseAnchors(Kind.DIALOG, HOST).isEmpty());
+        assertTrue(unique.collapseAnchors(Kind.ACTIVITY, HOST + "2").isEmpty());
         assertEquals(List.of(1), unique.evaluate(panel(Kind.ACTIVITY, ""), null).targets().get(collapse.id()));
 
         ElementRule keep = new ElementRule(id(), PKG, collapse.selector(), new Remove(true));
@@ -50,6 +54,9 @@ public class RuleIndexTest {
                 new ElementTargetSelector(window, item, LEFT, Target.ITEM_ROOT), new Remove(true));
         RuleIndex cards = new RuleIndex(PKG, List.of(RuleCodec.encode(feed)));
         assertTrue(cards.hasItems());
+        assertFalse(cards.hasCollapseRules());
+        var root = new RuleIndex(PKG, List.of(RuleCodec.encode(feed.withOperation(new Remove(false)))));
+        assertEquals(List.of(LEFT), root.collapseAnchors(Kind.ACTIVITY, HOST));
         assertTrue(cards.requiresBindingObservation());
     }
 

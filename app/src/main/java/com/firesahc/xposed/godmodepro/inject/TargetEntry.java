@@ -17,8 +17,9 @@ import com.firesahc.xposed.godmodepro.ipc.IAuthority;
 import com.firesahc.xposed.godmodepro.ipc.IResult;
 import com.firesahc.xposed.godmodepro.ipc.ITarget;
 import com.firesahc.xposed.godmodepro.ipc.PreviewPixels;
-import com.firesahc.xposed.godmodepro.platform.xposed.WindowHooks;
 import com.firesahc.xposed.godmodepro.platform.xposed.ListHooks;
+import com.firesahc.xposed.godmodepro.platform.xposed.ViewHooks;
+import com.firesahc.xposed.godmodepro.platform.xposed.WindowHooks;
 import com.firesahc.xposed.godmodepro.runtime.window.ForegroundMonitor;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime;
 import com.firesahc.xposed.godmodepro.runtime.editor.TargetEditor;
@@ -26,6 +27,7 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 final class TargetEntry extends ITarget.Stub {
     private final Application app;
@@ -58,8 +60,10 @@ final class TargetEntry extends ITarget.Stub {
         TargetEntry entry = new TargetEntry(app, packageName);
         WindowHooks.install(entry.runtime);
         // Keep binding revisions current during picker hand-off, even across editing grants.
-        entry.runtime.start(() -> ListHooks.install(app.getClassLoader(), entry.runtime,
-                () -> entry.editor != null || entry.pick != null || entry.runtime.requiresBindingObservation()));
+        BooleanSupplier active = () -> entry.editor != null || entry.pick != null
+                || entry.runtime.requiresBindingObservation();
+        entry.runtime.start(() -> ListHooks.install(app.getClassLoader(), entry.runtime, active),
+                () -> ViewHooks.install(entry.runtime, active));
         entry.connection.execute(() -> entry.connect(0));
     }
 

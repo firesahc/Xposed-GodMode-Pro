@@ -58,11 +58,48 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private ElementRule previewRule;
     private boolean previewApplied;
     private final PropertyLedger<View> properties = new PropertyLedger<>(new ViewProperties());
-    private final WindowEffects<View> effects = new WindowEffects<>(visibility, properties, this::safeSize);
+    private final WindowEffects<View> effects = new WindowEffects<>(visibility, properties, this::safeSize, WindowBinding::hasScrollableAncestor);
     private final Runnable retry = () -> evaluate(false);
     private boolean dirty, contentQueued, closing;
     private long nextScan;
     private RuleIndex rules;
+    private boolean evaluating;
+    private int earlyScans;
+
+    private boolean current(RuleIndex index, long revision) {
+        return rules == index && session.bindingRevision() == revision && registry.contains(session)
+                && observer != null && !closing && previewRule == null;
+    }
+
+    void viewAdded(View child) {
+        if (evaluating || writing != null || observer == null || closing || previewRule != null) return;
+        RuleIndex index = rules;
+        long revision = session.bindingRevision();
+        evaluating = true;
+        try {
+            var anchors = index.collapseAnchors(session.ruleKind(), session.host());
+            if (anchors.isEmpty() || earlyScans >= 8 || !EarlyRemoval.candidate(child, anchors)
+                    || !current(index, revision)) return;
+            dirty = true;
+            earlyScans++;
+            WindowTree tree = inspect(index.hasItems());
+            if (tree == null || !tree.snapshot().complete() || !current(index, revision)) return;
+            var plan = index.evaluate(tree.snapshot(), null);
+            if (plan.closeMatched()) return;
+            var targets = EarlyRemoval.targets(child, tree, plan);
+            for (var entry : targets.entrySet()) {
+                View target = entry.getKey();
+                if (!current(index, revision)) return;
+                if (EarlyRemoval.outermost(target, child, targets)
+                        && target.isAttachedToWindow() && target.getRootView() == session.root())
+                    effects.tryCollapse(target, entry.getValue());
+            }
+        } catch (RuntimeException unavailable) {
+            diagnostics.failure(WindowDiagnostics.Failure.EVALUATION_FAILED);
+        } finally {
+            evaluating = false;
+        }
+    }
 
     WindowBinding(WindowSession session, WindowRegistry registry, Handler main,
                   WindowRuntime.Items itemType) {
@@ -97,7 +134,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             if (parent instanceof android.widget.AdapterView<?>) return false;
             if (reader != null && reader.isRoot(child)) {
                 if (reader.viewType(child) == null) return false;
-            } else if (recycler(parent.getClass())) {
+            } else if (inherits(parent.getClass(), "androidx.recyclerview.widget.RecyclerView")) {
                 // Hook installation failed, or the host loaded a second AndroidX copy.
                 return false;
             }
@@ -105,9 +142,26 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         return reader == itemType;
     }
 
-    private static boolean recycler(Class<?> type) {
+    static boolean hasScrollableAncestor(View view) {
+        for (var ancestor = view.getParent(); ancestor instanceof View parent; ancestor = parent.getParent()) {
+            if (parent instanceof android.widget.ScrollView
+                    || parent instanceof android.widget.HorizontalScrollView
+                    || parent instanceof android.widget.AbsListView
+                    || inherits(parent.getClass(), "androidx.recyclerview.widget.RecyclerView")
+                    || inherits(parent.getClass(), "androidx.core.widget.NestedScrollView")) return true;
+            try {
+                if (parent.canScrollVertically(-1) || parent.canScrollVertically(1)
+                        || parent.canScrollHorizontally(-1) || parent.canScrollHorizontally(1)) return true;
+            } catch (RuntimeException unavailable) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean inherits(Class<?> type, String name) {
         for (; type != null && type != View.class; type = type.getSuperclass())
-            if (type.getName().equals("androidx.recyclerview.widget.RecyclerView")) return true;
+            if (type.getName().equals(name)) return true;
         return false;
     }
 
@@ -197,6 +251,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     @Override public void onGlobalLayout() { dirty = true; }
 
     @Override public boolean onPreDraw() {
+        earlyScans = 0;
         if (closing) return false;
         long now = SystemClock.uptimeMillis();
         if (dirty || now >= nextScan) return !evaluate(false);
@@ -228,6 +283,8 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
 
     private boolean evaluate(boolean commitClose) {
         if (!registry.contains(session)) return false;
+        boolean previous = evaluating;
+        evaluating = true;
         dirty = false;
         nextScan = SystemClock.uptimeMillis() + 200;
         try {
@@ -261,6 +318,8 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         } catch (RuntimeException ignored) {
             diagnostics.failure(WindowDiagnostics.Failure.EVALUATION_FAILED);
             // Do not fail a host frame when a custom view refuses an operation.
+        } finally {
+            evaluating = previous;
         }
         return false;
     }
