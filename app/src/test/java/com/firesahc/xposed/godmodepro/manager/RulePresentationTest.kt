@@ -37,6 +37,17 @@ class RulePresentationTest {
         assertEquals("关闭窗口", ruleActionSummary(close))
     }
 
+    @Test fun transferCaptionOnlyOmitsRepeatedWindowTitles() {
+        val window = dialog(Rule.Mode.EXACT, "one.Dialog")
+        val close = Rule.WindowRule(id, pkg, window)
+        val heading = "对话框 · ui.Home"
+        assertEquals(heading, transferWindowCaption(close, heading, windowHints(listOf(window))[window]))
+        assertEquals("$heading · one.Dialog", transferWindowCaption(close, heading, "one.Dialog"))
+        val element = Rule.ElementRule(id, pkg, Rule.ElementTargetSelector(
+            window, null, marker("广告"), Rule.Target.ELEMENT), Rule.Remove(false))
+        assertEquals("$heading · 标题 · 更新应用", transferWindowCaption(element, heading, "标题 · 更新应用"))
+    }
+
     @Test fun actionFollowsTargetButNameFollowsAnchor() {
         fun feed(target: Rule.Target) = Rule.ElementRule(id, pkg, Rule.ElementTargetSelector(
             page(), Rule.ItemScope(anchor, null, null), marker("广告"), target), Rule.Remove(true))

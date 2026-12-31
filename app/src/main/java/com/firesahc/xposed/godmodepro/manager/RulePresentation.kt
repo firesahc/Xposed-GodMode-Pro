@@ -21,6 +21,12 @@ internal fun ruleTitle(rule: Rule): String {
         conditions?.descendant()?.let { "含「${it.shortName()}」" }).joinToString(" · ")
 }
 
+// A single-rule group already shows the rule title. Retain other distinguishing window evidence.
+internal fun transferWindowCaption(rule: Rule, heading: String, hint: String?): String {
+    if (hint == null || rule is Rule.WindowRule && hint == "标题 · " + ruleTitle(rule)) return heading
+    return "$heading · $hint"
+}
+
 internal fun ruleActionSummary(rule: Rule): String {
     if (rule !is Rule.ElementRule) return rule.operationLabel()
     val target = when {

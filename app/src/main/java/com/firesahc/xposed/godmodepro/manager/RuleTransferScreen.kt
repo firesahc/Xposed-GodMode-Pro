@@ -7,7 +7,10 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.rememberScrollState
@@ -21,13 +24,18 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import com.firesahc.xposed.godmodepro.R
@@ -124,11 +132,13 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
         if (!check && transfer.adopt.isNotEmpty()) transfer.adopt = transfer.adopt - ids.toSet()
         transfer.selected = if (check) transfer.selected + ids else transfer.selected - ids.toSet()
     }
-    val labels by produceState<Map<String, String?>>(emptyMap(), keys) {
+    val knownApps = remember(model.apps) { model.apps.orEmpty().associateBy { it.pkg } }
+    val labels by produceState<Map<String, String?>>(emptyMap(), keys, knownApps) {
         value = withContext(Dispatchers.IO) {
             val pm = context.packageManager
             keys.keys.associateWith { pkg ->
                 ensureActive()
+                knownApps[pkg]?.takeIf { it.icon != null }?.let { return@associateWith it.label }
                 try {
                     pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString()
                 } catch (_: PackageManager.NameNotFoundException) { null }
@@ -149,6 +159,10 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
         apps.sumOf { app -> app.rows().count { !it.enabled() && it.rule().key() in selected } }
     }
     var expanded by rememberSaveable { mutableStateOf(apps.singleOrNull()?.packageName()) }
+    val windows = remember(apps, expanded) {
+        apps.firstOrNull { it.packageName() == expanded }?.rows()?.groupBy { it.rule().window() }.orEmpty()
+    }
+    val hints = remember(windows) { windowHints(windows.keys.toList()) }
     var confirming by remember { mutableStateOf(false) }
     val enabled = selected.isNotEmpty() && !model.saving && (!importing ||
         (plan != null && plan.replace() == transfer.replace && plan.errors().isEmpty() &&
@@ -175,19 +189,25 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
             items(plan?.errors().orEmpty()) { Warning(it) }
             item {
                 Divider()
-                SelectionHeader(stringResource(R.string.transfer_all), null, all, selected,
-                    select = { select(all, it) })
+                val title = stringResource(R.string.transfer_all)
+                val state = selectionState(all, selected)
+                Row(Modifier.fillMaxWidth().clickable { select(all, state != ToggleableState.On) }
+                    .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TriStateCheckbox(state, onClick = { select(all, state != ToggleableState.On) },
+                        modifier = Modifier.semantics { contentDescription = title })
+                    Text(title)
+                }
             }
             apps.forEach { app ->
                 val pkg = app.packageName()
                 val ids = keys.getValue(pkg)
                 item(key = pkg) {
-                    val label = labels[pkg]
+                    val label = labels[pkg] ?: knownApps[pkg]?.takeIf { it.icon != null }?.label
                     val scope = stringResource(R.string.transfer_app_count, ids.count { it in selected }, ids.size)
                     val added = ids.count { decisions[it]?.kind() == Kind.ADD }
                     val conflicts = ids.count { decisions[it]?.kind() == Kind.CONFLICT }
                     val states = ids.count { decisions[it]?.kind() == Kind.STATE }
-                    val info = listOfNotNull(if (label != null) pkg else null, scope,
+                    val info = listOfNotNull(
                         if (pkg in labels && label == null) stringResource(R.string.transfer_unavailable) else null,
                         if (importing && !app.full()) stringResource(R.string.transfer_partial) else null,
                         if (added > 0) stringResource(R.string.transfer_app_added, added) else null,
@@ -195,22 +215,44 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
                         if (states > 0) stringResource(R.string.transfer_app_states, states) else null,
                         if (app.rows().any { decisions[it.rule().key()]?.applied() == true && it.rule() in overlaps })
                             stringResource(R.string.transfer_overlap) else null)
-                    SelectionHeader(label ?: pkg, info.joinToString(" · "), ids, selected,
-                        { select(ids, it) }, expanded == pkg) { expanded = if (expanded == pkg) null else pkg }
+                    AppSelectionHeader(pkg, label, knownApps[pkg]?.icon, scope, info.joinToString(" · "),
+                        selectionState(ids, selected), expanded == pkg, { select(ids, it) }) {
+                        expanded = if (expanded == pkg) null else pkg
+                    }
                 }
                 if (expanded == pkg) {
-                    app.rows().groupBy { it.rule().window() }.forEach { (window, rows) ->
-                        item { Section(stringResource(R.string.rule_window_heading, windowKind(window), window.shortHost())) }
-                        items(rows, key = { it.rule().key() }) { row ->
+                    // Keep rows lazy while drawing one continuous panel for the whole application.
+                    windows.entries.forEachIndexed { group, (window, rows) ->
+                        itemsIndexed(rows, key = { _, row -> row.rule().key() }) { index, row ->
                             val key = row.rule().key()
-                            // The export option controls ZIP contents only. Imports never borrow a local image.
-                            val image = if (importing) row.picture()?.let { rememberArchiveThumbnail(it) }
-                                else exportIndex[key]?.let { rememberRuleThumbnail(it) }
-                            TransferRow(row, image, key in selected, decisions[key], transfer, row.rule() in overlaps,
-                                local[key]?.enabled()) { select(listOf(key), it) }
+                            val last = group == windows.size - 1 && index == rows.lastIndex
+                            val bottom = if (last) 16.dp else 0.dp
+                            val heading = stringResource(R.string.rule_window_heading, windowKind(window), window.shortHost())
+                            val single = rows.size == 1
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                                .clip(RoundedCornerShape(0.dp, 0.dp, bottom, bottom)).background(rulePanelColor())
+                                .padding(start = 12.dp, end = 4.dp, bottom = if (last) 6.dp else 0.dp)) {
+                                if (group != 0 || index != 0) Divider(
+                                    Modifier.padding(start = if (index == 0 && !single) 4.dp else 52.dp, end = 12.dp),
+                                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.09f))
+                                if (!single && index == 0) {
+                                    Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp)
+                                        .semantics { heading() }) {
+                                        Text(heading, style = MaterialTheme.typography.subtitle2)
+                                        hints[window]?.let { Summary(it) }
+                                    }
+                                }
+                                // Imports never borrow a local image. The export option affects ZIP contents only.
+                                val image = if (importing) row.picture()?.let { rememberArchiveThumbnail(it) }
+                                    else exportIndex[key]?.let { rememberRuleThumbnail(it) }
+                                val caption = if (single) transferWindowCaption(row.rule(), heading, hints[window]) else null
+                                TransferRow(row, image, caption, key in selected, decisions[key], transfer,
+                                    row.rule() in overlaps, local[key]?.enabled()) { select(listOf(key), it) }
+                            }
                         }
                     }
                 }
+                item { Spacer(Modifier.height(16.dp)) }
             }
         }
         Divider()
@@ -262,27 +304,54 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
     }
 }
 
-@Composable
-private fun SelectionHeader(
-    title: String, summary: String?, ids: List<String>, selected: Set<String>,
-    select: (Boolean) -> Unit, expanded: Boolean = false, expand: (() -> Unit)? = null
-) {
-    val state = when (ids.count { it in selected }) {
+private fun selectionState(ids: List<String>, selected: Set<String>) =
+    when (ids.count { it in selected }) {
         0 -> ToggleableState.Off
         ids.size -> ToggleableState.On
         else -> ToggleableState.Indeterminate
     }
-    Row(Modifier.fillMaxWidth().clickable { expand?.invoke() ?: select(state != ToggleableState.On) }
-        .padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        TriStateCheckbox(state, onClick = { select(state != ToggleableState.On) },
-            modifier = Modifier.semantics { contentDescription = title })
-        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-            Text(title)
-            if (summary != null) Summary(summary)
+
+@Composable
+private fun AppSelectionHeader(
+    pkg: String, label: String?, knownIcon: ImageBitmap?, scope: String, info: String,
+    state: ToggleableState, expanded: Boolean, select: (Boolean) -> Unit, expand: () -> Unit
+) {
+    val pm = LocalContext.current.packageManager
+    val icon by produceState(knownIcon, pkg, knownIcon) {
+        value = knownIcon ?: withContext(Dispatchers.IO) {
+            try {
+                pm.getApplicationIcon(pkg).toBitmap(112, 112).asImageBitmap()
+            } catch (_: PackageManager.NameNotFoundException) { null }
+            catch (_: RuntimeException) { ensureActive(); null }
         }
-        if (expand != null) Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-            stringResource(if (expanded) R.string.transfer_fold else R.string.transfer_expand),
-            Modifier.padding(horizontal = 10.dp))
+    }
+    val bottom = if (expanded) 0.dp else 16.dp
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+        .clip(RoundedCornerShape(16.dp, 16.dp, bottom, bottom)).background(rulePanelColor())
+        .then(if (expanded) Modifier.background(MaterialTheme.colors.primary.copy(alpha = 0.10f)) else Modifier)
+        .clickable(onClick = expand).heightIn(min = 80.dp)
+        .padding(start = 6.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        TriStateCheckbox(state, onClick = { select(state != ToggleableState.On) },
+            modifier = Modifier.semantics { contentDescription = label ?: pkg })
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+            val bitmap = icon
+            if (bitmap != null) Image(bitmap, null, Modifier.fillMaxSize())
+            else Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colors.surface),
+                contentAlignment = Alignment.Center) {
+                Text(pkg.substringAfterLast('.').take(1).uppercase(), fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(label ?: pkg, style = MaterialTheme.typography.subtitle1, fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+            if (label != null) Text(pkg, style = MaterialTheme.typography.caption,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f))
+            Summary(scope)
+            if (info.isNotEmpty()) Summary(info)
+        }
+        Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+            stringResource(if (expanded) R.string.transfer_fold else R.string.transfer_expand))
     }
 }
 
@@ -350,7 +419,7 @@ private fun Item.summary(): Int = when (kind()) {
 
 @Composable
 private fun TransferRow(
-    row: RuleArchive.Row, image: ImageBitmap?, selected: Boolean, item: Item?, transfer: RuleTransfer,
+    row: RuleArchive.Row, image: ImageBitmap?, windowCaption: String?, selected: Boolean, item: Item?, transfer: RuleTransfer,
     overlap: Boolean, localEnabled: Boolean?, select: (Boolean) -> Unit
 ) {
     val rule = row.rule()
@@ -359,13 +428,15 @@ private fun TransferRow(
     var details by remember(key) { mutableStateOf(false) }
     val title = ruleTitle(rule)
     Column {
-        Row(Modifier.fillMaxWidth().clickable { details = !details }.padding(start = 6.dp, end = 16.dp),
+        Row(Modifier.fillMaxWidth().clickable { details = !details }.heightIn(min = 72.dp).padding(start = 4.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Checkbox(selected, onCheckedChange = select, modifier = Modifier.semantics { contentDescription = title })
             RuleThumbnail(rule, image)
-            Column(Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 6.dp)) {
+            Column(Modifier.weight(1f).padding(vertical = 10.dp, horizontal = 10.dp)) {
                 Text(title)
                 Summary(ruleActionSummary(rule) + if (row.enabled()) "" else " · " + stringResource(R.string.rule_disabled))
+                if (windowCaption != null) Text(windowCaption, style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f))
                 if (item != null && selected) {
                     Text(stringResource(item.summary()), style = MaterialTheme.typography.body2,
                         color = if (conflict) MaterialTheme.colors.error else MaterialTheme.colors.primary)
@@ -391,7 +462,6 @@ private fun TransferRow(
                 transfer.adopt = if (use) transfer.adopt + key else transfer.adopt - key
             }
         }
-        Divider(Modifier.padding(start = 54.dp))
     }
 }
 
