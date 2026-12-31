@@ -66,7 +66,6 @@ public final class ElementEffectsSmoke {
         // Propagate failures to the instrumentation result instead of crashing the app's main thread.
         var task = new FutureTask<Void>(() -> {
             Context context = instrumentation.getTargetContext();
-            EditorOperationSmoke.verify(context, icon);
             EditorHighlightSmoke.verify(context);
             var test = new ElementEffectsSmoke();
             test.textAndLayout(context);
@@ -96,6 +95,7 @@ public final class ElementEffectsSmoke {
         }
         try {
             var attached = new FutureTask<Void>(() -> {
+                EditorOperationSmoke.verify(activity, icon);
                 WindowEditorSmoke.verify(activity, runtime);
                 verifyModifications(activity, runtime, icon);
                 verifyRebinding(activity, runtime);
