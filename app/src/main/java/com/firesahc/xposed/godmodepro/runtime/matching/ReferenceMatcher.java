@@ -95,7 +95,8 @@ public final class ReferenceMatcher {
         if (window != Status.MATCHED || !(rule instanceof ElementRule targetRule)) {
             return new Result(window, List.of());
         }
-        return new Result(window, matchElement(targetRule.selector(), snapshot.nodes(), index));
+        return new Result(window, matchElement(targetRule.item(), targetRule.conditions(), targetRule.target(),
+                snapshot.nodes(), index));
     }
 
     /** Authoring runs the same admission and scope checks before an operation has been chosen. */
@@ -113,17 +114,14 @@ public final class ReferenceMatcher {
 
     static Summary matchElement(ElementTargetSelector selector, WindowSnapshot snapshot, ResourceIndex index) {
         // No Result escapes this L2-only query. Consume the groups directly without a defensive copy.
-        return Result.summarize(matchElement(selector, snapshot.nodes(), index));
+        return Result.summarize(matchElement(selector.item(), selector.conditions(), selector.target(),
+                snapshot.nodes(), index));
     }
 
-    private static List<Group> matchElement(ElementTargetSelector element, List<Node> nodes,
-                                            ResourceIndex index) {
-        if (element.item() == null) {
-            ElementConditions conditions = element.conditions();
-            Candidates candidates = scan(nodes, conditions.self(), index, evidenceByRoot(nodes, conditions.descendant()));
-            return List.of(candidates.finish(Unit.WINDOW, 0, element.target()));
-        }
-        return matchItems(nodes, element, index);
+    private static List<Group> matchElement(ItemScope item, ElementConditions conditions, Target target,
+                                            List<Node> nodes, ResourceIndex index) {
+        if (item != null) return matchItems(nodes, item, conditions, target, index);
+        return List.of(scan(nodes, conditions, index).finish(Unit.WINDOW, 0, target));
     }
 
     private static Status matchWindow(String packageName, WindowSelector window, boolean closing,
@@ -148,6 +146,10 @@ public final class ReferenceMatcher {
             status = and(status, evidence.existence());
         }
         return status;
+    }
+
+    private static Candidates scan(List<Node> nodes, ElementConditions conditions, ResourceIndex index) {
+        return scan(nodes, conditions.self(), index, evidenceByRoot(nodes, conditions.descendant()));
     }
 
     private static Candidates scan(List<Node> nodes, ElementSelector selector, ResourceIndex index) {
@@ -248,11 +250,10 @@ public final class ReferenceMatcher {
         return match;
     }
 
-    private static List<Group> matchItems(List<Node> nodes, ElementTargetSelector rule, ResourceIndex index) {
-        ItemScope scope = rule.item();
+    private static List<Group> matchItems(List<Node> nodes, ItemScope scope, ElementConditions conditions,
+                                          Target target, ResourceIndex index) {
         Group container = matchContainer(nodes, scope.container(), index);
         if (container.status() != Status.MATCHED) return List.of(container);
-        ElementConditions conditions = rule.conditions();
         Status[] evidence = evidenceByRoot(nodes, conditions.descendant());
         int list = container.targets().get(0);
         List<Group> groups = new ArrayList<>();
@@ -283,7 +284,7 @@ public final class ReferenceMatcher {
             }
         }
         for (int i = 1; i < items.length; i++) {
-            if (items[i] != null) groups.add(items[i].finish(Unit.CARD, i, rule.target()));
+            if (items[i] != null) groups.add(items[i].finish(Unit.CARD, i, target));
         }
         return groups;
     }
