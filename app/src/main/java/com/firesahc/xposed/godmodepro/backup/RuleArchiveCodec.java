@@ -33,6 +33,10 @@ public final class RuleArchiveCodec {
     private static final String FORMAT = "godmode-pro-rules";
     private static final int VERSION = 1;
 
+    public static final class Unsupported extends IOException {
+        private Unsupported() { super("Unsupported archive format or schema"); }
+    }
+
     private RuleArchiveCodec() {}
 
     private static String index(int i) { return String.format(Locale.ROOT, "%04d", i + 1); }
@@ -114,8 +118,8 @@ public final class RuleArchiveCodec {
             Set<String> names = entries(file);
             check(names.remove(MANIFEST));
             JSONObject manifest = json(file, MANIFEST);
-            check(FORMAT.equals(manifest.get("format")) && Integer.valueOf(VERSION).equals(manifest.get("version"))
-                    && Integer.valueOf(RuleCodec.SCHEMA).equals(manifest.get("schema")));
+            if (!FORMAT.equals(manifest.opt("format")) || !Integer.valueOf(VERSION).equals(manifest.opt("version"))
+                    || !Integer.valueOf(RuleCodec.SCHEMA).equals(manifest.opt("schema"))) throw new Unsupported();
             boolean previews = (Boolean) manifest.get("includesPreviews");
             JSONArray catalog = manifest.getJSONArray("apps");
             check(catalog.length() > 0 && catalog.length() <= MAX_APPS);

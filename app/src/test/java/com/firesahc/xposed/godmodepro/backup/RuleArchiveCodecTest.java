@@ -169,6 +169,8 @@ public class RuleArchiveCodecTest {
             entries.put(key, new JSONObject(original).put(field, "1").toString().getBytes(UTF_8));
             assertThrows(IOException.class, () -> read(repack(entries)));
         }
+        entries.put(key, new JSONObject(original).put("schema", 6).toString().getBytes(UTF_8));
+        assertThrows(RuleArchiveCodec.Unsupported.class, () -> read(repack(entries)));
         JSONObject duplicate = new JSONObject(original);
         duplicate.getJSONArray("apps").getJSONObject(1).put("packageName", "com.first");
         entries.put(key, duplicate.toString().getBytes(UTF_8));
@@ -204,6 +206,21 @@ public class RuleArchiveCodecTest {
         assertThrows(IOException.class, () -> read(file));
         entries.put("rules/0001.json", new byte[256 * 1024 + 1]);
         assertThrows(IOException.class, () -> read(repack(entries)));
+    }
+
+    @Test public void maximumApplicationAndRuleCountRoundTripsWithoutImages() throws Exception {
+        List<App> apps = new ArrayList<>();
+        for (int i = 0; i < RuleArchiveCodec.MAX_APPS; i++) {
+            String pkg = "com.sample" + i;
+            List<Row> rows = new ArrayList<>();
+            for (int j = 0; j < RuleArchiveCodec.MAX_RULES / RuleArchiveCodec.MAX_APPS; j++)
+                rows.add(row(pkg, j, j % 2 == 0, null));
+            apps.add(new App(pkg, true, rows));
+        }
+        RuleArchive archive = new RuleArchive(apps, false, List.of());
+        assertEquals(archive, read(write(archive)));
+        apps.add(new App("test.extra", false, List.of(row("test.extra", 1, true, null))));
+        assertThrows(IOException.class, () -> write(new RuleArchive(apps, false, List.of())));
     }
 
     @Test public void writerRequiresCompleteValidSnapshots() {
