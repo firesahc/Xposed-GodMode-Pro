@@ -19,4 +19,6 @@ interface IAuthority {
     void expireGrant(IBinder token);
     ILogIngress openDiagnostics(String appId, ITarget target, int schema, ILogPolicy observer);
     void refreshDiagnostics();
+    // A positive acknowledgement distinguishes an accepted refresh from an older peer's empty reply.
+    boolean refreshRuleBatch(String appId, in String[] changedRuleIds);
 }

@@ -1,6 +1,7 @@
 package com.firesahc.xposed.godmodepro.authority;
 
 import org.junit.Test;
+import java.util.Set;
 import static org.junit.Assert.*;
 
 public class EditHistoryTest {
@@ -30,11 +31,28 @@ public class EditHistoryTest {
         EditHistory session = new EditHistory();
         session.accept(session.prepare("1", "first"), "a");
         session.accept(session.prepare("2", "second"), "b");
-        session.forget("unrelated");
+        session.forget(Set.of("unrelated"));
         assertTrue(session.canUndo());
-        session.forget("b");
+        session.forget(Set.of("b"));
         assertFalse(session.canUndo());
         assertTrue(session.committed("2"));
         assertThrows(IllegalStateException.class, () -> session.prepare("3", null));
+    }
+
+    @Test public void batchChangingBuriedSaveClearsUndoButKeepsReceiptsAcrossLaterSaves() {
+        EditHistory session = new EditHistory();
+        session.accept(session.prepare("1", "first"), "a");
+        session.accept(session.prepare("2", "second"), "b");
+        session.accept(session.prepare("3", "third"), "c");
+        session.accept(session.prepare("4", null), "c");
+        session.forget(Set.of("c", "unrelated"));
+        assertEquals("b", session.prepare("pending", null).remove());
+        session.forget(Set.of("unrelated", "a"));
+        assertFalse(session.canUndo());
+        session.accept(session.prepare("1", "first"), "a");
+        assertFalse(session.canUndo());
+        session.accept(session.prepare("5", "later"), "d");
+        session.accept(session.prepare("4", null), "c");
+        assertEquals("d", session.prepare("6", null).remove());
     }
 }

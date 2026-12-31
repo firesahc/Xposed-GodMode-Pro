@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /** One history per grant. Retrying an undo must not remove a second rule. */
 final class EditHistory {
@@ -12,8 +13,9 @@ final class EditHistory {
     private final Map<String, Mutation> requests = new HashMap<>();
 
     // A stale "undo last" command must never fall through to a different rule.
-    void forget(String ruleId) {
-        if (undo.contains(ruleId)) undo.clear();
+    void forget(Set<String> changedRuleIds) {
+        // Keep request receipts so replay cannot undo a later save or restore a forgotten entry.
+        if (undo.stream().anyMatch(changedRuleIds::contains)) undo.clear();
     }
 
     boolean canUndo() { return !undo.isEmpty(); }

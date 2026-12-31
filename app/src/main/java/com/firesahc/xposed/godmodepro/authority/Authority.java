@@ -22,8 +22,10 @@ import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
 import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -293,6 +295,25 @@ public final class Authority extends IAuthority.Stub {
     @Override public void refreshRules(String app, String ruleId) {
         requireOwner(Discovery.APP);
         if (app == null || ruleId == null) throw new IllegalArgumentException();
+        queueRefresh(app, Set.of(ruleId));
+    }
+
+    @Override public boolean refreshRuleBatch(String app, String[] changedRuleIds) {
+        requireOwner(Discovery.APP);
+        if (app == null || app.isEmpty() || app.length() > 255
+                || changedRuleIds == null || changedRuleIds.length == 0)
+            throw new IllegalArgumentException();
+        Set<String> ids = new HashSet<>();
+        for (String id : changedRuleIds) {
+            if (id == null || id.length() != 36 || !UUID.fromString(id).toString().equals(id))
+                throw new IllegalArgumentException();
+            ids.add(id);
+        }
+        queueRefresh(app, ids);
+        return true;
+    }
+
+    private void queueRefresh(String app, Set<String> changedRuleIds) {
         // Queue behind editor commits so an older response cannot replace this reload.
         long expected;
         synchronized (this) { expected = epoch; }
@@ -300,7 +321,7 @@ public final class Authority extends IAuthority.Stub {
             SnapshotLoads.Load job;
             synchronized (this) {
                 if (expected != epoch || targets.values().stream().noneMatch(t -> t.app.equals(app))) return;
-                if (active != null && active.target.app.equals(app)) active.history.forget(ruleId);
+                if (active != null && active.target.app.equals(app)) active.history.forget(changedRuleIds);
                 // Keep the last validated snapshot until storage confirms its replacement.
                 job = snapshots.refresh(app);
             }
@@ -371,7 +392,9 @@ public final class Authority extends IAuthority.Stub {
             reply.putString("message", rule == null ? "已撤销" : "规则已保存");
         } catch (Exception failure) {
             record(DiagnosticCodes.Code.COMMIT_UNCONFIRMED, grant.target.app, request, -1);
-            reply.putString("error", "未确认保存结果，请检查连接或规则是否重复");
+            reply.putBoolean("canUndo", grant.history.canUndo());
+            reply.putString("error", rule == null && !grant.history.canUndo()
+                    ? "没有可撤销的规则" : "未确认保存结果，请检查连接或规则是否重复");
         }
         try { result.complete(reply); } catch (RemoteException | RuntimeException ignored) { }
     }
