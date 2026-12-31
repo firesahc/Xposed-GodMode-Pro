@@ -7,7 +7,6 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -107,6 +106,7 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
     }
     val archive = transfer.archive
     val entries = transfer.exportEntries
+    val exportIndex = remember(entries) { entries.associateBy { it.transferKey() } }
     val apps = remember(archive, entries) {
         archive?.apps() ?: entries.groupBy { it.rule().packageName() }.map { (pkg, rows) ->
             RuleArchive.App(pkg, false, rows.map { RuleArchive.Row(it.rule(), it.enabled(), null) })
@@ -203,7 +203,10 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
                         item { Section(stringResource(R.string.rule_window_heading, windowKind(window), window.shortHost())) }
                         items(rows, key = { it.rule().key() }) { row ->
                             val key = row.rule().key()
-                            TransferRow(row, key in selected, decisions[key], transfer, row.rule() in overlaps,
+                            // The export option controls ZIP contents only. Imports never borrow a local image.
+                            val image = if (importing) row.picture()?.let { rememberArchiveThumbnail(it) }
+                                else exportIndex[key]?.let { rememberRuleThumbnail(it) }
+                            TransferRow(row, image, key in selected, decisions[key], transfer, row.rule() in overlaps,
                                 local[key]?.enabled()) { select(listOf(key), it) }
                         }
                     }
@@ -347,7 +350,7 @@ private fun Item.summary(): Int = when (kind()) {
 
 @Composable
 private fun TransferRow(
-    row: RuleArchive.Row, selected: Boolean, item: Item?, transfer: RuleTransfer,
+    row: RuleArchive.Row, image: ImageBitmap?, selected: Boolean, item: Item?, transfer: RuleTransfer,
     overlap: Boolean, localEnabled: Boolean?, select: (Boolean) -> Unit
 ) {
     val rule = row.rule()
@@ -359,7 +362,7 @@ private fun TransferRow(
         Row(Modifier.fillMaxWidth().clickable { details = !details }.padding(start = 6.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Checkbox(selected, onCheckedChange = select, modifier = Modifier.semantics { contentDescription = title })
-            row.picture()?.let { ArchiveImage(it) }
+            RuleThumbnail(rule, image)
             Column(Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 6.dp)) {
                 Text(title)
                 Summary(ruleActionSummary(rule) + if (row.enabled()) "" else " · " + stringResource(R.string.rule_disabled))
@@ -395,9 +398,9 @@ private fun TransferRow(
 private val archiveDecoders = Semaphore(2)
 
 @Composable
-private fun ArchiveImage(picture: RuleArchive.Picture) {
+private fun rememberArchiveThumbnail(picture: RuleArchive.Picture): ImageBitmap? {
     // Archive images never consult or populate the local album cache, even for identical UUIDs.
-    key(picture) {
+    return key(picture) {
         val image by produceState<ImageBitmap?>(null) {
             value = withContext(Dispatchers.IO) {
                 archiveDecoders.withPermit {
@@ -411,6 +414,6 @@ private fun ArchiveImage(picture: RuleArchive.Picture) {
                 }
             }
         }
-        image?.let { Image(it, null, Modifier.size(48.dp)) }
+        image
     }
 }

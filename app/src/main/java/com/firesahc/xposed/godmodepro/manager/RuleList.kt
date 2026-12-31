@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -64,6 +65,20 @@ private fun WindowHeader(group: WindowGroup, hint: String?, first: Boolean) {
 }
 
 @Composable
+internal fun RuleThumbnail(rule: Rule, image: ImageBitmap?) {
+    val tint = MaterialTheme.colors.onSurface
+    Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = 0.06f)),
+        contentAlignment = Alignment.Center) {
+        if (image != null) Image(image, null, Modifier.fillMaxSize())
+        else Icon(when {
+            rule is Rule.WindowRule -> Icons.Default.Close
+            rule is Rule.ElementRule && rule.operation() is Rule.Modify -> Icons.Default.Edit
+            else -> Icons.Default.Info
+        }, null, tint = tint.copy(alpha = 0.55f))
+    }
+}
+
+@Composable
 private fun RuleRow(entry: Entry, model: ManagerModel, onOpenRule: (String) -> Unit) {
     val rule = entry.rule()
     val title = ruleTitle(rule)
@@ -71,16 +86,7 @@ private fun RuleRow(entry: Entry, model: ManagerModel, onOpenRule: (String) -> U
     Row(Modifier.fillMaxWidth().clickable { onOpenRule(rule.id()) }.heightIn(min = 72.dp)
         .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = 0.06f)),
-            contentAlignment = Alignment.Center) {
-            val image = rememberRuleThumbnail(entry)
-            if (image != null) Image(image, null, Modifier.fillMaxSize())
-            else Icon(when {
-                rule is Rule.WindowRule -> Icons.Default.Close
-                rule is Rule.ElementRule && rule.operation() is Rule.Modify -> Icons.Default.Edit
-                else -> Icons.Default.Info
-            }, null, tint = tint.copy(alpha = 0.55f))
-        }
+        RuleThumbnail(rule, rememberRuleThumbnail(entry))
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 6.dp)) {
             Text(title, style = MaterialTheme.typography.subtitle1, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(ruleActionSummary(rule), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.body2,
