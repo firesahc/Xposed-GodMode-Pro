@@ -30,6 +30,25 @@ internal class WindowGroup(val window: Rule.WindowSelector, val entries: List<En
 class ManagerModel(app: Application) : AndroidViewModel(app) {
     private val store = RuleManager(app)
     private val access = Mutex()
+    internal val transfer = RuleTransfer(app, viewModelScope, store) { plan ->
+        saving = true
+        try {
+            access.withLock {
+                withContext(NonCancellable) {
+                    val pictures = withContext(Dispatchers.IO) { store.importRules(plan) }
+                    invalidateRulePreviews()
+                    read()
+                    pictures to withContext(Dispatchers.IO) { store.deliverPending() }
+                }
+            }
+        } finally { saving = false }
+    }
+
+    override fun onCleared() {
+        transfer.reset()
+        super.onCleared()
+    }
+
     private val pm = app.packageManager
     var apps by mutableStateOf<List<AppRules>?>(null)
         private set
@@ -65,7 +84,12 @@ class ManagerModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun reload() {
-        viewModelScope.launch { access.withLock { read() } }
+        viewModelScope.launch {
+            access.withLock {
+                read()
+                withContext(Dispatchers.IO) { store.deliverPending() }
+            }
+        }
     }
 
     // null removes a rule only after confirmation from the album or details.

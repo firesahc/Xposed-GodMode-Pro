@@ -44,7 +44,14 @@ internal fun PreviewRegion.crop(width: Int, height: Int): Crop {
         (ceil(bottom() * height).toInt() - y).coerceAtLeast(1))
 }
 
-private fun decode(saved: RuleManager.Preview, thumbnail: Boolean): Bitmap? {
+private var previewGeneration by mutableIntStateOf(0)
+
+internal fun invalidateRulePreviews() {
+    previewGeneration++
+    thumbnails.evictAll()
+}
+
+internal fun decodePreview(saved: RuleManager.Preview, thumbnail: Boolean): Bitmap? {
     val bytes = saved.webp()
     if (bytes.size !in 1..RuleManager.MAX_PREVIEW_BYTES) return null
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -78,7 +85,7 @@ private fun rememberPreview(entry: RuleManager.Entry, thumbnail: Boolean): Detai
     if (!entry.hasPreview()) return null
     val context = LocalContext.current.applicationContext
     val rule = entry.rule()
-    val id = rule.packageName() + "/" + rule.id()
+    val id = previewGeneration.toString() + "/" + rule.packageName() + "/" + rule.id()
     return key(id, thumbnail) {
         val initial = if (thumbnail) thumbnails.get(id) else null
         val preview by produceState(initial?.let { DetailPreview(it.asImageBitmap(), PreviewRegion.TARGET) }) {
@@ -88,7 +95,7 @@ private fun rememberPreview(entry: RuleManager.Entry, thumbnail: Boolean): Detai
                     try {
                         val saved = RuleManager(context).preview(rule) ?: return@withPermit null
                         currentCoroutineContext().ensureActive()
-                        val image = decode(saved, thumbnail) ?: return@withPermit null
+                        val image = decodePreview(saved, thumbnail) ?: return@withPermit null
                         if (thumbnail) thumbnails.put(id, image)
                         DetailPreview(image.asImageBitmap(), saved.region())
                     } catch (_: RuntimeException) {
