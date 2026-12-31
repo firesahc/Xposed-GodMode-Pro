@@ -1,6 +1,4 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:locale="zh">
     <string name="rule_window_heading">%1$s · %2$s</string>
-    <string name="rule_window_title">标题：%1$s</string>
-    <string name="rule_window_marker">识别特征：%1$s</string>
     <string name="rule_window_conditions">窗口匹配条件</string>
 </resources>

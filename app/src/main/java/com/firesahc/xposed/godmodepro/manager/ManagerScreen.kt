@@ -12,7 +12,6 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -166,24 +165,10 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
             }
             Page.RULES -> if (!model.failed && app != null) {
                 LaunchedEffect(pkg) { if (id.isEmpty()) ruleScroll.scrollToItem(0) }
-                LazyColumn(state = ruleScroll) {
-                    item { Section(pkg) }
-                    app.windows.forEach { group ->
-                        item { WindowHeader(group) }
-                        items(group.entries, key = { it.rule().id() }) { row ->
-                            Row(Modifier.fillMaxWidth().clickable {
-                                id = row.rule().id()
-                                detailOrigin = Page.RULES
-                                page = Page.DETAILS
-                            }.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                rememberRuleThumbnail(row)?.let { image ->
-                                    Image(image, null, Modifier.padding(start = 16.dp).size(52.dp))
-                                }
-                                Box(Modifier.weight(1f)) { Preference(row.rule().label(), row.rule().operationLabel()) }
-                                Switch(row.enabled(), { model.change(row, it) }, enabled = !model.saving)
-                            }
-                        }
-                    }
+                RuleList(app, model, ruleScroll) { ruleId ->
+                    id = ruleId
+                    detailOrigin = Page.RULES
+                    page = Page.DETAILS
                 }
             }
             Page.DETAILS -> if (!model.failed && entry != null) Details(entry, model)
@@ -195,47 +180,11 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
 internal fun kind(entry: Entry) = windowKind(entry.rule().window())
 
 @Composable
-private fun windowKind(window: Rule.WindowSelector) = stringResource(when (window.kind()) {
+internal fun windowKind(window: Rule.WindowSelector) = stringResource(when (window.kind()) {
     Rule.Kind.DIALOG -> R.string.dialog_kind
     Rule.Kind.POPUP -> R.string.popup_kind
     else -> R.string.page_kind
 })
-
-@Composable
-private fun WindowHeader(group: WindowGroup) {
-    val window = group.window
-    Divider()
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colors.primary.copy(alpha = 0.06f))
-        .padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val host = window.host().substringAfter('/').removePrefix(window.host().substringBefore('/') + ".")
-            Text(stringResource(R.string.rule_window_heading, windowKind(window), host),
-                Modifier.weight(1f).padding(end = 8.dp), color = MaterialTheme.colors.primary,
-                style = MaterialTheme.typography.subtitle2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Summary(stringResource(R.string.rule_enabled_count, group.enabledCount, group.entries.size))
-        }
-        window.owner()?.let { WindowSummary(it) }
-        window.title()?.let { WindowSummary(stringResource(R.string.rule_window_title, it.value())) }
-        window.contains()?.let { marker ->
-            WindowSummary(stringResource(R.string.rule_window_marker, marker.self().summary()))
-            marker.descendant()?.let {
-                WindowSummary(stringResource(R.string.condition_label,
-                    stringResource(R.string.window_marker_descendant), it.summary()))
-            }
-        }
-    }
-}
-
-private fun Rule.ElementSelector.summary() = listOfNotNull(
-    text()?.value(), description()?.value(), resource(), viewClass()?.substringAfterLast('.'),
-    parentClass(), path()?.joinToString(" / ")
-).joinToString(" · ")
-
-@Composable
-private fun WindowSummary(text: String) {
-    Text(text, style = MaterialTheme.typography.body2, color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
-        maxLines = 2, overflow = TextOverflow.Ellipsis)
-}
 
 @Composable
 private fun Details(entry: Entry, model: ManagerModel) {
