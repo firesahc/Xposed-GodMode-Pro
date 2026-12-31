@@ -5,8 +5,21 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.dp
 
 class RulePreviewTest {
+    @Test fun onlyWindowAndContextImagesSupportMarkers() {
+        assertEquals(true, PreviewRegion.Kind.CONTEXT.supportsMark)
+        assertEquals(true, PreviewRegion.Kind.WINDOW.supportsMark)
+        assertEquals(false, PreviewRegion.Kind.TARGET.supportsMark)
+    }
+
+    @Test fun inlineViewportLimitsTallImagesAndKeepsThinTargetsTouchable() {
+        assertEquals(300.dp, inlinePreviewHeight(360.dp, 0.45f))
+        assertEquals(180.dp, inlinePreviewHeight(360.dp, 2f))
+        assertEquals(72.dp, inlinePreviewHeight(360.dp, 40f))
+    }
+
     @Test fun thumbnailSamplingStartsAtOneAndUsesTheCroppedEdge() {
         val target = PreviewRegion(PreviewRegion.Kind.CONTEXT, 0f, 0f, .25f, .125f)
         assertEquals(1, target.crop(1024, 1024).thumbnailSampleSize())

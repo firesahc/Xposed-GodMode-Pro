@@ -1,0 +1,4 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="zh">
+    <string name="rule_preview_heading">规则预览</string>
+    <string name="rule_preview_local">局部截图，仅显示目标本身，无法标记窗口内位置。</string>
+</resources>

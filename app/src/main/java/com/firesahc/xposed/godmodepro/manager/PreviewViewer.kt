@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.*
@@ -32,6 +34,13 @@ import com.firesahc.xposed.godmodepro.preview.PreviewRegion.Kind
 import com.firesahc.xposed.godmodepro.storage.RuleManager
 import kotlin.math.roundToInt
 
+internal val Kind.supportsMark: Boolean
+    get() = this == Kind.CONTEXT || this == Kind.WINDOW
+
+// Only bound the inline viewport. The bitmap and its marker share the same fitted rectangle.
+internal fun inlinePreviewHeight(width: Dp, ratio: Float): Dp =
+    (width / ratio).coerceIn(72.dp, 300.dp)
+
 @Composable
 internal fun RuleScreenshot(entry: RuleManager.Entry) {
     val rule = entry.rule()
@@ -41,16 +50,30 @@ internal fun RuleScreenshot(entry: RuleManager.Entry) {
     val ratio = preview.image.width.toFloat() / preview.image.height
     val open = stringResource(R.string.preview_fullscreen)
     val toggle = stringResource(if (marked) R.string.preview_hide_mark else R.string.preview_show_mark)
-    val hasMark = preview.region.kind() != Kind.TARGET
+    val hasMark = preview.region.kind().supportsMark
     Column(Modifier.padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.rule_preview_heading), Modifier.weight(1f),
+                style = MaterialTheme.typography.subtitle2)
             TextButton(onClick = { fullscreen = true }) { Text(open) }
-            if (hasMark) TextButton(onClick = { marked = !marked }) { Text(toggle) }
         }
-        // Constrain very narrow legacy captures without cropping them.
-        Screenshot(preview, rule.label(), marked, Modifier.fillMaxWidth()
-            .aspectRatio(ratio.coerceAtLeast(0.4f))
-            .clickable(onClickLabel = open) { fullscreen = true })
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            Screenshot(preview, rule.label(), marked, Modifier.fillMaxWidth()
+                .height(inlinePreviewHeight(maxWidth, ratio))
+                .clickable(onClickLabel = open) { fullscreen = true })
+        }
+        if (hasMark) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(marked, role = Role.Switch) { marked = it },
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.preview_show_mark), Modifier.weight(1f),
+                    style = MaterialTheme.typography.body2)
+                Switch(checked = marked, onCheckedChange = null)
+            }
+        } else {
+            Text(stringResource(R.string.rule_preview_local), Modifier.padding(vertical = 12.dp),
+                style = MaterialTheme.typography.body2, color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f))
+        }
     }
     if (fullscreen) Dialog(
         onDismissRequest = { fullscreen = false },
@@ -116,7 +139,7 @@ private fun Screenshot(preview: DetailPreview, label: String, marked: Boolean, m
         drawImage(image, dstOffset = IntOffset(origin.x.roundToInt(), origin.y.roundToInt()),
             dstSize = IntSize(fitted.width.roundToInt().coerceAtLeast(1), fitted.height.roundToInt().coerceAtLeast(1)))
         val region = preview.region
-        if (!marked || region.kind() == Kind.TARGET) return@Canvas
+        if (!marked || !region.kind().supportsMark) return@Canvas
         val start = origin + Offset(fitted.width * region.left(), fitted.height * region.top())
         val area = Size(fitted.width * (region.right() - region.left()),
             fitted.height * (region.bottom() - region.top()))
