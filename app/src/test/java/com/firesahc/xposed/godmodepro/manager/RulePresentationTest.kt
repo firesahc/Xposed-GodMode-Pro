@@ -57,4 +57,16 @@ class RulePresentationTest {
         assertEquals("立即查看", ruleTitle(rule))
         assertEquals("移除元素", ruleActionSummary(rule))
     }
+
+    @Test fun overlapRequiresSameSelectorAndSharedModifiedField() {
+        fun change(width: Int?, text: String?, condition: Rule.ElementConditions? = null) =
+            Rule.ElementRule(UUID.randomUUID().toString(), pkg, page(condition), null, anchor, Rule.Target.ELEMENT)
+                .withOperation(Rule.Modify(width, null, null, null, text, null))
+        val size = change(0, null)
+        val clear = change(null, "")
+        val otherPage = change(0, "", marker("其他"))
+        val both = change(120, "替换")
+        assertEquals(emptySet<Rule>(), overlappingModifications(listOf(size, clear, otherPage)))
+        assertEquals(setOf(size, clear, both), overlappingModifications(listOf(both, size, clear, otherPage)))
+    }
 }

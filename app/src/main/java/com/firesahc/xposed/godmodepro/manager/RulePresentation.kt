@@ -43,6 +43,26 @@ internal fun ruleActionSummary(rule: Rule): String {
 internal fun Rule.WindowSelector.shortHost() =
     host().substringAfter('/').removePrefix(host().substringBefore('/') + ".")
 
+/** Static warning only. Different selectors may still resolve to the same view at runtime. */
+internal fun overlappingModifications(enabled: List<Rule>): Set<Rule> {
+    val first = mutableMapOf<Pair<Rule.ElementTargetSelector, Int>, Rule>()
+    val overlaps = mutableSetOf<Rule>()
+    for (rule in enabled) {
+        if (rule !is Rule.ElementRule) continue
+        val op = rule.operation() as? Rule.Modify ?: continue
+        listOf(op.width(), op.height(), op.alpha(), op.textSize(), op.text(), op.image())
+            .forEachIndexed { index, value ->
+                if (value != null) {
+                    first.putIfAbsent(rule.selector() to index, rule)?.let {
+                        overlaps.add(it)
+                        overlaps.add(rule)
+                    }
+                }
+            }
+    }
+    return overlaps
+}
+
 private fun Rule.TextCondition.hint() = when (mode()) {
     Rule.Mode.EXACT -> value()
     Rule.Mode.CONTAINS -> "包含「${value()}」"

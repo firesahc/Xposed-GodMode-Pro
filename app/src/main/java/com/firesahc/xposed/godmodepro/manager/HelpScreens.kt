@@ -41,7 +41,9 @@ fun SettingsContent(
     shortcut: Boolean,
     overlay: Boolean,
     notifications: Boolean,
-    logs: () -> Unit
+    logs: () -> Unit,
+    importRules: () -> Unit,
+    exportRules: () -> Unit
 ) {
     val online = produceState<Int?>(initialValue = null) {
         value = withContext(Dispatchers.IO) {
@@ -92,6 +94,8 @@ fun SettingsContent(
             RuleManager.setPreviewsEnabled(activity, it)
             savePreviews.value = it
         }
+        Preference(stringResource(R.string.transfer_import), stringResource(R.string.transfer_import_hint), importRules)
+        Preference(stringResource(R.string.transfer_export), stringResource(R.string.transfer_export_hint), exportRules)
     }
 }
 

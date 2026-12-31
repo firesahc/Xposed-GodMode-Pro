@@ -2,6 +2,7 @@ package com.firesahc.xposed.godmodepro.manager
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -25,7 +26,8 @@ import com.firesahc.xposed.godmodepro.storage.RuleManager.Entry
 
 private enum class Page(val title: Int) {
     HOME(R.string.app_name), SETTINGS(R.string.settings), LOGS(R.string.diagnostic_logs), GUIDE(R.string.guide),
-    ABOUT(R.string.about), RULES(R.string.app_rules), DETAILS(R.string.rule_details)
+    ABOUT(R.string.about), RULES(R.string.app_rules), DETAILS(R.string.rule_details),
+    IMPORT(R.string.transfer_import), EXPORT(R.string.transfer_export)
 }
 
 @Composable
@@ -47,6 +49,9 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
     var id by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     var detailOrigin by rememberSaveable { mutableStateOf(Page.HOME) }
+    var transferOrigin by rememberSaveable { mutableStateOf(Page.SETTINGS) }
+    val transfer = model.transfer
+    val transferring = page == Page.IMPORT || page == Page.EXPORT
     val albumScrolls = rememberSaveableStateHolder()
     val homeScroll = rememberLazyListState()
     val ruleScroll = rememberLazyListState()
@@ -54,11 +59,37 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
     val entry = app?.entries?.find { it.rule().id() == id }
     fun back() {
         when {
+            transferring -> if (!transfer.committing) {
+                transfer.reset()
+                page = transferOrigin
+            }
             page == Page.DETAILS -> page = detailOrigin
             page == Page.LOGS -> page = Page.SETTINGS
             page != Page.HOME -> page = Page.HOME
             else -> query = null
         }
+    }
+    val picker = documentPicker(ActivityResultContracts.OpenDocument(), transfer::choosingImport) { uri ->
+        if (page == Page.SETTINGS && !transfer.busy) {
+            transferOrigin = page
+            transfer.open(uri)
+            page = Page.IMPORT
+        }
+    }
+    fun export(entries: List<Entry>, partial: Boolean = false) {
+        if (entries.isEmpty() || model.failed || model.saving || model.apps == null) {
+            val message = when {
+                model.failed -> R.string.rule_read_error
+                model.saving || model.apps == null -> R.string.transfer_loading
+                else -> R.string.no_rules
+            }
+            Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+            if (model.failed) model.reload()
+            return
+        }
+        transferOrigin = page
+        transfer.beginExport(entries, partial)
+        page = Page.EXPORT
     }
     BackHandler(page != Page.HOME || query != null) { back() }
     LaunchedEffect(page, app, entry, model.apps) {
@@ -95,7 +126,7 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
             navigationIcon = {
                 if (home && !search) Icon(painterResource(R.drawable.ic_angel_small), null,
                     Modifier.padding(start = 12.dp).size(24.dp))
-                else IconButton(onClick = ::back) {
+                else IconButton(onClick = ::back, enabled = !transferring || !transfer.committing) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                 }
             },
@@ -107,6 +138,30 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                     IconButton(onClick = { page = Page.SETTINGS }) {
                         Icon(Icons.Default.Settings, stringResource(R.string.settings))
                     }
+                } else if (!model.failed && app != null &&
+                    (page == Page.RULES || (page == Page.DETAILS && entry != null))) {
+                    var menu by remember(page) { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { menu = true }, enabled = !model.saving) {
+                            Icon(Icons.Default.MoreVert, stringResource(R.string.transfer_export))
+                        }
+                        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                            if (page == Page.DETAILS && entry != null) {
+                                DropdownMenuItem(onClick = { menu = false; export(listOf(entry), true) }) {
+                                    Text(stringResource(R.string.transfer_export))
+                                }
+                            } else {
+                                DropdownMenuItem(onClick = { menu = false; export(app.entries) }) {
+                                    Text(stringResource(R.string.transfer_export_app))
+                                }
+                                DropdownMenuItem(onClick = {
+                                    menu = false
+                                    export(app.entries, true)
+                                    transfer.selected = emptySet()
+                                }) { Text(stringResource(R.string.transfer_choose)) }
+                            }
+                        }
+                    }
                 }
             },
             backgroundColor = MaterialTheme.colors.surface, contentColor = MaterialTheme.colors.onSurface,
@@ -117,8 +172,11 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
             else if (model.apps == null || model.saving) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         when (page) {
-            Page.SETTINGS -> SettingsContent(activity, activity.shortcut,
-                activity.overlay, activity.notificationsAllowed) { page = Page.LOGS }
+            Page.SETTINGS -> SettingsContent(activity, activity.shortcut, activity.overlay, activity.notificationsAllowed,
+                logs = { page = Page.LOGS },
+                importRules = { picker(arrayOf("*/*")) },
+                exportRules = { export(model.apps.orEmpty().flatMap { it.entries }) })
+            Page.IMPORT, Page.EXPORT -> RuleTransferScreen(model, page == Page.IMPORT, ::back)
             Page.LOGS -> DiagnosticsScreen(model.apps.orEmpty())
             Page.GUIDE -> GuideContent()
             Page.ABOUT -> AboutContent()
@@ -152,6 +210,7 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                             AppRuleAlbum(group, model, onOpenApp = {
                                 id = ""
                                 pkg = group.pkg
+                                ruleScroll.requestScrollToItem(0)
                                 page = Page.RULES
                             }, onOpenRule = { ruleId ->
                                 pkg = group.pkg
@@ -164,7 +223,6 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                 }
             }
             Page.RULES -> if (!model.failed && app != null) {
-                LaunchedEffect(pkg) { if (id.isEmpty()) ruleScroll.scrollToItem(0) }
                 RuleList(app, model, ruleScroll) { ruleId ->
                     id = ruleId
                     detailOrigin = Page.RULES

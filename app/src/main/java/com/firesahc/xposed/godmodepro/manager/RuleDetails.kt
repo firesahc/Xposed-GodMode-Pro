@@ -40,11 +40,7 @@ internal fun RuleDetails(appLabel: String, entry: Entry, model: ManagerModel) {
                 modifier = Modifier.semantics { contentDescription = label }, enabled = !model.saving)
         }
         RuleScreenshot(entry)
-        DetailSection(R.string.rule_window_conditions) { WindowConditions(rule.window()) }
-        if (rule is Rule.ElementRule) {
-            DetailSection(R.string.detail_element_conditions) { ElementMatch(rule) }
-        }
-        DetailSection(R.string.effect) { OperationDetails(rule) }
+        RuleDefinition(rule)
         TextButton(onClick = { confirm = true }, enabled = !model.saving,
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colors.error),
             modifier = Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 48.dp)) {
@@ -52,6 +48,15 @@ internal fun RuleDetails(appLabel: String, entry: Entry, model: ManagerModel) {
         }
     }
     if (confirm) DeleteRuleDialog(entry, model) { confirm = false }
+}
+
+@Composable
+internal fun RuleDefinition(rule: Rule) {
+    DetailSection(R.string.rule_window_conditions) { WindowConditions(rule.window()) }
+    if (rule is Rule.ElementRule) {
+        DetailSection(R.string.detail_element_conditions) { ElementMatch(rule) }
+    }
+    DetailSection(R.string.effect) { OperationDetails(rule) }
 }
 
 private fun Modifier.detailPanel(color: Color) = fillMaxWidth().padding(horizontal = 12.dp)
