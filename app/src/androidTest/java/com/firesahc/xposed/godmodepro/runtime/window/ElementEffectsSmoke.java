@@ -166,6 +166,8 @@ public final class ElementEffectsSmoke {
             check(next.getTop() == 120 && label.getWidth() == 160 && label.getHeight() == 60
                     && label.getTextSize() == 14f && label.getAlpha() == 1f, "combined restoration");
 
+            verifyWindowMarker(activity, runtime, binding, row, label);
+
             row.removeView(label);
             check(runtime.setRules(List.of(resize, keep)), "keep with resize");
             row.addView(label);
@@ -306,6 +308,29 @@ public final class ElementEffectsSmoke {
             row.removeView(other);
             row.removeView(label);
         }
+    }
+
+    private static void verifyWindowMarker(Activity activity, WindowRuntime runtime, WindowBinding binding,
+                                           LinearLayout row, TextView label) {
+        var parent = new Rule.ElementSelector(LinearLayout.class.getName(),
+                activity.getResources().getResourceName(row.getId()), null, null, null, null);
+        var child = new Rule.ElementSelector(TextView.class.getName(), null,
+                new Rule.TextCondition(Rule.Mode.EXACT, "sample"), null, null, null);
+        var window = new Rule.WindowSelector(Rule.Kind.ACTIVITY, activity.getComponentName().flattenToString(),
+                null, null, null, new Rule.ElementConditions(parent, child));
+        var rule = new Rule.ElementRule(UUID.randomUUID().toString(), activity.getPackageName(), window,
+                null, parent, Rule.Target.ELEMENT).withOperation(new Modify(null, null, 0.25f, null, null, null));
+        check(runtime.setRules(List.of(RuleCodec.encode(rule))) && runtime.requiresBindingObservation()
+                && !runtime.requiresEarlyObservation(), "window marker alone requires list boundaries");
+        binding.onGlobalLayout();
+        binding.onPreDraw();
+        check(row.getAlpha() == 0.25f, "window marker authorizes element effect");
+        label.setText("other");
+        binding.onGlobalLayout();
+        binding.onPreDraw();
+        check(row.getAlpha() == 1f, "lost window child releases element effect");
+        label.setText("sample");
+        check(runtime.setRules(List.of()), "clear window marker");
     }
 
     private static void verifyCombinedRecheck(Activity activity, WindowRuntime runtime, WindowBinding binding,

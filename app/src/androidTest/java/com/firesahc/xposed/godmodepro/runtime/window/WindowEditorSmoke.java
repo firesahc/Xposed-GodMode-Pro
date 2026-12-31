@@ -41,15 +41,16 @@ final class WindowEditorSmoke {
                     && marker.getResources().getResourceName(marker.getId()).equals(pinned.getString("evidenceResource"))
                     && "Section X".equals(pinned.getString("evidenceText"))
                     && "Section description".equals(pinned.getString("evidenceDescription")), "window details");
-            editor.command("beginEvidence");
-            check(editor.command("cancelEvidence").getBoolean("evidence"), "cancel retains pin");
+            var choosing = editor.command("beginEvidence");
+            check(editor.command("cancelEvidence:" + coordinate(choosing)).getBoolean("evidence"), "cancel retains pin");
             var first = capture(editor, editor.command("enterElements"), "First target");
             var next = editor.command("reset"); // save and undo share this success command
             var second = capture(editor, next, "Second target");
             check(!first.id().equals(second.id()) && first.window().equals(second.window()), "inherit");
-            check("Section X".equals(second.window().contains().text().value()), "encoded pin");
+            check("Section X".equals(second.window().contains().self().text().value()), "encoded pin");
             check(editor.command("back").getBoolean("evidence"), "back retains pin");
             verifyDescendant(editor, column, marker);
+            verifyWindowDescendant(editor, column);
             pin(editor, "First target");
             check(!editor.command("status").containsKey("evidenceDescription"), "absent description");
             var replacement = capture(editor, editor.command("enterElements"), "First target");
@@ -83,10 +84,12 @@ final class WindowEditorSmoke {
         check(LinearLayout.class.getName().equals(parent.getString("elementClass")), "anonymous parent");
         String id = parent.getString("selectionId");
         editor.command("op:set:" + id + ":op:gone");
-        var candidate = editor.command("beginDescendant");
-        check(candidate.getBoolean("choosingDescendant") && candidate.getInt("total") == 3, "child scope");
-        check(id.equals(editor.command("cancelEvidence").getString("selectionId")), "cancel retains parent");
-        candidate = find(editor, editor.command("beginDescendant"), "Section X");
+        var candidate = editor.command("beginDescendant:" + coordinate(parent));
+        check(candidate.getBoolean("choosingDescendant") && candidate.getInt("total") == 3
+                && "ELEMENT_DESCENDANT".equals(candidate.getString("evidenceRole")), "child scope");
+        parent = editor.command("cancelEvidence:" + coordinate(candidate));
+        check(id.equals(parent.getString("selectionId")), "cancel retains parent");
+        candidate = find(editor, editor.command("beginDescendant:" + coordinate(parent)), "Section X");
         String configure = "evidenceCondition:" + coordinate(candidate) + ":";
         check(!editor.command(configure + "text:EXACT:Elsewhere").getBoolean("canConfirmEvidence"), "wrong value");
         editor.command(configure + "text:CONTAINS:Section");
@@ -102,19 +105,60 @@ final class WindowEditorSmoke {
         check(editor.command("preview").getBoolean("previewing") && column.getVisibility() != View.VISIBLE,
                 "preview affects parent");
         var saved = (Rule.ElementRule) RuleCodec.decode(editor.capture());
-        check(saved.window().contains().text().mode() == Rule.Mode.PREFIX
-                && saved.window().contains().description() == null
+        check(saved.window().contains().self().text().mode() == Rule.Mode.PREFIX
+                && saved.window().contains().self().description() == null
                 && saved.conditions().descendant().text().mode() == Rule.Mode.CONTAINS
                 && saved.conditions().descendant().path().equals(java.util.List.of(0)),
                 "capture both predicates while parent hidden");
-        editor.command("cancelPreview");
+        parent = editor.command("cancelPreview");
         check(column.getVisibility() == View.VISIBLE, "restore parent");
-        check(!editor.command("clearDescendant").getBoolean("canSave"), "anonymous parent needs evidence");
-        candidate = find(editor, editor.command("beginDescendant"), "Section Y");
+        parent = editor.command("clearDescendant:" + coordinate(parent));
+        check(!parent.getBoolean("canSave"), "anonymous parent needs evidence");
+        candidate = find(editor, editor.command("beginDescendant:" + coordinate(parent)), "Section Y");
         editor.command("confirmEvidence:" + coordinate(candidate));
         marker.setText("Section X");
         check(editor.capture() == null, "changed child blocks capture despite matching window");
         editor.command("back");
+    }
+
+    private static void verifyWindowDescendant(TargetEditor editor, LinearLayout column) {
+        find(editor, editor.command("beginEvidence"), "Section X");
+        var parent = editor.command("prev");
+        check("WINDOW_ELEMENT".equals(parent.getString("evidenceRole"))
+                && parent.getBoolean("canChooseDescendant") && !parent.getBoolean("canConfirmEvidence"),
+                "anonymous window marker needs evidence");
+        var child = editor.command("beginDescendant:" + coordinate(parent));
+        check("WINDOW_DESCENDANT".equals(child.getString("evidenceRole"))
+                && child.getInt("total") == 3 && !child.getBoolean("canChooseDescendant"), "bounded window scope");
+        check("WINDOW_DESCENDANT".equals(editor.command("confirmEvidence:" + coordinate(parent))
+                .getString("evidenceRole")), "reject stale parent command");
+        parent = editor.command("cancelEvidence:" + coordinate(child));
+        check("WINDOW_ELEMENT".equals(parent.getString("evidenceRole"))
+                && !parent.getBoolean("canConfirmEvidence"), "cancel child retains anonymous parent");
+        child = find(editor, editor.command("beginDescendant:" + coordinate(parent)), "Second target");
+        parent = editor.command("confirmEvidence:" + coordinate(child));
+        check("WINDOW_ELEMENT".equals(parent.getString("evidenceRole")) && parent.getBoolean("descendant")
+                && parent.getBoolean("canConfirmEvidence"), "child confirmation returns to parent");
+        var pinned = editor.command("confirmEvidence:" + coordinate(parent));
+        check("windows".equals(pinned.getString("page")) && pinned.getBoolean("evidence")
+                && !pinned.getString("evidenceDescendantLabel", "").isEmpty(), "window child summary");
+        var rule = capture(editor, editor.command("enterElements"), "First target");
+        check(LinearLayout.class.getName().equals(rule.window().contains().self().viewClass())
+                && "Second target".equals(rule.window().contains().descendant().text().value()), "encoded window child");
+        editor.command("back");
+        parent = editor.command("beginEvidence");
+        parent = editor.command("clearDescendant:" + coordinate(parent));
+        check(!parent.getBoolean("canConfirmEvidence"), "clearing only child cannot broaden the rule");
+        pinned = editor.command("cancelEvidence:" + coordinate(parent));
+        check(!pinned.getString("evidenceDescendantLabel", "").isEmpty(), "cancel parent restores pin");
+        column.removeViewAt(2);
+        label(column, android.R.id.button2, "Second target");
+        column.measure(View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY));
+        column.layout(0, 0, 300, 240);
+        check(editor.command("status").getBoolean("evidenceInvalid"), "replacement cannot inherit child pin");
+        check("windows".equals(editor.command("enterElements").getString("page")), "block replaced window child");
+        check(editor.command("clearEvidence").getBoolean("windowReady"), "clear lost window marker");
     }
 
     private static TextView label(LinearLayout column, int id, String text) {
