@@ -16,8 +16,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.firesahc.xposed.godmodepro.R
@@ -32,10 +32,7 @@ private enum class Page(val title: Int) {
 
 @Composable
 fun ManagerScreen(activity: MainActivity, model: ManagerModel) {
-    val background = colorResource(R.color.manager_background)
-    val accent = colorResource(R.color.manager_accent)
-    val colors = if (isSystemInDarkTheme()) darkColors() else lightColors(onSurface = Color(0xff212121))
-    MaterialTheme(colors.copy(background = background, surface = background, primary = accent, secondary = accent, secondaryVariant = accent)) {
+    GodModeTheme {
         Surface(Modifier.fillMaxSize()) {
             Content(activity, model)
         }
@@ -121,11 +118,11 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                         })
                     LaunchedEffect(Unit) { focus.requestFocus() }
                 } else Text(if (page == Page.RULES && app != null) app.label else stringResource(page.title),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             },
             navigationIcon = {
                 if (home && !search) Icon(painterResource(R.drawable.ic_angel_small), null,
-                    Modifier.padding(start = 12.dp).size(24.dp))
+                    Modifier.padding(start = 12.dp).size(30.dp), tint = MaterialTheme.colors.primary)
                 else IconButton(onClick = ::back, enabled = !transferring || !transfer.committing) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                 }
@@ -165,7 +162,7 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                 }
             },
             backgroundColor = MaterialTheme.colors.surface, contentColor = MaterialTheme.colors.onSurface,
-            elevation = 2.dp
+            elevation = 0.dp
         )
         if (home || page == Page.RULES || page == Page.DETAILS) {
             if (model.failed) Preference(stringResource(R.string.rule_read_error), onClick = model::reload)
@@ -180,27 +177,29 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
             Page.LOGS -> DiagnosticsScreen(model.apps.orEmpty())
             Page.GUIDE -> GuideContent()
             Page.ABOUT -> AboutContent()
-            Page.HOME -> LazyColumn(state = homeScroll) {
+            Page.HOME -> LazyColumn(state = homeScroll, contentPadding = PaddingValues(bottom = 16.dp)) {
                 if (!search) {
                     item {
-                        Section(stringResource(R.string.general))
-                        val summary = when {
-                            !activity.editingEnabled -> R.string.master_off
-                            !activity.overlay -> R.string.master_overlay
-                            activity.notificationsAllowed && activity.shortcut -> R.string.master_shortcut
-                            else -> R.string.master_tile
+                        EditorPermission(activity.editingEnabled, activity.overlay,
+                            activity.notificationsAllowed && activity.shortcut, activity::updateEditorPermission)
+                        Row(Modifier.padding(horizontal = 12.dp)) {
+                            TextButton({ page = Page.GUIDE }, Modifier.weight(1f).heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.guide))
+                            }
+                            TextButton({ page = Page.ABOUT }, Modifier.weight(1f).heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.about))
+                            }
                         }
-                        Toggle(stringResource(R.string.master), activity.editingEnabled,
-                            summary = stringResource(summary), onChange = activity::updateEditorPermission)
-                        Preference(stringResource(R.string.guide)) { page = Page.GUIDE }
-                        Preference(stringResource(R.string.about)) { page = Page.ABOUT }
-                        Divider()
                     }
                 }
-                item { Section(stringResource(R.string.app_rules)) }
-                if (!model.failed) model.apps?.let { apps ->
+                val results = model.apps?.takeUnless { model.failed }?.let { apps ->
                     val filter = query.orEmpty().trim()
-                    val results = apps.filter { it.label.contains(filter, true) || it.pkg.contains(filter, true) }
+                    if (filter.isEmpty()) apps else apps.filter {
+                        it.label.contains(filter, true) || it.pkg.contains(filter, true)
+                    }
+                }
+                item { AppRulesHeading(results?.size) }
+                if (results != null) {
                     if (results.isEmpty()) item {
                         if (search) Preference(stringResource(R.string.no_match))
                         else Preference(stringResource(R.string.no_rules), stringResource(R.string.no_rules_hint))

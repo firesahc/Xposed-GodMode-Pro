@@ -155,7 +155,7 @@ private class IncompleteExport : java.io.IOException()
                 }
             }
             if (notice.isNotEmpty()) Preference(notice, onClick = { notice = "" })
-            Divider()
+            GroupDivider()
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 Choice(listOf("所有来源", "管理端", "系统端", "目标端"), domain) { domain = it }
                 Choice(listOf("所有级别") + levels.drop(1), level) { level = it }
@@ -177,7 +177,7 @@ private class IncompleteExport : java.io.IOException()
             val advice = explanation?.let { "${it.action}\n${row.optString("event")} · " }.orEmpty()
             SelectionContainer { Preference(title, advice + "接收 " + dates.format(Date(row.optLong("receivedMs"))) +
                 " · 发生 " + dates.format(Date(row.optLong("timestamp"))) + "\n" + info) }
-            Divider()
+            GroupDivider()
         }
         if (page?.more == true) item {
             TextButton(enabled = !busy, onClick = {

@@ -55,6 +55,7 @@ private fun WindowHeader(group: WindowGroup, hint: String?, first: Boolean) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.rule_window_heading, windowKind(window), window.shortHost()),
                 Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.subtitle2,
+                color = MaterialTheme.colors.primary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(stringResource(R.string.rule_enabled_count, group.enabledCount, group.entries.size),
                 style = MaterialTheme.typography.caption, color = secondary)
@@ -70,12 +71,14 @@ internal fun RuleThumbnail(rule: Rule, image: ImageBitmap?) {
     Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = 0.06f)),
         contentAlignment = Alignment.Center) {
         if (image != null) Image(image, null, Modifier.fillMaxSize())
-        else Icon(when {
-            rule is Rule.WindowRule -> Icons.Default.Close
-            rule is Rule.ElementRule && rule.operation() is Rule.Modify -> Icons.Default.Edit
-            else -> Icons.Default.Info
-        }, null, tint = tint.copy(alpha = 0.55f))
+        else Icon(ruleIcon(rule), null, tint = tint.copy(alpha = 0.55f))
     }
+}
+
+internal fun ruleIcon(rule: Rule) = when {
+    rule is Rule.WindowRule -> Icons.Default.Close
+    rule is Rule.ElementRule && rule.operation() is Rule.Modify -> Icons.Default.Edit
+    else -> Icons.Default.Info
 }
 
 @Composable

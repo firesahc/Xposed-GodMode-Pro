@@ -1,8 +1,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:locale="zh">
     <string name="transfer_export">导出规则</string>
-    <string name="transfer_export_hint">备份所有应用，或选择要分享的规则</string>
     <string name="transfer_import">导入规则</string>
-    <string name="transfer_import_hint">从 ZIP 文件选择规则，确认前可查看修改内容</string>
     <string name="transfer_export_app">导出全部规则</string>
     <string name="transfer_choose">选择规则导出</string>
     <string name="transfer_no_picker">无法打开系统文件选择器</string>

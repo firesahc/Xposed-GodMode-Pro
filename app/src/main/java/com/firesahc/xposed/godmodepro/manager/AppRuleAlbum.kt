@@ -16,14 +16,26 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.firesahc.xposed.godmodepro.R
 import com.firesahc.xposed.godmodepro.storage.RuleManager.Entry
 
+@Composable
+internal fun AppRulesHeading(count: Int?) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+        .semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.app_rules), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+        if (count != null) Summary(stringResource(R.string.rule_app_count, count))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AppRuleAlbum(
     group: AppRules,
@@ -35,26 +47,28 @@ internal fun AppRuleAlbum(
     val enabled = group.entries.count { it.enabled() }
     val total = group.entries.size
     val secondary = MaterialTheme.colors.onSurface.copy(alpha = 0.65f)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp)
-        .clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colors.surface)) {
+    Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onOpenApp).heightIn(min = 48.dp)
-            .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            group.icon?.let { Image(it, null, Modifier.padding(end = 8.dp).size(22.dp)) }
-            Text(group.label, Modifier.weight(1f), fontSize = 14.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (enabled == total) stringResource(R.string.rule_count, total)
-                else stringResource(R.string.rule_enabled_count, enabled, total),
-                Modifier.padding(start = 8.dp), fontSize = 12.sp, color = secondary)
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = secondary)
+            .padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            group.icon?.let { Image(it, null, Modifier.padding(end = 10.dp).size(28.dp)) }
+            FlowRow(Modifier.weight(1f).padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(group.label, Modifier.alignByBaseline(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (enabled == total) stringResource(R.string.rule_count, total)
+                    else stringResource(R.string.rule_enabled_count, enabled, total),
+                    Modifier.alignByBaseline(), fontSize = 13.sp, color = secondary)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = secondary)
         }
-        LazyRow(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        LazyRow(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(group.entries, key = { it.rule().id() }) { entry ->
                 AlbumCard(entry,
                     onClick = { onOpenRule(entry.rule().id()) },
                     onLongClick = { if (!model.saving) deleting = entry.rule().id() })
             }
         }
+        GroupDivider()
     }
     deleting?.let { id ->
         group.entries.find { it.rule().id() == id }?.let { entry ->
@@ -68,15 +82,14 @@ internal fun AppRuleAlbum(
 private fun AlbumCard(entry: Entry, onClick: () -> Unit, onLongClick: () -> Unit) {
     val preview = rememberRuleThumbnail(entry)
     val rule = entry.rule()
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(10.dp)
     val tint = MaterialTheme.colors.onSurface
     val disabled = stringResource(R.string.rule_disabled)
     val width = if (preview == null) 120.dp else
         (64f * preview.width / preview.height).coerceIn(64f, 160f).dp
     Box(Modifier.size(width, 64.dp).clip(shape)
         .background(tint.copy(alpha = 0.045f))
-        .border(1.dp, if (preview == null) tint.copy(alpha = 0.12f)
-            else Color.Red.copy(alpha = if (entry.enabled()) 0.72f else 0.32f), shape)
+        .border(1.dp, tint.copy(alpha = 0.10f), shape)
         .combinedClickable(onClick = onClick, onLongClickLabel = stringResource(R.string.delete_rule),
             onLongClick = onLongClick)
         .semantics { if (!entry.enabled()) stateDescription = disabled }) {
@@ -84,17 +97,22 @@ private fun AlbumCard(entry: Entry, onClick: () -> Unit, onLongClick: () -> Unit
         if (preview != null) {
             Image(preview, rule.label(), content)
         } else {
-            Column(content.padding(horizontal = 8.dp), verticalArrangement = Arrangement.Center) {
-                Text(if (rule.closesWindow()) kind(entry) else rule.operationLabel(),
-                    style = MaterialTheme.typography.caption, color = tint.copy(alpha = 0.7f),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(content.padding(horizontal = 8.dp), verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(ruleIcon(rule), null, Modifier.size(16.dp), tint = MaterialTheme.colors.primary)
+                    Text(if (rule.closesWindow()) kind(entry) else rule.operationLabel(),
+                        style = MaterialTheme.typography.caption, color = tint.copy(alpha = 0.7f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 Text(rule.label(), style = MaterialTheme.typography.body2, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }
         }
         if (!entry.enabled()) {
-            Text(disabled, Modifier.align(Alignment.TopEnd).background(Color.Black.copy(alpha = 0.72f))
-                .padding(horizontal = 4.dp), color = Color.White, fontSize = 10.sp, maxLines = 1)
+            Text(disabled, Modifier.align(Alignment.TopEnd).padding(3.dp)
+                .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+                .padding(horizontal = 5.dp, vertical = 1.dp), color = Color.White, fontSize = 11.sp, maxLines = 1)
         }
     }
 }

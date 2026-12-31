@@ -64,8 +64,7 @@ private fun Modifier.detailPanel(color: Color) = fillMaxWidth().padding(horizont
 
 @Composable
 private fun DetailSection(title: Int, content: @Composable () -> Unit) {
-    Text(stringResource(title), Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp)
-        .semantics { heading() }, style = MaterialTheme.typography.subtitle2)
+    Section(stringResource(title))
     SelectionContainer { Column(Modifier.detailPanel(rulePanelColor())) { content() } }
 }
 
