@@ -45,7 +45,6 @@ android {
         buildConfig = true
         compose = true
         aidl = true
-        viewBinding = true
     }
     buildTypes {
         release {

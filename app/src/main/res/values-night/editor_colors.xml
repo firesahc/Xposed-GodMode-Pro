@@ -8,5 +8,4 @@
     <color name="tool_divider">#29FFFFFF</color>
     <color name="tool_outline">#52FFFFFF</color>
     <color name="tool_selected">#2079D0FF</color>
-    <color name="tool_ripple">#3079D0FF</color>
 </resources>
