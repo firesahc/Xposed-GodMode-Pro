@@ -236,7 +236,7 @@ final class EditorContent {
                 : feed ? R.string.range_anchor : R.string.editor_element_filters);
         filters.matchPath.setText(descendant ? R.string.editor_descendant_path
                 : feed ? R.string.relative_path : R.string.absolute_path);
-        renderDescendant(state, !evidence && !feed, enabled);
+        renderDescendant(state, !evidence, enabled);
         filters.matchParentType.setChecked(state.getBoolean("parent"));
         filters.matchPath.setChecked(state.getBoolean("path"));
         optional(filters.parentValue, state.getString("ruleParent"));
@@ -245,13 +245,13 @@ final class EditorContent {
         showCondition(state, filters.matchDescription, "description", R.string.element_description, enabled);
     }
 
-    private void renderDescendant(Bundle state, boolean unique, boolean enabled) {
+    private void renderDescendant(Bundle state, boolean editingElement, boolean enabled) {
         var filters = ui.filters;
         boolean available = state.getBoolean("canChooseDescendant");
         boolean invalid = state.getBoolean("descendantInvalid");
         boolean pinned = state.getBoolean("descendant") || invalid;
-        show(filters.beginDescendant.getRoot(), unique && (available || pinned));
-        show(filters.clearDescendant, unique && pinned);
+        show(filters.beginDescendant.getRoot(), editingElement && (available || pinned));
+        show(filters.clearDescendant, editingElement && pinned);
         int action = invalid ? R.string.editor_evidence_reselect : pinned ? R.string.change_evidence : R.string.set_evidence;
         String summary = invalid ? context.getString(R.string.editor_evidence_stale) : state.getString("descendantLabel");
         entry(filters.beginDescendant, R.string.editor_descendant, action, summary, enabled && available, true);

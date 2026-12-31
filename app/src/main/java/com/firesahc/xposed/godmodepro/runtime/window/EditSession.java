@@ -165,7 +165,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     }
 
     private boolean canChooseChild() {
-        return selected != null && options != null && !options.item() && !stale && !previewing();
+        return selected != null && options != null && !stale && !previewing();
     }
 
     public ElementSequence<View> descendants() {
@@ -301,7 +301,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     }
 
     public boolean changeMode(ElementSelectionOptions.Mode mode) {
-        if (selection == null || selected == null || stale || previewing() || descendantMarker != null) return false;
+        if (selection == null || selected == null || stale || previewing()) return false;
         if (options.mode() == mode) return true;
         return select(selected, options, null, mode);
     }
@@ -327,14 +327,14 @@ public final class EditSession implements View.OnAttachStateChangeListener {
             if (next != null) {
                 Rule.TextCondition automatic = null;
                 if (next == ElementSelectionOptions.Mode.UNIQUE) {
-                    var initial = RuleCapture.select(snapshot, index, marker, null, null, null).selector();
+                    var initial = RuleCapture.select(snapshot, index, marker, null, null, descendantMarker).selector();
                     if (initial != null) automatic = initial.conditions().self().text();
                 }
                 requested = options.switchTo(next, snapshot.nodes().get(index), automatic);
                 operation = null;
             }
             boolean inFeed = requested != null && requested.item();
-            if (inFeed && (feed.item() == null || descendantMarker != null)) return false;
+            if (inFeed && feed.item() == null) return false;
             var result = RuleCapture.select(snapshot, index, marker, requested, feed, descendantMarker);
             container = inFeed ? tree.view(snapshot.nodes().get(root).parentIndex()) : null;
             target = inFeed && requested.itemRoot() ? tree.view(root) : view;

@@ -199,8 +199,8 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if (page != Page.WINDOWS && ("beginEvidence".equals(action) || "clearEvidence".equals(action)
                 || "whole".equals(action) || "enterElements".equals(action))) return state("请先返回窗口页");
         if ("beginDescendant".equals(action) || "clearDescendant".equals(action)) {
-            if (page != Page.ELEMENTS || edit.selection() == null || edit.options().item() || edit.previewing())
-                return state("请先选择唯一匹配的元素并取消预览");
+            if (page != Page.ELEMENTS || edit.selection() == null || edit.previewing())
+                return state("请先选择元素并取消预览");
             if ("clearDescendant".equals(action))
                 return edit.clearDescendant() ? state("") : stale("原控件已失效，请重新选择");
             return beginEvidence(edit.descendant());
@@ -266,7 +266,6 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 return state("未知匹配范围");
             }
             if (mode == edit.options().mode()) return state("");
-            if (edit.descendantMarker() != null) return state("请先清除子元素识别特征，再切换到信息流匹配");
             if (mode != ElementSelectionOptions.Mode.UNIQUE && !edit.selection().feedAvailable())
                 return state("请先选择可识别的卡片内元素");
             boolean reset = edit.operation() != null;
@@ -542,7 +541,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if (editing && selection != null) {
             out.putBoolean("editable", true);
             out.putBoolean("located", edit.located());
-            out.putBoolean("canChooseDescendant", !options.item() && edit.selected() instanceof android.view.ViewGroup);
+            out.putBoolean("canChooseDescendant", edit.selected() instanceof android.view.ViewGroup);
             out.putBoolean("descendantInvalid", edit.descendantInvalid());
             out.putBoolean("descendant", edit.descendant() != null);
             if (edit.descendantMarker() != null) out.putString("descendantLabel", describe(edit.descendantMarker()));

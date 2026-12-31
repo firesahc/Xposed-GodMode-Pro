@@ -113,9 +113,8 @@ public final class EditorOperationSmoke {
         state.putString("feedAvailability", "AVAILABLE");
         state.putBoolean("descendant", true);
         EditorRange.render(ui, state, true);
-        check(!ui.matchFeed.isEnabled() && inflater.getContext().getString(R.string.range_clear_descendant)
+        check(ui.matchFeed.isEnabled() && inflater.getContext().getString(R.string.range_window_unique)
                 .contentEquals(ui.rangeHint.getText()));
-        state.remove("descendant");
 
         state.putString("selectionMode", "FEED_ROOT");
         state.putString("feedAvailability", "AVAILABLE");
@@ -229,7 +228,10 @@ public final class EditorOperationSmoke {
         state.putString("selectionMode", "FEED_ELEMENT");
         content.renderConditions(state, true);
         check(context.getString(R.string.relative_path).contentEquals(filters.matchPath.getText()));
-        check(filters.beginDescendant.getRoot().getVisibility() == View.GONE);
+        check(filters.beginDescendant.getRoot().getVisibility() == View.VISIBLE && filters.clearDescendant.getVisibility() == View.VISIBLE);
+        state.putString("selectionMode", "FEED_ROOT");
+        content.renderConditions(state, true);
+        check(filters.beginDescendant.getRoot().isEnabled() && filters.clearDescendant.getVisibility() == View.VISIBLE);
     }
 
     private static void check(boolean ok) {

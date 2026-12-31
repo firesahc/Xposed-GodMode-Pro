@@ -194,7 +194,6 @@ final class RuleCapture {
         String resource = available(node.resource());
         if (resource == null && options.text() == null && options.description() == null
                 && !options.path() && !options.parent() && descendant == null) return empty;
-        if (descendant != null && options.item()) return empty;
         int root = options.item() ? itemRoot(snapshot, selected) : 0;
         ItemScope item = options.item() && feed != null ? feed.item() : null;
         if (options.item() && item == null) return empty;

@@ -372,6 +372,50 @@ public class RuleCaptureTest {
         }
     }
 
+    @Test public void wholeCardDefaultsStillRespectExplicitIgnoreAndScopePaths() {
+        var node = new Node(1, 0, "Box", "", "", "Sponsored", null, false);
+        var unique = ElementSelectionOptions.unique(null);
+        var card = unique.switchTo(FEED_ROOT, node, null);
+        assertNull(card.text());
+        assertEquals(new TextCondition(Mode.EXACT, "Sponsored"), card.description());
+        assertTrue(card.path());
+        assertNull(card.switchTo(FEED_ELEMENT, node, null).description());
+        assertFalse(card.switchTo(UNIQUE, node, null).path());
+        assertNull(unique.condition(false, null).switchTo(FEED_ROOT, node, null).description());
+    }
+
+    @Test public void feedDescendantPathStartsAtAnchorEvenWhenTargetingEntireCard() {
+        var nodes = List.of(new Node(-1, -1, "Root", "", "", "", null, false),
+                new Node(0, 0, "List", PKG + ":id/feed", "", "", null, false),
+                new Node(1, 0, "Card", "", "", "", 0, true),
+                new Node(2, 5, "Box", "", "", "", null, false),
+                new Node(3, 0, "Container", "", "", "", null, false),
+                new Node(4, 2, "Label", "", "Ad", "", null, false),
+                new Node(1, 1, "Card", "", "", "", 0, true),
+                new Node(6, 5, "Box", "", "", "", null, false),
+                new Node(7, 0, "Container", "", "", "", null, false),
+                new Node(8, 2, "Label", "", "News", "", null, false),
+                new Node(6, 0, "Container", "", "", "", null, false),
+                new Node(10, 2, "Label", "", "Ad", "", null, false));
+        var page = new WindowSnapshot(PKG, Kind.ACTIVITY, PKG + "/.Main", null, "", "", nodes, true);
+        var child = RuleCapture.condition(page, 5, 3, RuleCapture.evidenceOptions(nodes.get(5), true).structure(true));
+        assertEquals(List.of(0, 2), child.path());
+        var feed = RuleCapture.feed(page, 3, 2);
+        for (var mode : List.of(FEED_ELEMENT, FEED_ROOT)) {
+            var options = ElementSelectionOptions.unique(null).switchTo(mode, nodes.get(3), null);
+            var draft = RuleCapture.select(page, 3, null, options, feed, child);
+            assertEquals(List.of(mode == FEED_ROOT ? 2 : 3), draft.targets());
+            var saved = (ElementRule) ActiveRules.decode(RuleCodec.encode(remove(page, draft)));
+            assertEquals(List.of(5), saved.conditions().self().path());
+            assertEquals(child, saved.conditions().descendant());
+            assertEquals(draft.targets(), RuleCapture.targets(saved, page));
+            var withoutPath = options.structure(true);
+            assertNull(RuleCapture.select(page, 3, null, withoutPath, feed, null).selector());
+            assertEquals(draft.targets(), RuleCapture.select(page, 3, null, withoutPath, feed, child).targets());
+            assertNull(RuleCapture.select(page, 7, null, options, feed, child).selector());
+        }
+    }
+
     @Test public void itemDraftKeepsRelativePathAndZeroTypeAcrossReload() {
         String pkg = "com.firesahc.xposed.godmodepro.testtarget";
         var nodes = List.of(new Node(-1, -1, "Root", "", "", "", null, false),
