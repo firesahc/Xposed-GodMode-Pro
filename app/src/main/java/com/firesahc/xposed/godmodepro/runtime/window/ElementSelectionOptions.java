@@ -1,8 +1,6 @@
 package com.firesahc.xposed.godmodepro.runtime.window;
 
-import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.rule.Rule.TextCondition;
-import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot.Node;
 
 /** Explicit null means the user chose Ignore. Automatic conditions are local to a scope. */
 public record ElementSelectionOptions(TextCondition text, TextCondition description,
@@ -27,20 +25,13 @@ public record ElementSelectionOptions(TextCondition text, TextCondition descript
                 togglePath ? !path : path, mode, explicitText, explicitDescription);
     }
 
-    ElementSelectionOptions switchTo(Mode next, Node node, TextCondition automatic) {
+    ElementSelectionOptions switchTo(Mode next, TextCondition automatic) {
         if (mode == next) return this;
+        if (item() && next != Mode.UNIQUE)
+            return new ElementSelectionOptions(text, description, parent, path, next, explicitText, explicitDescription);
         TextCondition label = explicitText ? text : null;
-        TextCondition desc = explicitDescription ? description : null;
-        if (!explicitText && !explicitDescription) {
-            if (next == Mode.UNIQUE) label = automatic;
-            if (next == Mode.FEED_ROOT) {
-                if (RuleCapture.available(node.text()) != null)
-                    label = new TextCondition(Rule.Mode.EXACT, node.text());
-                else if (RuleCapture.available(node.description()) != null)
-                    desc = new TextCondition(Rule.Mode.EXACT, node.description());
-            }
-        }
-        return new ElementSelectionOptions(label, desc, parent,
-                next != Mode.UNIQUE && (!item() || path), next, explicitText, explicitDescription);
+        if (next == Mode.UNIQUE && !explicitText && !explicitDescription) label = automatic;
+        return new ElementSelectionOptions(label, explicitDescription ? description : null, parent,
+                next != Mode.UNIQUE, next, explicitText, explicitDescription);
     }
 }

@@ -83,7 +83,7 @@ public class RuleCaptureTest {
         assertFalse(RuleCapture.matches(rule, cards("Organic", "Sponsored"), 2));
         assertNull(RuleCapture.select(page, 2, window, null, null, null).selector());
         assertNull(RuleCapture.select(page, 2, window, ElementSelectionOptions.unique(null)
-                .switchTo(FEED_ROOT, page.nodes().get(2), null), null, child).selector());
+                .switchTo(FEED_ROOT, null), null, child).selector());
     }
 
     @Test public void evidenceDefaultsAndMinimumConditionsDependOnScope() {
@@ -215,9 +215,8 @@ public class RuleCaptureTest {
 
     @Test public void editingRequiresPreviewForModifyAndBothFeedTargets() {
         var single = ElementSelectionOptions.unique(null);
-        var node = panel(Kind.ACTIVITY, "", "Ad").nodes().get(1);
-        var card = single.switchTo(FEED_ROOT, node, null);
-        var item = single.switchTo(FEED_ELEMENT, node, null);
+        var card = single.switchTo(FEED_ROOT, null);
+        var item = single.switchTo(FEED_ELEMENT, null);
         var modify = new Modify(null, null, null, null, "", null);
         assertFalse(EditSession.needsPreview(card, null));
         assertFalse(EditSession.needsPreview(item, null));
@@ -366,22 +365,32 @@ public class RuleCaptureTest {
             assertEquals("CONTAINER_AMBIGUOUS", RuleCapture.feed(page, 6, 5).availability());
             assertEquals("CONTAINER_AMBIGUOUS", RuleCapture.feed(page, 4, 2).availability());
             assertArrayEquals(new boolean[]{false, false, false, true, false, false, false}, checkFeedHints(page));
-            var options = ElementSelectionOptions.unique(null).switchTo(FEED_ELEMENT, nodes.get(6), null);
+            var options = ElementSelectionOptions.unique(null).switchTo(FEED_ELEMENT, null);
             assertNull(select(page, 6, -1, options).selector());
             assertNotNull(select(page, 6, -1, null).selector());
         }
     }
 
-    @Test public void wholeCardDefaultsStillRespectExplicitIgnoreAndScopePaths() {
-        var node = new Node(1, 0, "Box", "", "", "Sponsored", null, false);
-        var unique = ElementSelectionOptions.unique(null);
-        var card = unique.switchTo(FEED_ROOT, node, null);
+    @Test public void feedTargetChangesPreserveEveryConditionAndExplicitIgnore() {
+        var ad = new TextCondition(Mode.CONTAINS, "Ad");
+        var paid = new TextCondition(Mode.EXACT, "Sponsored");
+        var unique = ElementSelectionOptions.unique(ad);
+        var card = unique.switchTo(FEED_ROOT, null);
+        assertEquals(unique.switchTo(FEED_ELEMENT, null).switchTo(FEED_ROOT, null), card);
         assertNull(card.text());
-        assertEquals(new TextCondition(Mode.EXACT, "Sponsored"), card.description());
+        assertNull(card.description());
         assertTrue(card.path());
-        assertNull(card.switchTo(FEED_ELEMENT, node, null).description());
-        assertFalse(card.switchTo(UNIQUE, node, null).path());
-        assertNull(unique.condition(false, null).switchTo(FEED_ROOT, node, null).description());
+        assertFalse(card.switchTo(UNIQUE, ad).path());
+        assertEquals(ad, card.switchTo(UNIQUE, ad).text());
+        for (var start : List.of(card.condition(false, null), card.condition(true, ad).condition(false, paid),
+                new ElementSelectionOptions(ad, paid, true, false, FEED_ROOT, false, false))) {
+            var element = start.switchTo(FEED_ELEMENT, null);
+            assertEquals(start, element.switchTo(FEED_ROOT, null));
+            assertEquals(start.text(), element.text());
+            assertEquals(start.description(), element.description());
+            assertEquals(start.path(), element.path());
+            assertEquals(start.parent(), element.parent());
+        }
     }
 
     @Test public void feedDescendantPathStartsAtAnchorEvenWhenTargetingEntireCard() {
@@ -402,7 +411,7 @@ public class RuleCaptureTest {
         assertEquals(List.of(0, 2), child.path());
         var feed = RuleCapture.feed(page, 3, 2);
         for (var mode : List.of(FEED_ELEMENT, FEED_ROOT)) {
-            var options = ElementSelectionOptions.unique(null).switchTo(mode, nodes.get(3), null);
+            var options = ElementSelectionOptions.unique(null).switchTo(mode, null);
             var draft = RuleCapture.select(page, 3, null, options, feed, child);
             assertEquals(List.of(mode == FEED_ROOT ? 2 : 3), draft.targets());
             var saved = (ElementRule) ActiveRules.decode(RuleCodec.encode(remove(page, draft)));
@@ -442,16 +451,24 @@ public class RuleCaptureTest {
         assertEquals("ROOT_SELECTED", RuleCapture.feed(page, 2, 2).availability());
 
         var automatic = ElementSelectionOptions.unique(ad);
-        var sample = nodes.get(3);
-        var corresponding = automatic.switchTo(FEED_ELEMENT, sample, null);
+        var corresponding = automatic.switchTo(FEED_ELEMENT, null);
         assertNull(corresponding.text());
         assertTrue(corresponding.path());
         assertEquals(List.of(3, 7), select(page, 3, -1, corresponding).targets());
-        var card = corresponding.switchTo(FEED_ROOT, sample, null);
-        assertEquals("Ad", card.text().value());
-        assertEquals(List.of(2), select(page, 3, -1, card).targets());
-        assertNull(card.condition(true, null).switchTo(UNIQUE, sample, ad).text());
-        assertEquals(ad, automatic.condition(true, ad).switchTo(FEED_ELEMENT, sample, null).text());
+        var card = corresponding.switchTo(FEED_ROOT, null);
+        assertNull(card.text());
+        assertEquals(List.of(2, 6), select(page, 3, -1, card).targets());
+        var base = select(page, 3, -1, corresponding);
+        var mapped = RuleCapture.retarget(page, 3, base.selector(), Target.ITEM_ROOT);
+        assertEquals(base.targets(), mapped.summary().mappedAnchors());
+        assertEquals(base.selector(), RuleCapture.retarget(page, 3, mapped.selector(), Target.ELEMENT).selector());
+        var shifted = new ArrayList<>(nodes);
+        shifted.set(3, new Node(2, 4, "Label", "", "Ad", "paid", null, false));
+        var changed = new WindowSnapshot(pkg, Kind.ACTIVITY, page.host(), null, "", "", shifted, true);
+        assertNotNull(select(changed, 3, -1, card).selector());
+        assertNull(RuleCapture.retarget(changed, 3, base.selector(), Target.ITEM_ROOT).selector());
+        assertNull(card.condition(true, null).switchTo(UNIQUE, ad).text());
+        assertEquals(ad, automatic.condition(true, ad).switchTo(FEED_ELEMENT, null).text());
 
         var duplicate = new ArrayList<>(nodes);
         duplicate.add(new Node(0, 6, "List", pkg + ":id/feed", "", "", null, false));

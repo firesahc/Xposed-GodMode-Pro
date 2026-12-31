@@ -204,9 +204,21 @@ final class RuleCapture {
                 options.description(), path, parent);
         ElementTargetSelector selector = new ElementTargetSelector(w, item, new ElementConditions(element, descendant),
                 options.itemRoot() ? Target.ITEM_ROOT : Target.ELEMENT);
+        return locate(snapshot, selected, root, selector);
+    }
+
+    /** Changing the action target must not recapture a changed window, list or anchor. */
+    static Draft retarget(WindowSnapshot snapshot, int selected, ElementTargetSelector previous, Target target) {
+        if (previous.item() == null) throw new IllegalArgumentException("Expected a feed selector");
+        return locate(snapshot, selected, itemRoot(snapshot, selected), new ElementTargetSelector(
+                previous.window(), previous.item(), previous.conditions(), target));
+    }
+
+    private static Draft locate(WindowSnapshot snapshot, int selected, int root, ElementTargetSelector selector) {
         var summary = ReferenceMatcher.locate(snapshot.packageName(), selector, snapshot);
-        boolean selectedMatches = summary.targets().contains(options.itemRoot() ? root : selected)
-                && (!options.itemRoot() || summary.mappedAnchors().contains(selected));
+        boolean card = selector.target() == Target.ITEM_ROOT;
+        boolean selectedMatches = summary.targets().contains(card ? root : selected)
+                && (!card || summary.mappedAnchors().contains(selected));
         if (summary.incomplete() || !selectedMatches)
             return new Draft(null, summary);
         return new Draft(selector, summary);

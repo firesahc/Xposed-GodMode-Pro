@@ -314,6 +314,8 @@ public final class EditSession implements View.OnAttachStateChangeListener {
             selectionId = restoredId == null ? UUID.randomUUID().toString() : restoredId;
             if (selected != evidence) selected.addOnAttachStateChangeListener(this);
         }
+        boolean remap = next != null && next != ElementSelectionOptions.Mode.UNIQUE && options.item();
+        Scope previous = scope;
         scope = null;
         WindowTree tree = inspect();
         if (tree == null || selected != view) return false;
@@ -330,13 +332,32 @@ public final class EditSession implements View.OnAttachStateChangeListener {
                     var initial = RuleCapture.select(snapshot, index, marker, null, null, descendantMarker).selector();
                     if (initial != null) automatic = initial.conditions().self().text();
                 }
-                requested = options.switchTo(next, snapshot.nodes().get(index), automatic);
+                requested = options.switchTo(next, automatic);
                 operation = null;
             }
             boolean inFeed = requested != null && requested.item();
             if (inFeed && feed.item() == null) return false;
-            var result = RuleCapture.select(snapshot, index, marker, requested, feed, descendantMarker);
-            container = inFeed ? tree.view(snapshot.nodes().get(root).parentIndex()) : null;
+            View list = inFeed ? tree.view(snapshot.nodes().get(root).parentIndex()) : null;
+            RuleCapture.Draft result;
+            if (remap) {
+                if (list != container || options.itemRoot() && tree.view(root) != target) return false;
+                if (previous == null) {
+                    // Keep an unfinished choice editable without silently capturing new conditions.
+                    options = requested;
+                    target = requested.itemRoot() ? tree.view(root) : view;
+                    return true;
+                }
+                result = RuleCapture.retarget(snapshot, index, previous.selector,
+                        requested.itemRoot() ? Rule.Target.ITEM_ROOT : Rule.Target.ELEMENT);
+                if (result.selector() == null) return false;
+                Set<View> anchors = options.itemRoot() ? previous.witnesses : previous.views;
+                if (!anchors.equals(instances(tree, requested.itemRoot()
+                        ? result.summary().mappedAnchors() : result.targets()))) return false;
+                feed = new RuleCapture.Feed(feed.availability(), previous.selector.item());
+            } else {
+                result = RuleCapture.select(snapshot, index, marker, requested, feed, descendantMarker);
+            }
+            container = list;
             target = inFeed && requested.itemRoot() ? tree.view(root) : view;
             if (result.selector() != null) {
                 Set<View> views = instances(tree, result.targets());

@@ -104,7 +104,7 @@
     <string name="editor_process_id">PID %1$s</string>
     <string name="range_window_unique">窗口内只有一个元素符合条件时，才对该元素生效。</string>
     <string name="range_feed_element">在同一列表的同类卡片中定位对应元素，每张卡片只匹配一个。</string>
-    <string name="range_feed_root">每张同类卡片中只有一个元素符合条件时，才对整张卡片生效。</string>
+    <string name="range_feed_root">切换操作对象会保留匹配条件。每张同类卡片中只有一个元素符合时，才对整张卡片生效。</string>
     <string name="range_all_cards">当前所有同类型卡片都会受影响，请核对基准元素的匹配条件。</string>
     <string name="range_sample_card">基准卡片　%1$s · 类型 %2$d</string>
     <string name="range_sample_element">基准元素　%1$s</string>
