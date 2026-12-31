@@ -30,7 +30,15 @@ import static com.firesahc.xposed.godmodepro.manager.overlay.EditorPages.Panel;
 /** A real, bounded overlay. Hit testing and highlighting stay inside the selected application. */
 final class EditorWindow implements DisplayManager.DisplayListener,
         SharedPreferences.OnSharedPreferenceChangeListener {
-    private final EditorService service;
+    interface Events {
+        void finish(int reason);
+        void choose(String id);
+        void follow();
+        void pickImage(String selectionId);
+        void runCommand(String action);
+    }
+
+    private final Events events;
     private final Context context;
     private final WindowManager wm;
     private final DisplayManager displays;
@@ -57,10 +65,14 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     private int maxWidth, maxHeight;
     private float touchX, touchY;
 
+    EditorWindow(EditorService service) {
+        this(service, service);
+    }
+
     // Drag deltas use screen X measured from the physical left edge in both directions.
     @SuppressLint("RtlHardcoded")
-    EditorWindow(EditorService service) {
-        this.service = service;
+    EditorWindow(Context service, Events events) {
+        this.events = events;
         displays = service.getSystemService(DisplayManager.class);
         Context window = service.createDisplayContext(displays.getDisplay(Display.DEFAULT_DISPLAY))
                 .createWindowContext(TYPE_APPLICATION_OVERLAY, null);
@@ -82,7 +94,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     }
 
     void command(String action) {
-        if (!closed && !picking && !busy && !folded && latest != null) service.runCommand(action);
+        if (!closed && !picking && !busy && !folded && latest != null) events.runCommand(action);
     }
 
     void submit(String action) {
@@ -92,16 +104,16 @@ final class EditorWindow implements DisplayManager.DisplayListener,
 
     void pickImage() {
         if (!closed && !busy && latest != null && OPERATION.equals(editing))
-            service.pickImage(latest.getString("selectionId"));
+            events.pickImage(latest.getString("selectionId"));
     }
 
     void choose(String id) {
         if (closed || busy) return;
-        if (id == null) service.follow();
-        else if (options != null && options.contains(id)) service.choose(id);
+        if (id == null) events.follow();
+        else if (options != null && options.contains(id)) events.choose(id);
     }
 
-    void exit() { if (!closed) service.finish(0); }
+    void exit() { if (!closed) events.finish(0); }
 
     void back() {
         if (busy || closed || navigator.tracking()) return;
@@ -141,11 +153,11 @@ final class EditorWindow implements DisplayManager.DisplayListener,
 
     void chooseApplication() {
         if (!closed && !busy && !folded && "windows".equals(page) && pages.panel() == Panel.MAIN)
-            service.choose(null);
+            events.choose(null);
     }
 
     void switchTarget() {
-        if (!closed && !busy && !folded && latest == null && options == null) service.choose(null);
+        if (!closed && !busy && !folded && latest == null && options == null) events.choose(null);
     }
 
     void fold(boolean collapse) {
@@ -271,16 +283,16 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         ui.getRoot().addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
             if (r - l != oldR - oldL || b - t != oldB - oldT) v.post(this::reposition);
         });
-        params.alpha = EditorService.toolbarAlpha(EditorService.toolbarTransparency(service));
+        params.alpha = EditorService.toolbarAlpha(EditorService.toolbarTransparency(context));
         wm.addView(ui.getRoot(), params);
         ui.start();
-        EditorService.preferences(service).registerOnSharedPreferenceChangeListener(this);
+        EditorService.preferences(context).registerOnSharedPreferenceChangeListener(this);
         displays.registerDisplayListener(this, null);
     }
 
     @Override public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
         if (closed || (key != null && !EditorService.TRANSPARENCY.equals(key))) return;
-        params.alpha = EditorService.toolbarAlpha(EditorService.toolbarTransparency(service));
+        params.alpha = EditorService.toolbarAlpha(EditorService.toolbarTransparency(context));
         reposition();
     }
 
@@ -342,13 +354,13 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         try {
             wm.updateViewLayout(ui.getRoot(), params);
         } catch (RuntimeException lost) {
-            service.finish(R.string.safety_stop);
+            events.finish(R.string.safety_stop);
         }
     }
 
     @Override public void onDisplayAdded(int id) {}
     @Override public void onDisplayRemoved(int id) {
-        if (id == Display.DEFAULT_DISPLAY) service.finish(R.string.safety_stop);
+        if (id == Display.DEFAULT_DISPLAY) events.finish(R.string.safety_stop);
     }
     @Override public void onDisplayChanged(int id) {
         if (id != Display.DEFAULT_DISPLAY || closed) return;
@@ -392,7 +404,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         boolean evidence = "evidence".equals(next);
         boolean whole = "whole".equals(next);
         if (!windows && !elements && !evidence && !whole) {
-            service.finish(R.string.safety_stop);
+            events.finish(R.string.safety_stop);
             return;
         }
         if (navigator.tracking() && next.equals(page) && id.equals(target)
@@ -489,7 +501,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (closed) return;
         navigator.cancel();
         closed = true;
-        EditorService.preferences(service).unregisterOnSharedPreferenceChangeListener(this);
+        EditorService.preferences(context).unregisterOnSharedPreferenceChangeListener(this);
         displays.unregisterDisplayListener(this);
         try {
             wm.removeViewImmediate(ui.getRoot());

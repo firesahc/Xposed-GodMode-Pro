@@ -1,0 +1,121 @@
+package com.firesahc.xposed.godmodepro.manager.overlay
+
+import android.app.Instrumentation
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.WindowManager.LayoutParams
+import android.view.inspector.WindowInspector
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.*
+import androidx.core.view.drawToBitmap
+import com.firesahc.xposed.godmodepro.R
+import java.util.concurrent.FutureTask
+
+/** Opt in with -e overlay true on a disposable emulator with overlay access. No target IPC. */
+object OverlaySmoke {
+    @JvmStatic
+    fun verify(test: Instrumentation) {
+        val app = test.targetContext.applicationContext
+        check(Settings.canDrawOverlays(app))
+        val events = object : EditorWindow.Events {
+            override fun finish(reason: Int) = error("unexpected stop $reason")
+            override fun follow() = error("unexpected follow")
+            override fun choose(id: String?) = error("unexpected choice")
+            override fun runCommand(action: String) = error("unexpected command")
+            override fun pickImage(selectionId: String?) = error("unexpected picker")
+        }
+        fun <T> main(action: () -> T): T {
+            val task = FutureTask { action() }
+            test.runOnMainSync(task)
+            return task.get()
+        }
+        fun roots() = WindowInspector.getGlobalWindowViews().filterIsInstance<ComposeView>()
+            .filter { (it.layoutParams as? LayoutParams)?.type == LayoutParams.TYPE_APPLICATION_OVERLAY }
+        fun ComposeView.nodes() = (getChildAt(0) as RootForTest).semanticsOwner
+            .getAllSemanticsNodes(mergingEnabled = false).map { it.config }
+        fun ComposeView.has(id: Int) = nodes().any { node ->
+            node.getOrNull(SemanticsProperties.Text)?.any { it.text == app.getString(id) } == true
+        }
+        fun await(label: String, ready: ComposeView.() -> Boolean) {
+            val until = SystemClock.elapsedRealtime() + 5000
+            do {
+                if (main { roots().singleOrNull()?.let { it.isLaidOut && it.isShown && it.ready() } == true }) return
+                SystemClock.sleep(40)
+            } while (SystemClock.elapsedRealtime() < until)
+            error("Overlay did not reach $label")
+        }
+        // Capture only the synthetic panel, never the underlying display.
+        fun snapshot(name: String) {
+            val bitmap = main { roots().single().drawToBitmap() }
+            app.cacheDir.resolve("overlay-$name.png").outputStream().use {
+                check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+        val state = Bundle().apply {
+            putString("page", "elements")
+            putBoolean("editable", true)
+            putBoolean("located", true)
+            putString("selectionId", "sample")
+            putString("selectionMode", "UNIQUE")
+            putString("elementClass", "android.widget.TextView")
+            putString("text", "广告")
+            putString("elementText", "广告")
+            putString("ruleClass", "android.widget.TextView")
+            putString("ruleResource", "demo:id/label")
+            putString("elementResource", "demo:id/label")
+            putInt("candidateCount", 1)
+            putInt("targetCount", 1)
+            putBoolean("canPreview", true)
+            putBoolean("canSave", true)
+            putString("operation", "op:gone")
+            putInt("total", 12)
+            putInt("position", 3)
+        }
+        var window = main { EditorWindow(app, events) }
+        try {
+            main {
+                window.show()
+                window.render(app.packageName + ":123", state)
+            }
+            await("element") { has(R.string.app_name) && has(R.string.conditions) && has(R.string.modify) }
+            snapshot("elements")
+            val expanded = main { roots().single().width }
+            main { window.fold(true) }
+            await("fold") { width < expanded && !has(R.string.modify) }
+            main { window.fold(false) }
+            await("expand") { width == expanded && has(R.string.modify) }
+            main { window.open(EditorPages.Panel.CONDITIONS) }
+            await("conditions") { has(R.string.element_text) }
+            snapshot("conditions")
+            main { window.openInput("text") }
+            fun ComposeView.input() = nodes().firstOrNull { it.getOrNull(SemanticsProperties.TestTag) == "conditionInput" }
+            await("input") { hasWindowFocus() && input()?.getOrNull(SemanticsProperties.Focused) == true }
+            main {
+                val change = roots().single().input()!![SemanticsActions.SetText].action!!
+                check(change(androidx.compose.ui.text.AnnotatedString("draft")))
+                val old = window
+                window = EditorWindow(app, events)
+                window.replace(old)
+            }
+            await("restored draft") {
+                hasWindowFocus() && input()?.getOrNull(SemanticsProperties.EditableText)?.text == "draft"
+            }
+            main { window.back() }
+            await("released focus") {
+                (layoutParams as LayoutParams).flags and LayoutParams.FLAG_NOT_FOCUSABLE != 0 && has(R.string.element_text)
+            }
+            main { window.back() }
+            await("returned to elements") { has(R.string.modify) }
+            main { window.openOperation(false) }
+            await("operation") { has(R.string.op_apply) }
+            snapshot("modify")
+            main { window.picking(true) }
+            main { check(!roots().single().isShown); window.picking(false) }
+            await("visible again") { has(R.string.op_apply) }
+        } finally {
+            main { window.close(); window.close(); check(roots().isEmpty()) }
+        }
+    }
+}

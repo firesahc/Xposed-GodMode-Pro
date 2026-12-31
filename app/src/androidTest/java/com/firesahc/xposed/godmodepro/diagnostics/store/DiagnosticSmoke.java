@@ -17,8 +17,11 @@ import org.json.JSONObject;
 
 /** Stock emulator only. No edits to the singleton, shared preferences or existing files. */
 public final class DiagnosticSmoke extends Instrumentation {
+    private boolean overlay;
+
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        overlay = arguments != null && "true".equals(arguments.getString("overlay"));
         start();
     }
 
@@ -34,6 +37,10 @@ public final class DiagnosticSmoke extends Instrumentation {
             }
             com.firesahc.xposed.godmodepro.runtime.window.ElementEffectsSmoke.verify(this);
             result.putString("effects", "passed");
+            if (overlay) {
+                com.firesahc.xposed.godmodepro.manager.overlay.OverlaySmoke.verify(this);
+                result.putString("overlay", "passed");
+            }
             com.firesahc.xposed.godmodepro.storage.RuleTransferSmoke.verify(getTargetContext());
             result.putString("transfer", "passed");
             result.putString("diagnostics", "passed");

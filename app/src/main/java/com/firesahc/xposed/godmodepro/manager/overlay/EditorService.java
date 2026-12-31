@@ -40,7 +40,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 /** Lives only while editing. The foreground notification is independent of the rule store. */
-public final class EditorService extends Service {
+public final class EditorService extends Service implements EditorWindow.Events {
     private static final String CHANNEL = "editor";
     private static final String GENERATION = "generation";
     private static final long POLL_MS = 1_000;
@@ -264,9 +264,9 @@ public final class EditorService extends Service {
         dispatch(EditorCommands.heartbeat(choosing, manual, target != null, window.editing(), window.draggingSlider()));
     }
 
-    void follow() { switchTo(null, false); }
+    @Override public void follow() { switchTo(null, false); }
 
-    void choose(String id) { switchTo(id, id == null); }
+    @Override public void choose(String id) { switchTo(id, id == null); }
 
     private void switchTo(String id, boolean list) {
         if (ending || picking != null) return;
@@ -278,13 +278,13 @@ public final class EditorService extends Service {
         enqueue(list ? "targets" : manual ? "select" : "follow");
     }
 
-    void runCommand(String action) {
+    @Override public void runCommand(String action) {
         if (ending || picking != null || target == null || choosing) return;
         if (!action.startsWith("seek:")) window.busy();
         enqueue(action);
     }
 
-    void pickImage(String selectionId) {
+    @Override public void pickImage(String selectionId) {
         if (selectionId != null) runCommand("op:pick:" + selectionId);
     }
 
@@ -440,7 +440,7 @@ public final class EditorService extends Service {
         if (next != null) dispatch(next);
     }
 
-    void finish(int reason) {
+    @Override public void finish(int reason) {
         if (ending) return;
         ending = true;
         commands.invalidate();
