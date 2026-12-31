@@ -1,5 +1,13 @@
 # GodMode Pro 验证记录
 
+## 管理端经典精修与 Compose 悬浮工具栏（2027-01-01）
+
+基线 `6c01f8f7`，代码截至 `a726eb46`。本地 `python -B scripts/verify.py --smoke` 通过。48 套件 312 项 JVM 无失败、错误或跳过，13 项 Python 通过。管理端 lint 0 错误、14 警告。管理端 Debug、未签名 Release、独立宿主 Debug 和两端 Debug AndroidTest 构建通过。
+
+Android 15 AOSP x86_64 临时模拟器通过管理端诊断、元素效果、规则导入导出和独立宿主 2+1 项测试。另在该模拟器授予悬浮窗权限后，执行 `adb shell am instrument -w -e overlay true com.firesahc.xposed.godmodepro.test/com.firesahc.xposed.godmodepro.diagnostics.store.DiagnosticSmoke`，返回 `overlay=passed`、结果码 -1。此项单独启用，使用真实系统悬浮窗与合成的目标回复，覆盖展开收起、条件输入焦点、替换窗口后草稿恢复、返回释放焦点、选图时隐藏及重复关闭。
+
+人工检查了两应用八条规则的首页样本、设置、快捷磁贴启动后的未连接状态、拖动、折叠和夜间模式切换。模拟器没有 Xposed，未验证真机跨进程目标切换、预览和保存闭环，未做迁移前后性能对比。
+
 ## 规则导入与导出（2026-12-31）
 
 代码截至 `a46b76cd`。基线 `3f3e73e6` 本地验证通过，45 套件 287 项 JVM。集成后 `python -B scripts/verify.py` 通过，47 套件 307 项 JVM 无失败、错误或跳过，11 项 Python 通过。管理端 lint 0 错误、14 警告，独立宿主无问题。管理端 Debug、未签名 Release、独立宿主 Debug 和两端 Debug AndroidTest 构建及检查通过。固定 V1 样本覆盖内嵌替换 PNG、停用规则和规范编码。无图 512 应用、4096 条规则归档往返通过。
