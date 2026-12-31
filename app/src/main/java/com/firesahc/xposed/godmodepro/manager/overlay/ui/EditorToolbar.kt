@@ -116,6 +116,7 @@ internal class EditorToolbar(private val context: Context, private val window: E
                             if (manual) window.choose(null) else window.switchTarget()
                         }
                     } else if (s.editing == null) {
+                        if (scroll.maxValue in 1 until Int.MAX_VALUE) ToolDivider()
                         Feedback(s, s.reply)
                         if (!s.details && (!s.windows || s.hasWindow || s.reply.getBoolean("canUndo"))) {
                             ToolDivider()
