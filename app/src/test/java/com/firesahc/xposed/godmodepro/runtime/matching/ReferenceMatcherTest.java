@@ -112,6 +112,67 @@ public class ReferenceMatcherTest {
         return new ElementRule(ID, PKG, PAGE, scope, AD, target);
     }
 
+    private static Node box(int parent, int position) {
+        return new Node(parent, position, "Box", PKG + ":id/box", "", "", null, false);
+    }
+
+    private static void assertMatches(WindowSnapshot snapshot, ItemScope scope, ElementConditions conditions,
+                                      Target target, Group... expected) {
+        var selector = new ElementTargetSelector(PAGE, scope, conditions, target);
+        var rule = new ElementRule(ID, PKG, selector, new Remove(false));
+        var result = new Result(MATCHED, List.of(expected));
+        assertEquals(result, evaluate(rule, snapshot));
+        assertEquals(result, new IndexedMatcher(snapshot).evaluate(rule));
+        assertEquals(result.summary(), ReferenceMatcher.locate(PKG, selector, snapshot));
+    }
+
+    @Test public void onlyTheSelectedElementsDescendantsQualifyBeforeTargetMapping() {
+        var snapshot = page(ROOT, feed(0, 0),
+                item(1, 0, 0), box(2, 0), label(3, 0, "广告"), label(3, 1, "广告"),
+                box(2, 1), label(6, 0, "普通"),
+                item(1, 1, 0), box(8, 0), label(8, 1, "广告"));
+        var self = new ElementSelector("Box", PKG + ":id/box", null, null, null, null);
+        var conditions = new ElementConditions(self, AD);
+        var scope = new ItemScope(FEED, "Card", 0);
+        var sibling = new Group(CARD, 8, NOT_MATCHED, 0, List.of());
+        assertMatches(snapshot, null, conditions, ELEMENT, new Group(WINDOW, 0, MATCHED, 1, List.of(3)));
+        assertMatches(snapshot, scope, conditions, ELEMENT, new Group(CARD, 2, MATCHED, 1, List.of(3)), sibling);
+        assertMatches(snapshot, scope, conditions, ITEM_ROOT, new Group(CARD, 2, MATCHED, 1, List.of(2), 3), sibling);
+    }
+
+    @Test public void ambiguousAndUnreadableDescendantsOnlyBlockTheirOwnCard() {
+        var snapshot = page(ROOT, feed(0, 0),
+                item(1, 0, 0), box(2, 0), label(3, 0, "广告"), box(2, 1), label(5, 0, "广告"),
+                item(1, 1, 0), box(7, 0), label(8, 0, "广告"), box(7, 1), label(10, 0, null),
+                item(1, 2, 0), box(12, 0), label(13, 0, null), label(13, 1, "广告"));
+        var self = new ElementSelector("Box", null, null, null, null, null);
+        var conditions = new ElementConditions(self, AD);
+        for (Target target : List.of(ELEMENT, ITEM_ROOT)) {
+            assertMatches(snapshot, new ItemScope(FEED, "Card", 0), conditions, target,
+                    new Group(CARD, 2, AMBIGUOUS, 2, List.of()),
+                    new Group(CARD, 7, INCOMPLETE, 1, List.of()),
+                    target == ELEMENT ? new Group(CARD, 12, MATCHED, 1, List.of(13))
+                            : new Group(CARD, 12, MATCHED, 1, List.of(12), 13));
+        }
+    }
+
+    @Test public void pathsStartAtCardThenCandidateAndNeverCrossNestedLists() {
+        var snapshot = page(ROOT, feed(0, 0),
+                item(1, 0, 0), box(2, 4), box(3, 2), label(4, 3, "广告"),
+                item(1, 1, 0), box(6, 4), new Node(7, 2, "List", "", "", "", null, false, true),
+                label(8, 3, "广告"),
+                item(1, 2, 0), box(10, 4), box(11, 2), label(12, 1, "广告"));
+        var self = new ElementSelector("Box", null, null, null, List.of(4), null);
+        var child = new ElementSelector("Label", null, exact("广告"), null, List.of(2, 3), null);
+        var scope = new ItemScope(FEED, "Card", 0);
+        var first = new Group(CARD, 2, MATCHED, 1, List.of(2), 3);
+        var nested = new Group(CARD, 6, NOT_MATCHED, 0, List.of());
+        assertMatches(snapshot, scope, new ElementConditions(self, child), ITEM_ROOT, first, nested,
+                new Group(CARD, 10, NOT_MATCHED, 0, List.of()));
+        assertMatches(snapshot, scope, new ElementConditions(self, AD), ITEM_ROOT, first, nested,
+                new Group(CARD, 10, MATCHED, 1, List.of(10), 11));
+    }
+
     @Test public void countEvidencePerItemBeforeMappingToCard() {
         WindowSnapshot snapshot = page(ROOT, feed(0, 0),
                 item(1, 0, 0), label(2, 0, "广告"),
@@ -165,7 +226,7 @@ public class ReferenceMatcherTest {
                     () -> ReferenceMatcher.locate(PKG, items(scope, ELEMENT).selector(), snapshot));
         }
         var weak = new ElementSelector("Label", null, null, null, null, null);
-        var selector = new ElementTargetSelector(PAGE, new ItemScope(FEED, "Card", 0), weak, ELEMENT);
+        var selector = new ElementTargetSelector(PAGE, new ItemScope(FEED, "Card", 0), new ElementConditions(weak, null), ELEMENT);
         assertThrows(IllegalArgumentException.class, () -> ReferenceMatcher.locate(PKG, selector, snapshot));
     }
 

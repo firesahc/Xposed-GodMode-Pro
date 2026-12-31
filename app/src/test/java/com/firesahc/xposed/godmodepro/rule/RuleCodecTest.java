@@ -46,20 +46,42 @@ public class RuleCodecTest {
         assertEquals("版本更新 🛰", DIALOG.title().value());
     }
 
+    @Test public void schemaSixDescendantBytesStayStable() {
+        // Produced by the pre-unification codec at f661d106.
+        String row = "BgIAJDAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMQALY29tLmV4YW1wbGUACEFDVElW"
+                + "SVRZABFjb20uZXhhbXBsZS8uTWFpbgAAAAAAAQADQm94AAAAAAABAQAFQmFkZ2UAAAABAAEAAAdFTEVNRU5UAA";
+        var rule = (ElementRule) ActiveRules.decode(row);
+        assertEquals("Box", rule.conditions().self().viewClass());
+        assertEquals(List.of(1), rule.conditions().descendant().path());
+        assertEquals(row, encode(rule));
+    }
+
     @Test public void scopedEvidenceSurvivesRoundTripAndChangesBehavior() {
         var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, LABEL);
         var box = new ElementSelector("FrameLayout", null, null, null, null, null);
-        var selector = new ElementTargetSelector(window, null, box, LABEL, Target.ELEMENT);
+        var selector = new ElementTargetSelector(window, null, new ElementConditions(box, LABEL), Target.ELEMENT);
         var rule = new ElementRule(id(1), PKG, selector, new Remove(false));
         var other = new ElementRule(id(2), PKG, window, null, box, Target.ELEMENT);
         assertEquals(rule, ActiveRules.decode(encode(rule)));
         assertEquals(List.of(rule, other), decodeSnapshot(PKG, List.of(encode(rule), encode(other))));
+        var scope = new ItemScope(new ElementSelector("List", PKG + ":id/list", null, null, null, null),
+                "Card", 0);
+        for (Target target : Target.values()) {
+            var feed = new ElementRule(id(3), PKG,
+                    new ElementTargetSelector(window, scope, rule.conditions(), target), new Remove(false));
+            assertEquals(feed, ActiveRules.decode(encode(feed)));
+            assertTrue(feed.label().contains("含「广告」"));
+            assertThrows(IllegalArgumentException.class,
+                    () -> ActiveRules.validate(new ElementTargetSelector(window, scope, new ElementConditions(box, null), target)));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new ElementTargetSelector(window, scope, new ElementConditions(box, box), target));
+        }
         assertThrows(IllegalArgumentException.class,
-                () -> new ElementTargetSelector(window, ITEM, box, LABEL, Target.ELEMENT));
+                () -> ActiveRules.validate(new ElementTargetSelector(window, ITEM, new ElementConditions(box, LABEL), Target.ELEMENT)));
         assertThrows(IllegalArgumentException.class,
-                () -> new ElementTargetSelector(window, null, box, box, Target.ELEMENT));
+                () -> new ElementTargetSelector(window, null, new ElementConditions(box, box), Target.ELEMENT));
         assertThrows(IllegalArgumentException.class,
-                () -> new ElementTargetSelector(window, null, box, LABEL, Target.ITEM_ROOT));
+                () -> new ElementTargetSelector(window, null, new ElementConditions(box, LABEL), Target.ITEM_ROOT));
     }
 
     @Test public void separateIdentityAndBehaviorIncludingScopeAndTarget() {

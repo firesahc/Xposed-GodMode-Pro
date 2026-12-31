@@ -104,8 +104,8 @@ final class WindowEditorSmoke {
         var saved = (Rule.ElementRule) RuleCodec.decode(editor.capture());
         check(saved.window().contains().text().mode() == Rule.Mode.PREFIX
                 && saved.window().contains().description() == null
-                && saved.selector().descendant().text().mode() == Rule.Mode.CONTAINS
-                && saved.selector().descendant().path().equals(java.util.List.of(0)),
+                && saved.conditions().descendant().text().mode() == Rule.Mode.CONTAINS
+                && saved.conditions().descendant().path().equals(java.util.List.of(0)),
                 "capture both predicates while parent hidden");
         editor.command("cancelPreview");
         check(column.getVisibility() == View.VISIBLE, "restore parent");

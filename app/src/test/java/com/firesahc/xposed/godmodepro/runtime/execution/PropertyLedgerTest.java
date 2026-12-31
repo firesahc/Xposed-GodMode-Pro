@@ -239,7 +239,7 @@ public class PropertyLedgerTest {
         String pkg = "example.app";
         var window = new WindowSelector(Kind.ACTIVITY, pkg + "/Main", null, null, null, null);
         var selector = new ElementSelector("Label", null, null, null, null, null);
-        var target = new ElementTargetSelector(window, null, selector, Target.ELEMENT);
+        var target = new ElementTargetSelector(window, null, new ElementConditions(selector, null), Target.ELEMENT);
         String first = RuleCodec.encode(new ElementRule("00000000-0000-0000-0000-000000000001", pkg, target,
                 new Modify(null, null, 0.3f, null, "new", null)));
         String second = RuleCodec.encode(new ElementRule("00000000-0000-0000-0000-000000000002", pkg, target,

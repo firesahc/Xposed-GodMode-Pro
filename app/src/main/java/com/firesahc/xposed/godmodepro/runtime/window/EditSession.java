@@ -328,7 +328,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
                 Rule.TextCondition automatic = null;
                 if (next == ElementSelectionOptions.Mode.UNIQUE) {
                     var initial = RuleCapture.select(snapshot, index, marker, null, null, null).selector();
-                    if (initial != null) automatic = initial.element().text();
+                    if (initial != null) automatic = initial.conditions().self().text();
                 }
                 requested = options.switchTo(next, snapshot.nodes().get(index), automatic);
                 operation = null;
@@ -351,7 +351,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
                     stats == null ? 0 : stats.eligibleItemCount(), stats == null ? 0 : stats.incompleteGroups());
             options = requested;
             if (options == null) {
-                Rule.ElementSelector initial = result.selector() == null ? null : result.selector().element();
+                Rule.ElementSelector initial = result.selector() == null ? null : result.selector().conditions().self();
                 options = ElementSelectionOptions.unique(initial == null ? null : initial.text());
             }
             return true;

@@ -530,7 +530,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 out.putString("ruleResource", observed.resource());
             }
         }
-        var filters = rule != null ? rule.element() : condition;
+        var filters = rule != null ? rule.conditions().self() : condition;
         if (filters != null) {
             out.putString("ruleClass", filters.viewClass());
             out.putString("ruleResource", filters.resource());

@@ -119,8 +119,8 @@ public final class ReferenceMatcher {
     private static List<Group> matchElement(ElementTargetSelector element, List<Node> nodes,
                                             ResourceIndex index) {
         if (element.item() == null) {
-            Status[] evidence = element.descendant() == null ? null : evidenceByRoot(nodes, element.descendant());
-            Candidates candidates = scan(nodes, element.element(), index, evidence);
+            ElementConditions conditions = element.conditions();
+            Candidates candidates = scan(nodes, conditions.self(), index, evidenceByRoot(nodes, conditions.descendant()));
             return List.of(candidates.finish(Unit.WINDOW, 0, element.target()));
         }
         return matchItems(nodes, element, index);
@@ -157,16 +157,19 @@ public final class ReferenceMatcher {
     private static Candidates scan(List<Node> nodes, ElementSelector selector, ResourceIndex index,
                                    Status[] evidence) {
         Candidates candidates = new Candidates();
-        IntConsumer visit = i -> {
-            Status status = matchNode(nodes, i, 0, selector);
-            candidates.add(i, evidence == null ? status : and(status, evidence[i]));
-        };
+        IntConsumer visit = i -> candidates.add(i, matchCandidate(nodes, i, 0, selector, evidence));
         if (index == null || selector.resource() == null) {
             for (int i = 1; i < nodes.size(); i++) visit.accept(i);
         } else {
             index.visit(selector.resource(), visit);
         }
         return candidates;
+    }
+
+    private static Status matchCandidate(List<Node> nodes, int index, int scopeRoot, ElementSelector self,
+                                         Status[] evidence) {
+        Status status = matchNode(nodes, index, scopeRoot, self);
+        return evidence == null ? status : and(status, evidence[index]);
     }
 
     private static boolean[] listContainers(List<Node> nodes) {
@@ -204,6 +207,7 @@ public final class ReferenceMatcher {
     /** Parents precede children. Fold evidence upward once, counting each target only once.
      * A relative path instead identifies a single possible owner, at most 64 edges away. */
     private static Status[] evidenceByRoot(List<Node> nodes, ElementSelector condition) {
+        if (condition == null) return null;
         boolean[] lists = listContainers(nodes);
         Status[] evidence = new Status[nodes.size()];
         java.util.Arrays.fill(evidence, Status.NOT_MATCHED);
@@ -248,6 +252,8 @@ public final class ReferenceMatcher {
         ItemScope scope = rule.item();
         Group container = matchContainer(nodes, scope.container(), index);
         if (container.status() != Status.MATCHED) return List.of(container);
+        ElementConditions conditions = rule.conditions();
+        Status[] evidence = evidenceByRoot(nodes, conditions.descendant());
         int list = container.targets().get(0);
         List<Group> groups = new ArrayList<>();
         // A nested container and its descendants cannot supply evidence for an outer item.
@@ -273,7 +279,7 @@ public final class ReferenceMatcher {
             int root = node.itemRoot() ? i : nearestItem[node.parentIndex()];
             nearestItem[i] = root;
             if (items[root] != null) {
-                items[root].add(i, matchNode(nodes, i, root, rule.element()));
+                items[root].add(i, matchCandidate(nodes, i, root, conditions.self(), evidence));
             }
         }
         for (int i = 1; i < items.length; i++) {

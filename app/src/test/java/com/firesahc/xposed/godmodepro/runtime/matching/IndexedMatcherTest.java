@@ -47,7 +47,7 @@ public class IndexedMatcherTest {
 
     private static ElementRule guardedBy(ElementSelector condition) {
         var rule = hide(null, ACTION);
-        var selector = new ElementTargetSelector(rule.window(), null, ACTION, condition, Target.ELEMENT);
+        var selector = new ElementTargetSelector(rule.window(), null, new ElementConditions(ACTION, condition), Target.ELEMENT);
         return new ElementRule(rule.id(), PKG, selector, rule.operation());
     }
 
@@ -93,12 +93,12 @@ public class IndexedMatcherTest {
         var snapshot = page(nodes);
         var box = new ElementSelector("Box", null, null, null, null, null);
         var window = hide(null, ACTION).window();
-        var all = new ElementTargetSelector(window, null, box, BADGE, Target.ELEMENT);
+        var all = new ElementTargetSelector(window, null, new ElementConditions(box, BADGE), Target.ELEMENT);
         var indexed = new IndexedMatcher(snapshot);
         assertEquals(nodes.length - 2, indexed.matchElement(all).evidenceCount());
         assertTrue(indexed.matchElement(all).targets().isEmpty());
         var path = new ElementSelector("Badge", MARKER, null, null, java.util.Collections.nCopies(64, 0), "Box");
-        var one = new ElementTargetSelector(window, null, box, path, Target.ELEMENT);
+        var one = new ElementTargetSelector(window, null, new ElementConditions(box, path), Target.ELEMENT);
         assertEquals(List.of(nodes.length - 65), indexed.matchElement(one).targets());
     }
 
@@ -147,9 +147,9 @@ public class IndexedMatcherTest {
         WindowSnapshot snapshot = page(ROOT, LABEL, FIRST);
         ElementTargetSelector target = new ElementTargetSelector(
                 new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, BANNER),
-                null, ACTION, Target.ELEMENT);
+                null, new ElementConditions(ACTION, null), Target.ELEMENT);
         ElementRule fullRule = new ElementRule("00000000-0000-4000-8000-000000000001", PKG,
-                target.window(), target.item(), target.element(), target.target());
+                target, new Remove(false));
         assertEquals(ReferenceMatcher.evaluate(fullRule, snapshot).summary(),
                 new IndexedMatcher(snapshot).matchElement(target));
         assertEquals(ReferenceMatcher.matchElement(target, snapshot),

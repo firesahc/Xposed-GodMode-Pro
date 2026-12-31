@@ -26,14 +26,13 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
     default String label() {
         if (this instanceof WindowRule && window().title() != null && window().contains() == null)
             return "关闭 · " + window().title().value();
-        ElementSelector s = this instanceof ElementRule e ? e.element() : window().contains();
+        ElementSelector s = this instanceof ElementRule e ? e.conditions().self() : window().contains();
         String name = elementName(s);
         if (this instanceof ElementRule e) {
             String verb = e.operation() instanceof Remove ? "移除" : "修改";
-            if (e.item() == null) {
-                ElementSelector child = e.selector().descendant();
-                return verb + " · " + name + (child == null ? "" : " · 含「" + elementName(child) + "」");
-            }
+            ElementSelector child = e.conditions().descendant();
+            if (child != null) name += " · 含「" + elementName(child) + "」";
+            if (e.item() == null) return verb + " · " + name;
             return "信息流 · " + verb + (e.target() == Target.ITEM_ROOT ? "整张卡片" : "对应元素") + " · " + name;
         }
         return "关闭 · " + (window().title() == null ? "" : window().title().value() + " · ") + name;
@@ -67,6 +66,10 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
 
     record ElementSelector(String viewClass, String resource, TextCondition text,
                            TextCondition description, List<Integer> path, String parentClass) {
+        private boolean hasConstraintBeyondType() {
+            return resource != null || text != null || description != null || parentClass != null || path != null;
+        }
+
         public ElementSelector {
             optional(viewClass);
             optional(resource);
@@ -108,21 +111,26 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
         }
     }
 
-    /** A null item scope means the entire window. Target resolves the node before any operation. */
-    record ElementTargetSelector(WindowSelector window, ItemScope item, ElementSelector element,
-                                 ElementSelector descendant, Target target) {
-        public ElementTargetSelector(WindowSelector window, ItemScope item, ElementSelector element, Target target) {
-            this(window, item, element, null, target);
+    /** Conditions on one candidate, independent of search scope and operation target. */
+    record ElementConditions(ElementSelector self, ElementSelector descendant) {
+        public ElementConditions {
+            require(self != null);
+            if (descendant != null) {
+                require(self.viewClass() != null && descendant.viewClass() != null);
+                require(descendant.hasConstraintBeyondType());
+            }
         }
 
+        boolean identifiesAnchor() {
+            return self.viewClass() != null && (self.hasConstraintBeyondType() || descendant != null);
+        }
+    }
+
+    /** A null item scope means the entire window. Target maps a unique anchor to the operation node. */
+    record ElementTargetSelector(WindowSelector window, ItemScope item, ElementConditions conditions, Target target) {
         public ElementTargetSelector {
-            require(window != null && element != null && target != null);
+            require(window != null && conditions != null && target != null);
             require(item != null || target == Target.ELEMENT);
-            if (descendant != null) {
-                require(item == null && element.viewClass() != null && descendant.viewClass() != null);
-                require(descendant.resource() != null || descendant.text() != null || descendant.description() != null
-                        || descendant.parentClass() != null || descendant.path() != null);
-            }
         }
     }
 
@@ -171,13 +179,13 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
 
         public ElementRule(String id, String packageName, WindowSelector window, ItemScope item,
                            ElementSelector element, Target target) {
-            this(id, packageName, new ElementTargetSelector(window, item, element, target),
+            this(id, packageName, new ElementTargetSelector(window, item, new ElementConditions(element, null), target),
                     new Remove(false));
         }
 
         @Override public WindowSelector window() { return selector.window(); }
         public ItemScope item() { return selector.item(); }
-        public ElementSelector element() { return selector.element(); }
+        public ElementConditions conditions() { return selector.conditions(); }
         public Target target() { return selector.target(); }
 
         public ElementRule withOperation(ElementOperation next) {

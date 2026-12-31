@@ -39,9 +39,9 @@ public class RuleIndexTest {
         var badge = new ElementSelector("Badge", null, UPDATE, null, null, null);
         var other = new ElementSelector("Badge", null, new TextCondition(Mode.EXACT, "广告"), null, null, null);
         var first = new ElementRule(id(), PKG,
-                new ElementTargetSelector(window, null, LEFT, badge, Target.ELEMENT), new Remove(true));
+                new ElementTargetSelector(window, null, new ElementConditions(LEFT, badge), Target.ELEMENT), new Remove(true));
         var second = new ElementRule(id(), PKG,
-                new ElementTargetSelector(window, null, LEFT, other, Target.ELEMENT), new Remove(true));
+                new ElementTargetSelector(window, null, new ElementConditions(LEFT, other), Target.ELEMENT), new Remove(true));
         var index = new RuleIndex(PKG, List.of(RuleCodec.encode(first), RuleCodec.encode(second)));
         assertFalse(index.hasItems());
         assertTrue(index.hasDescendants());
@@ -52,6 +52,32 @@ public class RuleIndexTest {
         assertEquals(Map.of(first.id(), List.of(1)), plan.targets());
         assertTrue(plan.previewTargets().isEmpty());
         assertTrue(index.evaluate(panel(Kind.ACTIVITY, ""), first).targets().isEmpty());
+    }
+
+    @Test public void feedEvidenceAndTargetMappingBothParticipateInReuse() {
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        var item = new ItemScope(new ElementSelector("List", PKG + ":id/feed", null, null, null, null), "Card", 2);
+        var badge = new ElementSelector("Badge", null, UPDATE, null, null, null);
+        var conditions = new ElementConditions(LEFT, badge);
+        var anchor = new ElementRule(id(), PKG,
+                new ElementTargetSelector(window, item, conditions, Target.ELEMENT), new Remove(false));
+        var card = new ElementRule(id(), PKG,
+                new ElementTargetSelector(window, item, conditions, Target.ITEM_ROOT), new Remove(true));
+        var other = new ElementRule(id(), PKG,
+                new ElementTargetSelector(window, item, new ElementConditions(LEFT, LEFT), Target.ITEM_ROOT), new Remove(true));
+        var rules = List.of(anchor, card, other);
+        var index = new RuleIndex(PKG, rules.stream().map(RuleCodec::encode).toList());
+        assertTrue(index.hasItems());
+        assertTrue(index.hasDescendants());
+        assertEquals(List.of(LEFT), index.collapseAnchors(Kind.ACTIVITY, HOST));
+        var snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", List.of(ROOT,
+                new Node(0, 0, "List", item.container().resource(), "", "", null, false),
+                new Node(1, 0, "Card", "", "", "", 2, true),
+                new Node(2, 0, "Button", LEFT.resource(), "", "", null, false),
+                new Node(3, 0, "Badge", "", UPDATE.value(), "", null, false)), true);
+        var plan = index.evaluate(snapshot, other);
+        assertEquals(Map.of(anchor.id(), List.of(3), card.id(), List.of(2)), plan.targets());
+        assertTrue(plan.previewTargets().isEmpty());
     }
 
     @Test public void repeatedSelectorsShareOneObservationButKeepRuleOrderAndPreviewEvidence() {
@@ -219,7 +245,7 @@ public class RuleIndexTest {
         ItemScope item = new ItemScope(new ElementSelector("List", PKG + ":id/feed",
                 null, null, null, null), "Card", 2);
         ElementRule feed = new ElementRule(id(), PKG,
-                new ElementTargetSelector(window, item, LEFT, Target.ITEM_ROOT), new Remove(true));
+                new ElementTargetSelector(window, item, new ElementConditions(LEFT, null), Target.ITEM_ROOT), new Remove(true));
         RuleIndex cards = new RuleIndex(PKG, List.of(RuleCodec.encode(feed)));
         assertTrue(cards.hasItems());
         assertFalse(cards.hasCollapseRules());

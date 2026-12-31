@@ -280,8 +280,8 @@ private fun Details(entry: Entry, model: ManagerModel) {
                 Preference(stringResource(R.string.feed_operation_target), stringResource(target))
                 Section(stringResource(R.string.feed_anchor))
             }
-            ElementConditions(rule.element(), if (item != null) R.string.relative_path else R.string.absolute_path)
-            rule.selector().descendant()?.let {
+            ElementConditions(rule.conditions().self(), if (item != null) R.string.relative_path else R.string.absolute_path)
+            rule.conditions().descendant()?.let {
                 Section(stringResource(R.string.editor_descendant))
                 ElementConditions(it, R.string.editor_descendant_path)
             }

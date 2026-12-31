@@ -78,7 +78,7 @@ public class RuleCaptureTest {
         assertEquals(List.of(2), draft.targets());
         var rule = (ElementRule) ActiveRules.decode(RuleCodec.encode(remove(page, draft)));
         assertEquals(window, rule.window().contains());
-        assertEquals(child, rule.selector().descendant());
+        assertEquals(child, rule.conditions().descendant());
         assertTrue(RuleCapture.matches(rule, cards("Sponsored post", "Other"), 2));
         assertFalse(RuleCapture.matches(rule, cards("Organic", "Sponsored"), 2));
         assertNull(RuleCapture.select(page, 2, window, null, null, null).selector());
@@ -156,7 +156,7 @@ public class RuleCaptureTest {
             var initial = panel(kind, "", "消息 1");
             var next = panel(kind, "", "消息 2");
             ElementRule draft = remove(initial, select(initial, 1, -1, null));
-            assertNull(draft.element().text());
+            assertNull(draft.conditions().self().text());
             assertTrue(RuleCapture.matches(draft, next, 1));
             assertFalse(RuleCapture.matches(exactLabel(initial), next, 1));
             RuleIndex index = new RuleIndex(PKG, List.of(RuleCodec.encode(draft)));
@@ -173,7 +173,7 @@ public class RuleCaptureTest {
         var page = panel(Kind.ACTIVITY, "", "VIP", "A", "B");
         var patch = new Modify(null, null, 0.4f, null, "Custom", null);
         var initial = select(page, 2, -1, null);
-        assertEquals("A", initial.selector().element().text().value());
+        assertEquals("A", initial.selector().conditions().self().text().value());
         var updated = select(page, 2, 1, ElementSelectionOptions.unique(null).structure(true));
         assertEquals(List.of(2), updated.targets());
         var modified = remove(page, updated).withOperation(patch);
@@ -272,8 +272,8 @@ public class RuleCaptureTest {
     @Test public void futurePoliciesCannotBeActivatedByEncodedRows() {
         ElementRule draft = exactLabel(panel(Kind.ACTIVITY, "", "A"));
         String all = RuleCodec.encode(new ElementRule(draft.id(), PKG, draft.window(),
-                new ItemScope(draft.element(), null, null),
-                draft.element(), Target.ELEMENT));
+                new ItemScope(draft.conditions().self(), null, null),
+                draft.conditions().self(), Target.ELEMENT));
         assertThrows(IllegalArgumentException.class, () -> ActiveRules.decode(all));
         assertThrows(IllegalArgumentException.class, () -> new RuleIndex(PKG, List.of(all)));
     }
@@ -306,8 +306,8 @@ public class RuleCaptureTest {
                 List.of(root, parent, icon), true);
         assertNull(select(initial, 2, -1, null).selector());
         var draft = select(initial, 2, -1, ElementSelectionOptions.unique(null).structure(true).structure(false));
-        assertEquals(List.of(3, 5), draft.selector().element().path());
-        assertEquals("Row", draft.selector().element().parentClass());
+        assertEquals(List.of(3, 5), draft.selector().conditions().self().path());
+        assertEquals("Row", draft.selector().conditions().self().parentClass());
         var shifted = new WindowSnapshot(PKG, Kind.ACTIVITY, PKG + "/.Main", null, "", "",
                 List.of(root, parent, new Node(1, 4, "Icon", "", "", "", null, false)), true);
         assertFalse(RuleCapture.matches(remove(initial, draft), shifted, 2));
@@ -388,7 +388,7 @@ public class RuleCaptureTest {
         var options = new ElementSelectionOptions(ad, paid, true, true, FEED_ROOT, true, true);
         var result = select(page, 3, -1, options);
         assertEquals(List.of(2), result.targets());
-        assertEquals(List.of(5), result.selector().element().path());
+        assertEquals(List.of(5), result.selector().conditions().self().path());
         assertEquals(Integer.valueOf(0), result.selector().item().viewType());
         var saved = remove(page, result);
         assertEquals(saved, ActiveRules.decode(RuleCodec.encode(saved)));

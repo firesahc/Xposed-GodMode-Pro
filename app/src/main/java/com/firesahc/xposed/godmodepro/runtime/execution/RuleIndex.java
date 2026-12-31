@@ -38,11 +38,11 @@ public final class RuleIndex {
             Scope key = new Scope(rule.window().kind(), rule.window().host());
             if (rule instanceof ElementRule element) {
                 items |= element.item() != null;
-                descendants |= element.selector().descendant() != null;
+                descendants |= element.conditions().descendant() != null;
                 if (element.operation() instanceof Rule.Remove remove && !remove.invisible())
-                    anchors.computeIfAbsent(key, ignored -> new ArrayList<>()).add(element.element());
+                    anchors.computeIfAbsent(key, ignored -> new ArrayList<>()).add(element.conditions().self());
                 else if (layoutChange(element.operation())) {
-                    var anchor = element.element();
+                    var anchor = element.conditions().self();
                     if (anchor.viewClass() != null || anchor.resource() != null || anchor.parentClass() != null) {
                         var list = layoutAnchors.computeIfAbsent(key, ignored -> new ArrayList<>());
                         if (!list.contains(anchor)) list.add(anchor);

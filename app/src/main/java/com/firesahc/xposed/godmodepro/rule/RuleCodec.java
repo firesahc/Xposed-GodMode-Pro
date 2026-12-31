@@ -110,8 +110,8 @@ public final class RuleCodec {
                     out.writeBoolean(item.viewType() != null);
                     if (item.viewType() != null) out.writeInt(item.viewType());
                 }
-                writeElement(out, element.element());
-                ElementSelector descendant = element.selector().descendant();
+                writeElement(out, element.conditions().self());
+                ElementSelector descendant = element.conditions().descendant();
                 out.writeBoolean(descendant != null);
                 if (descendant != null) writeElement(out, descendant);
                 out.writeUTF(element.target().name());
@@ -142,8 +142,9 @@ public final class RuleCodec {
             } else if (action == ELEMENT_REMOVE || action == ELEMENT_MODIFY) {
                 ItemScope item = in.readBoolean() ? new ItemScope(readElement(in), readString(in),
                         in.readBoolean() ? in.readInt() : null) : null;
-                ElementTargetSelector selector = new ElementTargetSelector(window, item, readElement(in),
-                        in.readBoolean() ? readElement(in) : null, Target.valueOf(in.readUTF()));
+                ElementConditions conditions = new ElementConditions(readElement(in),
+                        in.readBoolean() ? readElement(in) : null);
+                var selector = new ElementTargetSelector(window, item, conditions, Target.valueOf(in.readUTF()));
                 rule = new ElementRule(id, pkg, selector, readOperation(in, action));
             } else {
                 throw new Failure(Reason.MALFORMED);

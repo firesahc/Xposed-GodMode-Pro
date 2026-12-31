@@ -35,13 +35,11 @@ public final class ActiveRules {
         ItemScope item = selector.item();
         if (item == null) return;
         ElementSelector list = item.container();
-        ElementSelector anchor = selector.element();
         if (item.rootClass() == null || item.viewType() == null || list.viewClass() == null
                 || (list.resource() == null && list.path() == null)) {
             throw new IllegalArgumentException("Missing feed container or card identity");
         }
-        if (anchor.viewClass() == null || (anchor.path() == null && anchor.resource() == null
-                && anchor.text() == null && anchor.description() == null && anchor.parentClass() == null)) {
+        if (!selector.conditions().identifiesAnchor()) {
             throw new IllegalArgumentException("Missing card anchor");
         }
     }

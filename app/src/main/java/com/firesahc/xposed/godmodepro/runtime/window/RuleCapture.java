@@ -203,7 +203,7 @@ final class RuleCapture {
         if (options.parent() && parent == null) return empty;
         ElementSelector element = new ElementSelector(node.viewClass(), resource, options.text(),
                 options.description(), path, parent);
-        ElementTargetSelector selector = new ElementTargetSelector(w, item, element, descendant,
+        ElementTargetSelector selector = new ElementTargetSelector(w, item, new ElementConditions(element, descendant),
                 options.itemRoot() ? Target.ITEM_ROOT : Target.ELEMENT);
         var summary = ReferenceMatcher.locate(snapshot.packageName(), selector, snapshot);
         boolean selectedMatches = summary.targets().contains(options.itemRoot() ? root : selected)

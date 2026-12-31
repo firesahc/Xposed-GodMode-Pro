@@ -11,7 +11,8 @@ import java.util.concurrent.TimeUnit;
 /** Only accept the handshake from the system process. No rule data in broadcasts. */
 public final class Discovery {
     public static final String APP = "com.firesahc.xposed.godmodepro";
-    public static final int VERSION = 6;
+    // Schema 6 encodes feed anchors with descendants, but older readers reject this combination.
+    public static final int VERSION = 7;
     public static final String ACTION = APP + ".DISCOVER_V" + VERSION;
     public static final String STORAGE_ACTION = APP + ".STORAGE_V" + VERSION;
 
