@@ -171,7 +171,7 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                     page = Page.DETAILS
                 }
             }
-            Page.DETAILS -> if (!model.failed && entry != null) Details(entry, model)
+            Page.DETAILS -> if (!model.failed && entry != null) RuleDetails(app.label, entry, model)
         }
     }
 }
@@ -185,96 +185,6 @@ internal fun windowKind(window: Rule.WindowSelector) = stringResource(when (wind
     Rule.Kind.POPUP -> R.string.popup_kind
     else -> R.string.page_kind
 })
-
-@Composable
-private fun Details(entry: Entry, model: ManagerModel) {
-    val rule = entry.rule()
-    val window = rule.window()
-    var confirm by rememberSaveable(rule.id()) { mutableStateOf(false) }
-    Column(Modifier.verticalScroll(rememberScrollState())) {
-        RuleScreenshot(entry)
-        Preference(rule.label(), rule.packageName())
-        Toggle(stringResource(R.string.rule_enabled), entry.enabled(), !model.saving) { model.change(entry, it) }
-        Preference(stringResource(R.string.effect), rule.operationLabel())
-        if (rule is Rule.ElementRule) {
-            val op = rule.operation()
-            if (op is Rule.Modify) {
-                op.width()?.let { Preference(stringResource(R.string.op_width), it.toString()) }
-                op.height()?.let { Preference(stringResource(R.string.op_height), it.toString()) }
-                op.alpha()?.let {
-                    val percent = it.toString().toBigDecimal().movePointRight(2).stripTrailingZeros().toPlainString()
-                    Preference(stringResource(R.string.op_alpha), "$percent%")
-                }
-                op.textSize()?.let { Preference(stringResource(R.string.op_size), it.toString()) }
-                op.text()?.let { Preference(stringResource(if (it.isEmpty()) R.string.op_clear else R.string.element_text), it) }
-                op.image()?.let { ReplacementThumbnail(it) }
-            }
-        }
-        Divider()
-        Section(stringResource(R.string.rule_window_conditions))
-        Preference(stringResource(R.string.window_type), kind(entry))
-        Preference(stringResource(R.string.host_page), window.host().substringAfter('/'))
-        window.owner()?.let { Preference(stringResource(R.string.owner_class), it) }
-        window.title()?.let { Condition(R.string.title_match, it) }
-        window.detail()?.let { Condition(R.string.detail_match, it) }
-        window.contains()?.let {
-            Preference(stringResource(R.string.window_marker))
-            ElementConditions(it.self())
-            it.descendant()?.let { child ->
-                Preference(stringResource(R.string.window_marker_descendant))
-                ElementConditions(child, R.string.editor_descendant_path)
-            }
-        }
-        if (rule is Rule.ElementRule) {
-            Divider()
-            val item = rule.item()
-            if (item == null) {
-                Section(stringResource(R.string.unique_element))
-            } else {
-                Section(stringResource(R.string.item_container))
-                ElementConditions(item.container())
-                item.rootClass()?.let { Preference(stringResource(R.string.item_root_class), it) }
-                item.viewType()?.let { Preference(stringResource(R.string.item_type), it.toString()) }
-                val target = if (rule.target() == Rule.Target.ITEM_ROOT) R.string.feed_card else R.string.feed_element
-                Preference(stringResource(R.string.feed_operation_target), stringResource(target))
-                Section(stringResource(R.string.feed_anchor))
-            }
-            ElementConditions(rule.conditions().self(), if (item != null) R.string.relative_path else R.string.absolute_path)
-            rule.conditions().descendant()?.let {
-                Section(stringResource(R.string.editor_descendant))
-                ElementConditions(it, R.string.editor_descendant_path)
-            }
-        }
-        Divider()
-        TextButton(onClick = { confirm = true }, enabled = !model.saving, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.delete_rule), color = MaterialTheme.colors.error)
-        }
-    }
-    if (confirm) DeleteRuleDialog(entry, model) { confirm = false }
-}
-
-@Composable
-private fun ElementConditions(selector: Rule.ElementSelector, pathLabel: Int = R.string.absolute_path) {
-    selector.viewClass()?.let { Preference(stringResource(R.string.element_type), it) }
-    selector.resource()?.let { Preference(stringResource(R.string.resource_name), it) }
-    selector.text()?.let { Condition(R.string.element_text, it) }
-    selector.description()?.let { Condition(R.string.element_description, it) }
-    selector.parentClass()?.let { Preference(stringResource(R.string.parent_type), it) }
-    selector.path()?.let {
-        Preference(stringResource(pathLabel), it.joinToString(" / "))
-    }
-}
-
-@Composable
-private fun Condition(label: Int, condition: Rule.TextCondition) {
-    val mode = when (condition.mode()) {
-        Rule.Mode.EXACT -> R.string.mode_exact
-        Rule.Mode.CONTAINS -> R.string.mode_contains
-        Rule.Mode.PREFIX -> R.string.mode_prefix
-        Rule.Mode.SUFFIX -> R.string.mode_suffix
-    }
-    Preference(stringResource(R.string.condition_label, stringResource(label), stringResource(mode)), condition.value())
-}
 
 @Composable
 internal fun DeleteRuleDialog(entry: Entry, model: ManagerModel, dismiss: () -> Unit) {

@@ -1,0 +1,8 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="zh">
+    <string name="detail_element_conditions">元素匹配条件</string>
+    <string name="detail_action">操作</string>
+    <string name="detail_window_target">匹配的窗口</string>
+    <string name="detail_element_target">匹配的元素</string>
+    <string name="detail_layout">布局空间</string>
+    <string name="detail_replace_text">替换为</string>
+</resources>

@@ -38,10 +38,8 @@
     <string name="title_match">标题</string>
     <string name="detail_match">辅助文本</string>
     <string name="element_type">控件类型</string>
-    <string name="resource_name">资源名称</string>
     <string name="element_text">文字</string>
     <string name="element_description">描述</string>
-    <string name="parent_type">父类</string>
     <string name="item_container">信息流匹配 · 所属列表</string>
     <string name="item_root_class">卡片根类型</string>
     <string name="item_type">卡片类型</string>

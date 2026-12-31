@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -25,7 +24,7 @@ internal fun ReplacementThumbnail(encoded: String) {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
     }
     if (bitmap != null) Image(bitmap, stringResource(R.string.op_image),
-        Modifier.padding(horizontal = 16.dp).size(56.dp))
+        Modifier.size(56.dp))
 }
 
 /** Decode only the bounded image needed for one Modify field, off the main thread. */
