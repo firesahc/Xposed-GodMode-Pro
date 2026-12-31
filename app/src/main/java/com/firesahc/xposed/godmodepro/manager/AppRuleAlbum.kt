@@ -50,7 +50,15 @@ internal fun AppRuleAlbum(
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onOpenApp).heightIn(min = 48.dp)
             .padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            group.icon?.let { Image(it, null, Modifier.padding(end = 10.dp).size(28.dp)) }
+            Box(Modifier.padding(end = 10.dp).size(28.dp), contentAlignment = Alignment.Center) {
+                val icon = group.icon
+                if (icon != null) Image(icon, null, Modifier.fillMaxSize())
+                else Box(Modifier.fillMaxSize().background(MaterialTheme.colors.primary.copy(alpha = .1f), RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center) {
+                    Text(group.pkg.substringAfterLast('.').take(1).uppercase(), fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium, color = MaterialTheme.colors.primary)
+                }
+            }
             FlowRow(Modifier.weight(1f).padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(group.label, Modifier.alignByBaseline(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -101,7 +109,7 @@ private fun AlbumCard(entry: Entry, onClick: () -> Unit, onLongClick: () -> Unit
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(ruleIcon(rule), null, Modifier.size(16.dp), tint = MaterialTheme.colors.primary)
-                    Text(if (rule.closesWindow()) kind(entry) else rule.operationLabel(),
+                    Text(if (!entry.enabled()) disabled else if (rule.closesWindow()) kind(entry) else rule.operationLabel(),
                         style = MaterialTheme.typography.caption, color = tint.copy(alpha = 0.7f),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -109,7 +117,7 @@ private fun AlbumCard(entry: Entry, onClick: () -> Unit, onLongClick: () -> Unit
                     overflow = TextOverflow.Ellipsis)
             }
         }
-        if (!entry.enabled()) {
+        if (!entry.enabled() && preview != null) {
             Text(disabled, Modifier.align(Alignment.TopEnd).padding(3.dp)
                 .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
                 .padding(horizontal = 5.dp, vertical = 1.dp), color = Color.White, fontSize = 11.sp, maxLines = 1)
