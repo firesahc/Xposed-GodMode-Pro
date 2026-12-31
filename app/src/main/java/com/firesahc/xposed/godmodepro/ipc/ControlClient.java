@@ -166,13 +166,14 @@ public final class ControlClient implements AutoCloseable {
         }
         if (result.containsKey("error")) {
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, "ERROR");
+            canUndo = result.getBoolean("canUndo", canUndo);
             state = send(rule == null ? "status" : "cancelPreview");
             state.putString("message", result.getString("error"));
         } else {
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.INFO, "CONFIRMED");
             canUndo = result.getBoolean("canUndo");
             if (rule != null && supportsPreviews && RuleManager.previewsEnabled(context)) {
-                String outcome = storePreview(capture, rule);
+                String outcome = storePreview(capture, rule, request);
                 edit.report(Code.PREVIEW_RESULT, "ATTACHED".equals(outcome) ? DiagnosticLevel.INFO
                         : DiagnosticLevel.WARN, outcome);
             }
@@ -203,7 +204,7 @@ public final class ControlClient implements AutoCloseable {
     }
 
     // Runs on the controller worker, only after the authority confirms the save.
-    private String storePreview(Bundle capture, String encoded) {
+    private String storePreview(Bundle capture, String encoded, String request) {
         Bitmap image = null;
         try {
             image = PreviewPixels.copy(capture);
@@ -221,7 +222,7 @@ public final class ControlClient implements AutoCloseable {
             }
             if (bytes.size() > RuleManager.MAX_PREVIEW_BYTES) return "TOO_LARGE";
             return new RuleManager(context).attachPreview(ActiveRules.decode(encoded), bytes.toByteArray(),
-                    PreviewPixels.region(capture)) ? "ATTACHED" : "REJECTED";
+                    PreviewPixels.region(capture), request) ? "ATTACHED" : "REJECTED";
         } catch (ErrnoException | RuntimeException | OutOfMemoryError ignored) {
             // The committed rule must not be retried on an optional image failure.
             return "FAILED";

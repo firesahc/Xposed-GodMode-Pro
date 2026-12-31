@@ -22,6 +22,11 @@ import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.rule.RuleCodec;
 
+import com.firesahc.xposed.godmodepro.backup.RuleArchive.Row;
+import com.firesahc.xposed.godmodepro.backup.RuleImportPlanner;
+
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -130,9 +135,15 @@ public final class RuleStorageService extends Service {
         }
     }
 
+    record Pending(String app, String token, List<String> ids) {}
+
     static final class Store extends SQLiteOpenHelper {
         private Store(Context context) {
-            super(context, "rules-v" + RuleCodec.SCHEMA + ".db", null, 1, db -> {
+            this(context, "rules-v" + RuleCodec.SCHEMA + ".db");
+        }
+
+        Store(Context context, String name) {
+            super(context, name, null, 2, db -> {
                 // Do not let the default corruption handler erase rules and return a blank database.
                 throw new IllegalStateException("Rule database is corrupt");
             });
@@ -143,6 +154,12 @@ public final class RuleStorageService extends Service {
             db.execSQL("CREATE TABLE receipts (request TEXT PRIMARY KEY NOT NULL, fingerprint BLOB NOT NULL)");
             createOverrides(db);
             createPreviews(db);
+            createTransferTables(db);
+        }
+
+        private static void createTransferTables(SQLiteDatabase db) {
+            db.execSQL("CREATE TABLE pending_refresh (app TEXT NOT NULL, token TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(app,id))");
+            db.execSQL("CREATE TABLE capture_tokens (app TEXT NOT NULL, id TEXT NOT NULL, request TEXT NOT NULL, PRIMARY KEY(app,id))");
         }
 
         // Presence also protects a manually managed rule from a racing editor undo,
@@ -160,24 +177,43 @@ public final class RuleStorageService extends Service {
         }
 
         @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-            throw new IllegalStateException("Unsupported storage upgrade");
+            if (oldVersion != 1 || newVersion != 2) throw new IllegalStateException("Unsupported storage upgrade");
+            createTransferTables(db);
         }
 
-        boolean attachPreview(Rule rule, byte[] webp, PreviewRegion region) {
+        boolean attachPreview(Rule rule, byte[] webp, PreviewRegion region, String request) {
             SQLiteDatabase db = getWritableDatabase();
             String app = rule.packageName();
             db.beginTransaction();
             try {
                 // Match the full immutable definition under the same lock as delete and undo.
                 if (!ActiveRules.decodeSnapshot(app, read(db, app)).contains(rule)) return false;
-                db.execSQL("INSERT OR REPLACE INTO previews(app,id,webp,kind,x0,y0,x1,y1) VALUES (?,?,?,?,?,?,?,?)",
-                        new Object[]{app, rule.id(), webp, region.kind().name(),
-                                region.left(), region.top(), region.right(), region.bottom()});
+                if (db.delete("capture_tokens", "app=? AND id=? AND request=?",
+                        new String[]{app, rule.id(), request}) != 1) return false;
+                putPreview(db, app, rule.id(), webp, region);
                 db.setTransactionSuccessful();
                 return true;
             } finally {
                 db.endTransaction();
             }
+        }
+
+        private static void putPreview(SQLiteDatabase db, String app, String id, byte[] webp, PreviewRegion region) {
+            db.execSQL("INSERT OR REPLACE INTO previews(app,id,webp,kind,x0,y0,x1,y1) VALUES (?,?,?,?,?,?,?,?)",
+                    new Object[]{app, id, webp, region.kind().name(),
+                                region.left(), region.top(), region.right(), region.bottom()});
+        }
+
+        RuleManager.Preview exportPreview(Rule rule) {
+            SQLiteDatabase db = getReadableDatabase();
+            db.beginTransactionNonExclusive();
+            try {
+                String app = rule.packageName();
+                if (!ActiveRules.decodeSnapshot(app, read(db, app)).contains(rule)) throw new RuleImportPlanner.Stale();
+                RuleManager.Preview result = preview(rule);
+                db.setTransactionSuccessful();
+                return result;
+            } finally { db.endTransaction(); }
         }
 
         RuleManager.Preview preview(Rule rule) {
@@ -205,6 +241,7 @@ public final class RuleStorageService extends Service {
         }
 
         private static void deletePreview(SQLiteDatabase db, String app, String id) {
+            db.delete("capture_tokens", "app=? AND id=?", new String[]{app, id});
             db.delete("previews", "app=? AND id=?", new String[]{app, id});
         }
 
@@ -256,6 +293,100 @@ public final class RuleStorageService extends Service {
             }
         }
 
+        int importRules(RuleImportPlanner.Plan plan) throws IOException {
+            if (!plan.errors().isEmpty() || plan.batches().isEmpty()) throw new IllegalArgumentException();
+            SQLiteDatabase db = getWritableDatabase();
+            db.beginTransaction();
+            try {
+                int pictures = 0;
+                for (var batch : plan.batches()) pictures += applyImport(db, batch, plan.replace());
+                db.setTransactionSuccessful();
+                return pictures;
+            } finally { db.endTransaction(); }
+        }
+
+        private static int applyImport(SQLiteDatabase db, RuleImportPlanner.Batch batch, boolean replace)
+                throws IOException {
+            String app = batch.app();
+            new Request(app, null, null, null);
+            var states = overrides(db, app);
+            var current = ActiveRules.decodeSnapshot(app, read(db, app));
+            List<Row> baseline = new ArrayList<>();
+            Map<String, Row> remaining = new HashMap<>();
+            for (Rule rule : current) {
+                Row old = new Row(rule, states.getOrDefault(rule.id(), true), null);
+                baseline.add(old);
+                remaining.put(rule.id(), old);
+            }
+            if (!baseline.equals(batch.before())) throw new RuleImportPlanner.Stale();
+            List<String> encoded = new ArrayList<>();
+            for (Row row : batch.after()) encoded.add(RuleCodec.encode(row.rule()));
+            var restored = ActiveRules.decodeSnapshot(app, encoded);
+            if (restored.isEmpty()) throw new IllegalArgumentException();
+            Set<String> changed = new HashSet<>();
+            int pictures = 0;
+            Set<String> images = previewIds(db, app);
+            for (Row row : batch.after()) {
+                String id = row.rule().id();
+                Row old = remaining.remove(id);
+                boolean definition = old == null || !row.rule().equals(old.rule());
+                if (definition) deletePreview(db, app, id);
+                if (definition || old.enabled() != row.enabled()) {
+                    changed.add(id);
+                    db.execSQL("INSERT OR REPLACE INTO overrides VALUES (?, ?, ?)",
+                            new Object[]{app, id, row.enabled() ? 1 : 0});
+                }
+                if (row.picture() != null && (replace || definition || !images.contains(id))) {
+                    // Prevalidated, bounded private files only. Never open the external URI here.
+                    var picture = row.picture();
+                    if (picture.file().length() > RuleManager.MAX_PREVIEW_BYTES) throw new IOException();
+                    byte[] bytes = Files.readAllBytes(picture.file().toPath());
+                    db.delete("capture_tokens", "app=? AND id=?", new String[]{app, id});
+                    putPreview(db, app, id, bytes, picture.region());
+                    pictures++;
+                }
+            }
+            if (!replace && !remaining.isEmpty()) throw new IllegalArgumentException();
+            for (String id : remaining.keySet()) {
+                changed.add(id);
+                deletePreview(db, app, id);
+                db.delete("overrides", "app=? AND id=?", new String[]{app, id});
+            }
+            if (changed.isEmpty() && current.equals(restored)) return pictures;
+            write(db, app, encoded);
+            // A pure reorder has no undo targets. The runtime keeps its UUID-based priority.
+            if (changed.isEmpty()) return pictures;
+            // Keep individual rows bounded even across many offline replacements.
+            String token = UUID.randomUUID().toString();
+            db.execSQL("UPDATE pending_refresh SET token=? WHERE app=?", new Object[]{token, app});
+            for (String id : changed) {
+                db.execSQL("INSERT OR REPLACE INTO pending_refresh VALUES (?, ?, ?)", new Object[]{app, token, id});
+            }
+            return pictures;
+        }
+
+        List<Pending> pending() {
+            List<Pending> result = new ArrayList<>();
+            SQLiteDatabase db = getReadableDatabase();
+            db.beginTransactionNonExclusive();
+            try (Cursor c = db.rawQuery("SELECT app, token, id FROM pending_refresh ORDER BY app,id", null)) {
+                Pending last = null;
+                while (c.moveToNext()) {
+                    if (last == null || !last.app().equals(c.getString(0))) {
+                        last = new Pending(c.getString(0), c.getString(1), new ArrayList<>());
+                        result.add(last);
+                    }
+                    last.ids().add(c.getString(2));
+                }
+                db.setTransactionSuccessful();
+            } finally { db.endTransaction(); }
+            return result;
+        }
+
+        void acknowledge(Pending job) {
+            getWritableDatabase().delete("pending_refresh", "app=? AND token=?", new String[]{job.app(), job.token()});
+        }
+
         void change(RuleManager.Entry entry, Boolean enabled) {
             SQLiteDatabase db = getWritableDatabase();
             String app = entry.rule().packageName();
@@ -301,8 +432,6 @@ public final class RuleStorageService extends Service {
             try {
                 ArrayList<String> rules = read(db, request.app());
                 Map<String, Boolean> states = overrides(db, request.app());
-                if (request.remove() != null && states.containsKey(request.remove()))
-                    throw new IllegalStateException("Managed rule cannot be undone");
                 byte[] previous = null;
                 if (request.id() != null) {
                     try (Cursor cursor = db.rawQuery("SELECT fingerprint FROM receipts WHERE request=?",
@@ -311,10 +440,14 @@ public final class RuleStorageService extends Service {
                     }
                 }
                 replay = previous != null;
+                if (!replay && request.remove() != null && states.containsKey(request.remove()))
+                    throw new IllegalStateException("Managed rule cannot be undone");
                 affected = request.apply(rules, previous);
                 if (request.id() != null && !replay) {
                     write(db, request.app(), rules);
                     if (request.remove() != null) deletePreview(db, request.app(), request.remove());
+                    else db.execSQL("INSERT OR REPLACE INTO capture_tokens VALUES (?, ?, ?)",
+                            new Object[]{request.app(), affected, request.id()});
                     db.execSQL("INSERT INTO receipts VALUES (?, ?)",
                             new Object[]{request.id(), request.fingerprint()});
                     db.execSQL("DELETE FROM receipts WHERE rowid IN " +

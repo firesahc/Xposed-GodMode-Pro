@@ -34,6 +34,8 @@ public final class DiagnosticSmoke extends Instrumentation {
             }
             com.firesahc.xposed.godmodepro.runtime.window.ElementEffectsSmoke.verify(this);
             result.putString("effects", "passed");
+            com.firesahc.xposed.godmodepro.storage.RuleTransferSmoke.verify(getTargetContext());
+            result.putString("transfer", "passed");
             result.putString("diagnostics", "passed");
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {

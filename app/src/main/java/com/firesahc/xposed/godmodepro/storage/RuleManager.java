@@ -2,6 +2,8 @@ package com.firesahc.xposed.godmodepro.storage;
 
 import android.content.Context;
 
+import com.firesahc.xposed.godmodepro.backup.RuleImportPlanner;
+
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
@@ -11,6 +13,7 @@ import com.firesahc.xposed.godmodepro.preview.PreviewRegion;
 import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,7 +33,7 @@ public final class RuleManager {
     private final Context context;
     public RuleManager(Context context) { this.context = context.getApplicationContext(); }
 
-    public record Entry(Rule rule, boolean enabled, boolean hasPreview) {
+    public record Entry(Rule rule, boolean enabled, boolean hasPreview) implements RuleImportPlanner.Local {
         public Entry(Rule rule, boolean enabled) {
             this(rule, enabled, false);
         }
@@ -59,14 +62,59 @@ public final class RuleManager {
     public record Preview(byte[] webp, PreviewRegion region) {}
 
     /** Optional, already validated WebP. A late capture cannot recreate a deleted rule. */
-    public boolean attachPreview(Rule rule, byte[] webp, PreviewRegion region) {
+    public boolean attachPreview(Rule rule, byte[] webp, PreviewRegion region, String request) {
         if (region == null || webp == null || webp.length == 0 || webp.length > MAX_PREVIEW_BYTES) return false;
-        return RuleStorageService.store(context).attachPreview(rule, webp, region);
+        return RuleStorageService.store(context).attachPreview(rule, webp, region, request);
     }
 
     /** Returns only the requested image, never populates the runtime snapshot. */
     public Preview preview(Rule rule) {
         return RuleStorageService.store(context).preview(rule);
+    }
+
+    public Preview exportPreview(Rule rule) {
+        return RuleStorageService.store(context).exportPreview(rule);
+    }
+
+    public int importRules(RuleImportPlanner.Plan plan) throws IOException {
+        return RuleStorageService.store(context).importRules(plan);
+    }
+
+    public enum Delivery { NONE, SENT, PARTIAL, PENDING }
+
+    /** Idempotent delivery only. A failed notification must never replay an import. */
+    public Delivery deliverPending() {
+        int sent = 0;
+        try {
+            var store = RuleStorageService.store(context);
+            var jobs = store.pending();
+            if (jobs.isEmpty()) return Delivery.NONE;
+            var authority = Discovery.connect(context);
+            for (var job : jobs) {
+                // Bound Binder payloads even after many offline imports.
+                for (int start = 0; start < job.ids().size(); start += 1024) {
+                    var ids = job.ids().subList(start, Math.min(start + 1024, job.ids().size()));
+                    boolean accepted;
+                    try {
+                        accepted = authority.refreshRuleBatch(job.app(), ids.toArray(new String[0]));
+                    } catch (android.os.RemoteException unavailable) {
+                        if (!authority.asBinder().isBinderAlive()) throw unavailable;
+                        accepted = false;
+                    }
+                    if (!accepted) {
+                        for (String id : ids) authority.refreshRules(job.app(), id);
+                    }
+                }
+                store.acknowledge(job);
+                sent++;
+            }
+            return Delivery.SENT;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (Exception unavailable) {
+            // Keep the exact pending generation until the next manager resume.
+        }
+        return sent == 0 ? Delivery.PENDING : Delivery.PARTIAL;
     }
 
     public boolean setEnabled(Entry entry, boolean enabled) { return change(entry, enabled); }
