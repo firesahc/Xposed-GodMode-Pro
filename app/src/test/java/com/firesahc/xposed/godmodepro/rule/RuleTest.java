@@ -21,7 +21,18 @@ public class RuleTest {
     }
 
     private static WindowRule close(TextCondition title, ElementSelector evidence) {
-        return new WindowRule(ID, PKG, new WindowSelector(Kind.DIALOG, HOST, "Dialog", title, null, evidence));
+        return new WindowRule(ID, PKG, new WindowSelector(Kind.DIALOG, HOST, "Dialog", title, null,
+                evidence == null ? null : new ElementConditions(evidence, null)));
+    }
+
+    @Test public void descendantsOnlyNarrowDismissalEligibility() {
+        var box = new ElementSelector("Box", null, null, null, null, null);
+        var badge = new ElementSelector("Badge", PKG + ":id/update_version", null, null, null, null);
+        var weak = new WindowSelector(Kind.POPUP, HOST, null, null, null, new ElementConditions(box, badge));
+        assertThrows(IllegalArgumentException.class, () -> new WindowRule(ID, PKG, weak));
+        var loading = new ElementSelector("Badge", null, new TextCondition(Mode.EXACT, "加载中…"), null, null, null);
+        var strong = new WindowSelector(Kind.POPUP, HOST, null, null, null, new ElementConditions(badge, loading));
+        assertThrows(IllegalArgumentException.class, () -> ActiveRules.validate(new WindowRule(ID, PKG, strong)));
     }
 
     @Test public void closeNeedsSpecificEvidence() {

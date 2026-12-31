@@ -1,6 +1,7 @@
 package com.firesahc.xposed.godmodepro.runtime.window;
 
 import com.firesahc.xposed.godmodepro.rule.Rule;
+import com.firesahc.xposed.godmodepro.runtime.matching.ReferenceMatcher;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot.Node;
 
@@ -41,8 +42,21 @@ public final class ElementSequence<T> {
 
     /** Use the same observation for the displayed node, its parent and the unfiltered path. */
     public Rule.ElementSelector condition(int position, ElementSelectionOptions options) {
+        return condition(position, options, false);
+    }
+
+    public Rule.ElementSelector condition(int position, ElementSelectionOptions options, boolean hasWindowChild) {
         var entry = at(position);
-        return entry == null ? null : RuleCapture.condition(snapshot, entry.index(), root, options);
+        return entry == null ? null : RuleCapture.condition(snapshot, entry.index(), root, options, root == 0 && hasWindowChild);
+    }
+
+    /** Revalidate a temporary inner marker against this exact parent in the current full-window snapshot. */
+    public boolean matchesChild(int position, T child, Rule.ElementSelector expected) {
+        var parent = at(position);
+        var entry = at(position(child));
+        return root == 0 && parent != null && entry != null && complete()
+                && ReferenceMatcher.matchesEvidence(
+                        snapshot, entry.index(), parent.index(), expected);
     }
 
     public boolean complete() { return snapshot != null && snapshot.complete(); }

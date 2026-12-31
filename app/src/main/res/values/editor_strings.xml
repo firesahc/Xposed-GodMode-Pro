@@ -42,6 +42,7 @@
     <string name="choose_evidence">用于识别窗口，不会隐藏此元素。</string>
     <string name="choose_descendant">仅浏览当前元素内部的控件。所选特征只用于识别当前元素。</string>
     <string name="editor_invalid_evidence_conditions">当前条件无法确认此特征，请调整匹配条件。</string>
+    <string name="editor_evidence_container_hint">请在「匹配条件」中添加子元素识别特征，或调整容器自身的条件。</string>
     <string name="editor_descendant">子元素识别特征</string>
     <string name="editor_descendant_path">元素内路径</string>
     <string name="confirm_evidence">使用此元素</string>

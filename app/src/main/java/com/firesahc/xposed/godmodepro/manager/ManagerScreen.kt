@@ -217,13 +217,19 @@ private fun WindowHeader(group: WindowGroup) {
         window.owner()?.let { WindowSummary(it) }
         window.title()?.let { WindowSummary(stringResource(R.string.rule_window_title, it.value())) }
         window.contains()?.let { marker ->
-            val summary = listOfNotNull(marker.text()?.value(), marker.description()?.value(),
-                marker.resource(), marker.viewClass()?.substringAfterLast('.'), marker.parentClass(),
-                marker.path()?.joinToString(" / ")).joinToString(" · ")
-            WindowSummary(stringResource(R.string.rule_window_marker, summary))
+            WindowSummary(stringResource(R.string.rule_window_marker, marker.self().summary()))
+            marker.descendant()?.let {
+                WindowSummary(stringResource(R.string.condition_label,
+                    stringResource(R.string.window_marker_descendant), it.summary()))
+            }
         }
     }
 }
+
+private fun Rule.ElementSelector.summary() = listOfNotNull(
+    text()?.value(), description()?.value(), resource(), viewClass()?.substringAfterLast('.'),
+    parentClass(), path()?.joinToString(" / ")
+).joinToString(" · ")
 
 @Composable
 private fun WindowSummary(text: String) {
@@ -264,7 +270,11 @@ private fun Details(entry: Entry, model: ManagerModel) {
         window.detail()?.let { Condition(R.string.detail_match, it) }
         window.contains()?.let {
             Preference(stringResource(R.string.window_marker))
-            ElementConditions(it)
+            ElementConditions(it.self())
+            it.descendant()?.let { child ->
+                Preference(stringResource(R.string.window_marker_descendant))
+                ElementConditions(child, R.string.editor_descendant_path)
+            }
         }
         if (rule is Rule.ElementRule) {
             Divider()

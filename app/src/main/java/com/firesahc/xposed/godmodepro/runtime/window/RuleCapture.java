@@ -40,11 +40,16 @@ final class RuleCapture {
 
     /** The configured predicate must match this particular instance, even if others match too. */
     static ElementSelector condition(WindowSnapshot snapshot, int index, int root, ElementSelectionOptions options) {
+        return condition(snapshot, index, root, options, false);
+    }
+
+    static ElementSelector condition(WindowSnapshot snapshot, int index, int root, ElementSelectionOptions options,
+                                     boolean hasWindowChild) {
         if (options == null || options.item() || !ReferenceMatcher.within(snapshot, index, root)) return null;
         var node = snapshot.nodes().get(index);
         if (node.viewClass() == null || root == 0 && (node.text() == null || node.description() == null)) return null;
         String resource = available(node.resource());
-        if (resource == null && options.text() == null && options.description() == null && !options.path()
+        if (!hasWindowChild && resource == null && options.text() == null && options.description() == null && !options.path()
                 && (root == 0 || !options.parent())) return null;
         String parent = options.parent() ? snapshot.nodes().get(node.parentIndex()).viewClass() : null;
         if (options.parent() && parent == null) return null;
@@ -57,7 +62,7 @@ final class RuleCapture {
         }
     }
 
-    static WindowSelector window(WindowSnapshot snapshot, ElementSelector marker) {
+    static WindowSelector window(WindowSnapshot snapshot, ElementConditions marker) {
         if (!snapshot.complete() || snapshot.kind() == null || snapshot.host().isEmpty()) return null;
         boolean activity = snapshot.kind() == Kind.ACTIVITY;
         String heading = snapshot.title();
@@ -66,7 +71,7 @@ final class RuleCapture {
                 activity ? null : exact(heading), null, marker);
     }
 
-    static Rule close(WindowSnapshot snapshot, ElementSelector marker) {
+    static Rule close(WindowSnapshot snapshot, ElementConditions marker) {
         WindowSelector w = window(snapshot, marker);
         if (w == null || w.title() == null && w.contains() == null) return null;
         Rule rule = new WindowRule(UUID.randomUUID().toString(), snapshot.packageName(), w);
@@ -178,7 +183,7 @@ final class RuleCapture {
         return path;
     }
 
-    static Draft select(WindowSnapshot snapshot, int selected, ElementSelector evidence,
+    static Draft select(WindowSnapshot snapshot, int selected, ElementConditions evidence,
                         ElementSelectionOptions options, Feed feed, ElementSelector descendant) {
         WindowSelector w = window(snapshot, evidence);
         Draft empty = new Draft(null, null);

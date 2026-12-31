@@ -14,9 +14,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Schema 6 uses unpadded Base64url. Enum names are wire identifiers, never ordinals. */
+/** Schema 7 uses unpadded Base64url. Enum names are wire identifiers, never ordinals. */
 public final class RuleCodec {
-    public static final int SCHEMA = 6;
+    public static final int SCHEMA = 7;
     public static final int MAX_LENGTH = 8192;
     public static final int MAX_SNAPSHOT_LENGTH = 64_000;
     private static final int WINDOW_DISMISS = 1;
@@ -100,7 +100,7 @@ public final class RuleCodec {
             writeText(out, window.title());
             writeText(out, window.detail());
             out.writeBoolean(window.contains() != null);
-            if (window.contains() != null) writeElement(out, window.contains());
+            if (window.contains() != null) writeConditions(out, window.contains());
             if (rule instanceof ElementRule element) {
                 ItemScope item = element.item();
                 out.writeBoolean(item != null);
@@ -110,10 +110,7 @@ public final class RuleCodec {
                     out.writeBoolean(item.viewType() != null);
                     if (item.viewType() != null) out.writeInt(item.viewType());
                 }
-                writeElement(out, element.conditions().self());
-                ElementSelector descendant = element.conditions().descendant();
-                out.writeBoolean(descendant != null);
-                if (descendant != null) writeElement(out, descendant);
+                writeConditions(out, element.conditions());
                 out.writeUTF(element.target().name());
                 writeOperation(out, element.operation());
             }
@@ -135,15 +132,14 @@ public final class RuleCodec {
             String id = in.readUTF();
             String pkg = in.readUTF();
             WindowSelector window = new WindowSelector(Kind.valueOf(in.readUTF()), in.readUTF(),
-                    readString(in), readText(in), readText(in), in.readBoolean() ? readElement(in) : null);
+                    readString(in), readText(in), readText(in), in.readBoolean() ? readConditions(in) : null);
             Rule rule;
             if (action == WINDOW_DISMISS) {
                 rule = new WindowRule(id, pkg, window);
             } else if (action == ELEMENT_REMOVE || action == ELEMENT_MODIFY) {
                 ItemScope item = in.readBoolean() ? new ItemScope(readElement(in), readString(in),
                         in.readBoolean() ? in.readInt() : null) : null;
-                ElementConditions conditions = new ElementConditions(readElement(in),
-                        in.readBoolean() ? readElement(in) : null);
+                ElementConditions conditions = readConditions(in);
                 var selector = new ElementTargetSelector(window, item, conditions, Target.valueOf(in.readUTF()));
                 rule = new ElementRule(id, pkg, selector, readOperation(in, action));
             } else {
@@ -157,6 +153,16 @@ public final class RuleCodec {
         } catch (IOException | IllegalArgumentException failure) {
             throw new Failure(Reason.MALFORMED, failure);
         }
+    }
+
+    private static void writeConditions(DataOutputStream out, ElementConditions conditions) throws IOException {
+        writeElement(out, conditions.self());
+        out.writeBoolean(conditions.descendant() != null);
+        if (conditions.descendant() != null) writeElement(out, conditions.descendant());
+    }
+
+    private static ElementConditions readConditions(DataInputStream in) throws IOException {
+        return new ElementConditions(readElement(in), in.readBoolean() ? readElement(in) : null);
     }
 
     private static int action(Rule rule) {

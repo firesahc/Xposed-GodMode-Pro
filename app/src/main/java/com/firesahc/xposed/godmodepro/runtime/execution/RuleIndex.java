@@ -36,9 +36,9 @@ public final class RuleIndex {
         boolean descendants = false;
         for (Rule rule : ActiveRules.decodeSnapshot(packageName, snapshot)) {
             Scope key = new Scope(rule.window().kind(), rule.window().host());
+            descendants |= rule.hasDescendantConditions();
             if (rule instanceof ElementRule element) {
                 items |= element.item() != null;
-                descendants |= element.conditions().descendant() != null;
                 if (element.operation() instanceof Rule.Remove remove && !remove.invisible())
                     anchors.computeIfAbsent(key, ignored -> new ArrayList<>()).add(element.conditions().self());
                 else if (layoutChange(element.operation())) {

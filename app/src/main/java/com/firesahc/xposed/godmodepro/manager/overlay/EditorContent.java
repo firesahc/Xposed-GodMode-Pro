@@ -7,6 +7,7 @@ import android.widget.Button;
 import android.widget.TextView;
 
 import com.firesahc.xposed.godmodepro.R;
+import com.firesahc.xposed.godmodepro.databinding.EditorMarkerDetailsBinding;
 import com.firesahc.xposed.godmodepro.databinding.EditorPropertyBinding;
 import com.firesahc.xposed.godmodepro.databinding.EditorToolbarBinding;
 
@@ -127,22 +128,16 @@ final class EditorContent {
         String text = state.getString("evidenceText");
         String description = state.getString("evidenceDescription");
         boolean full = details && pinned && !TextUtils.isEmpty(type);
-        show(pane.markerDetails, full);
+        boolean hasChild = pinned && !TextUtils.isEmpty(state.getString("evidenceDescendantClass"));
+        show(pane.markerDetails.getRoot(), full);
+        show(pane.childDetails.getRoot(), full && hasChild);
         show(pane.evidenceSummary.getRoot(), !windows && !full);
         show(pane.beginEvidence.getRoot(), windows);
         show(pane.clearEvidence, windows && (pinned || invalid));
         if (full) {
-            detail(pane.markerClass, R.string.element_type, type);
-            show(pane.markerResource.getRoot(), !TextUtils.isEmpty(resource));
-            detail(pane.markerResource, R.string.editor_resource, resource);
-            markerCondition(pane.markerText, R.string.element_text, state, "evidenceText");
-            markerCondition(pane.markerDescription, R.string.element_description, state, "evidenceDescription");
-            String parent = state.getString("evidenceParent");
-            String path = state.getString("evidencePath");
-            show(pane.markerParent.getRoot(), !TextUtils.isEmpty(parent));
-            show(pane.markerPath.getRoot(), !TextUtils.isEmpty(path));
-            detail(pane.markerParent, R.string.editor_parent, parent);
-            detail(pane.markerPath, R.string.absolute_path, path);
+            markerDetails(pane.markerDetails, state, "evidence", R.string.editor_evidence, R.string.absolute_path);
+            if (hasChild) markerDetails(pane.childDetails, state, "evidenceDescendant",
+                    R.string.window_marker_descendant, R.string.editor_descendant_path);
             return;
         }
         String summary = pinned ? state.getString("evidenceLabel") : null;
@@ -151,7 +146,9 @@ final class EditorContent {
             if (!TextUtils.isEmpty(resource)) summary = context.getString(R.string.condition_label, summary,
                     resource.substring(resource.lastIndexOf('/') + 1));
             String value = TextUtils.isEmpty(text) ? description : text;
-            if (!TextUtils.isEmpty(value)) summary += "\n" + value;
+            if (hasChild) summary += "\n" + context.getString(R.string.condition_label,
+                    context.getString(R.string.editor_descendant), state.getString("evidenceDescendantLabel"));
+            else if (!TextUtils.isEmpty(value)) summary += "\n" + value;
         }
         var row = windows ? pane.beginEvidence : pane.evidenceSummary;
         row.propertyValue.setMaxLines(details ? Integer.MAX_VALUE : 2);
@@ -164,6 +161,22 @@ final class EditorContent {
             int status = invalid ? R.string.editor_evidence_stale : R.string.editor_evidence_none;
             property(row, R.string.editor_evidence, pinned ? null : context.getString(status), summary, false);
         }
+    }
+
+    private void markerDetails(EditorMarkerDetailsBinding pane, Bundle state, String prefix, int heading, int pathLabel) {
+        pane.markerHeading.setText(heading);
+        detail(pane.markerClass, R.string.element_type, state.getString(prefix + "Class"));
+        String resource = state.getString(prefix + "Resource");
+        show(pane.markerResource.getRoot(), !TextUtils.isEmpty(resource));
+        detail(pane.markerResource, R.string.editor_resource, resource);
+        markerCondition(pane.markerText, R.string.element_text, state, prefix + "Text");
+        markerCondition(pane.markerDescription, R.string.element_description, state, prefix + "Description");
+        String parent = state.getString(prefix + "Parent");
+        String path = state.getString(prefix + "Path");
+        show(pane.markerParent.getRoot(), !TextUtils.isEmpty(parent));
+        show(pane.markerPath.getRoot(), !TextUtils.isEmpty(path));
+        detail(pane.markerParent, R.string.editor_parent, parent);
+        detail(pane.markerPath, pathLabel, path);
     }
 
     private void markerCondition(EditorPropertyBinding row, int name, Bundle state, String key) {
@@ -236,7 +249,7 @@ final class EditorContent {
                 : feed ? R.string.range_anchor : R.string.editor_element_filters);
         filters.matchPath.setText(descendant ? R.string.editor_descendant_path
                 : feed ? R.string.relative_path : R.string.absolute_path);
-        renderDescendant(state, !evidence, enabled);
+        renderDescendant(state, !evidence || "WINDOW_ELEMENT".equals(state.getString("evidenceRole")), enabled);
         filters.matchParentType.setChecked(state.getBoolean("parent"));
         filters.matchPath.setChecked(state.getBoolean("path"));
         optional(filters.parentValue, state.getString("ruleParent"));

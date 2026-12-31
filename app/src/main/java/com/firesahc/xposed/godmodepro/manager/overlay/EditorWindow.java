@@ -118,19 +118,18 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         ui.back.setOnClickListener(v -> {
             if (editing()) cancelInput();
             else if (pages.panel() != Panel.MAIN) open(Panel.MAIN);
-            else if ("evidence".equals(page)) service.runCommand("cancelEvidence");
+            else if ("evidence".equals(page)) candidate("cancelEvidence");
             else service.runCommand("back");
         });
         ui.done.setOnClickListener(v -> open(Panel.MAIN));
         ui.navigator.summary.setOnClickListener(v -> open(Panel.DETAILS));
         ui.recognition.beginEvidence.getRoot().setOnClickListener(v -> service.runCommand("beginEvidence"));
         ui.recognition.clearEvidence.setOnClickListener(v -> service.runCommand("clearEvidence"));
-        ui.confirmEvidence.setOnClickListener(v -> service.runCommand("confirmEvidence:"
-                + latest.getLong("version") + ":" + latest.getInt("position")));
-        ui.cancelEvidence.setOnClickListener(v -> service.runCommand("cancelEvidence"));
+        ui.confirmEvidence.setOnClickListener(v -> candidate("confirmEvidence"));
+        ui.cancelEvidence.setOnClickListener(v -> candidate("cancelEvidence"));
         ui.conditions.setOnClickListener(v -> open(Panel.CONDITIONS));
-        ui.filters.beginDescendant.getRoot().setOnClickListener(v -> service.runCommand("beginDescendant"));
-        ui.filters.clearDescendant.setOnClickListener(v -> service.runCommand("clearDescendant"));
+        ui.filters.beginDescendant.getRoot().setOnClickListener(v -> candidate("beginDescendant"));
+        ui.filters.clearDescendant.setOnClickListener(v -> candidate("clearDescendant"));
         ui.remove.setOnClickListener(v -> openOperation(true));
         ui.modify.setOnClickListener(v -> openOperation(false));
         ui.resumeInput.setOnClickListener(v -> {
@@ -177,6 +176,11 @@ final class EditorWindow implements DisplayManager.DisplayListener,
                 condition(key);
             }
         });
+    }
+
+    private void candidate(String action) {
+        if (busy || latest == null) return;
+        service.runCommand(EditorCommands.candidate(action, latest.getLong("version"), latest.getInt("position", -1)));
     }
 
     private void condition(String options) {
@@ -567,11 +571,12 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         busy = false;
         returningFocus = false;
         boolean reconnected = !id.equals(target);
-        boolean changed = !next.equals(page) || reconnected;
+        String previousRole = latest == null ? null : latest.getString("evidenceRole");
+        String nextRole = state.getString("evidenceRole");
+        boolean changed = !next.equals(page) || reconnected || !TextUtils.equals(previousRole, nextRole);
         if (!changed && evidence && latest != null && pages.panel() == Panel.CONDITIONS) {
             changed = latest.getLong("version") != state.getLong("version")
-                    || latest.getInt("position") != state.getInt("position")
-                    || latest.getBoolean("choosingDescendant") != state.getBoolean("choosingDescendant");
+                    || latest.getInt("position") != state.getInt("position");
         }
         if (!changed && (windows || whole) && latest != null) {
             boolean lostMarker = state.getBoolean("evidenceInvalid") && !latest.getBoolean("evidenceInvalid");
@@ -586,9 +591,10 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (reconnected) showApp(id, null);
         int scroll = 0;
         if (changed) {
-            boolean returnToFilters = !reconnected && elements && "evidence".equals(page)
-                    && latest != null && latest.getBoolean("choosingDescendant") && state.getBoolean("editable");
-            if (!reconnected && evidence && state.getBoolean("choosingDescendant") && "elements".equals(page))
+            boolean sameWindow = !reconnected && latest != null && latest.getLong("windowId") == state.getLong("windowId");
+            boolean returnToFilters = sameWindow && state.getBoolean("editable")
+                    && EditorPages.parentOf(next, nextRole, previousRole);
+            if (sameWindow && EditorPages.parentOf(page, previousRole, nextRole))
                 pages.rememberDescendantOrigin(ui.body.savedScroll());
             scroll = pages.remotePage(returnToFilters);
             closeInput();
@@ -664,6 +670,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         boolean main = elements && pages.panel() == Panel.MAIN;
         boolean pickingEvidence = evidence && pages.panel() == Panel.MAIN;
         boolean invalidEvidence = evidence && editable && !state.getBoolean("canConfirmEvidence");
+        int invalidHint = state.getBoolean("canChooseDescendant") && !state.getBoolean("descendant")
+                ? R.string.editor_evidence_container_hint : R.string.editor_invalid_evidence_conditions;
         boolean filters = (elements || evidence) && pages.panel() == Panel.CONDITIONS;
         boolean range = elements && pages.panel() == Panel.RANGE;
         boolean details = elements && pages.panel() == Panel.DETAILS;
@@ -675,7 +683,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         else {
             String message = EditorFeedback.summary(state);
             if (filters && invalidEvidence && message.isEmpty())
-                message = context.getString(R.string.editor_invalid_evidence_conditions);
+                message = context.getString(invalidHint);
             ui.status.setText(message);
             ui.status.setTextColor(context.getColor(EditorFeedback.warning(state) ? R.color.tool_warning
                     : preview ? R.color.tool_primary : R.color.tool_secondary));
@@ -694,7 +702,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (pickingEvidence) {
             String message = state.getString("message");
             int hint = state.getBoolean("choosingDescendant") ? R.string.choose_descendant : R.string.choose_evidence;
-            if (invalidEvidence) hint = R.string.editor_invalid_evidence_conditions;
+            if (invalidEvidence) hint = invalidHint;
             ui.evidenceHint.setText(TextUtils.isEmpty(message) ? context.getString(hint) : message);
             ui.evidenceHint.setTextColor(context.getColor(EditorFeedback.warning(state)
                     ? R.color.tool_warning : R.color.tool_secondary));

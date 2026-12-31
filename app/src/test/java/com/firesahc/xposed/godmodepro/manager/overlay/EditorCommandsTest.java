@@ -5,6 +5,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EditorCommandsTest {
+    @Test public void pickerCommandsCarryCoordinatesEvenWhenCancellingAnEmptySequence() {
+        assertEquals("beginDescendant:701:3", EditorCommands.candidate("beginDescendant", 701, 3));
+        assertEquals("clearDescendant:701:3", EditorCommands.candidate("clearDescendant", 701, 3));
+        assertEquals("confirmEvidence:704:1", EditorCommands.candidate("confirmEvidence", 704, 1));
+        assertEquals("cancelEvidence:704:-1", EditorCommands.candidate("cancelEvidence", 704, -1));
+    }
+
     @Test public void evidenceConditionsBindToTheExactCandidateEvenWhenTextContainsColons() {
         String options = "text:PREFIX:10:20";
         assertEquals("evidenceCondition:701:3:text:PREFIX:10:20",

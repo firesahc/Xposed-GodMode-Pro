@@ -41,7 +41,8 @@ public class IndexedMatcherTest {
     }
 
     private static ElementRule hide(ElementSelector evidence, ElementSelector action) {
-        WindowSelector window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, evidence);
+        WindowSelector window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null,
+                evidence == null ? null : new ElementConditions(evidence, null));
         return new ElementRule("00000000-0000-4000-8000-000000000001", PKG, window, null, action, Target.ELEMENT);
     }
 
@@ -66,6 +67,32 @@ public class IndexedMatcherTest {
 
     private static Node badge(int parent, int position, String resource) {
         return new Node(parent, position, "Badge", resource, "广告", "", null, false);
+    }
+
+    private static void checkWindow(WindowSnapshot snapshot, ElementSelector child, ReferenceMatcher.Status status) {
+        var conditions = new ElementConditions(ACTION, child);
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, conditions);
+        var rule = hide(null, ACTION);
+        var selector = new ElementTargetSelector(window, null, conditions, Target.ELEMENT);
+        var full = new ElementRule(rule.id(), PKG, selector, rule.operation());
+        var expected = ReferenceMatcher.evaluate(full, snapshot);
+        assertEquals(status, expected.window());
+        assertEquals(expected, new IndexedMatcher(snapshot).evaluate(full));
+        assertEquals(expected.summary(), ReferenceMatcher.locate(PKG, selector, snapshot));
+        if (status == MATCHED) assertEquals(compare(snapshot, child), expected.groups().get(0));
+        else assertTrue(expected.groups().isEmpty());
+    }
+
+    @Test public void windowMarkerRequiresLocalEvidenceButDoesNotRequireUniqueOrExhaustiveHits() {
+        var first = badge(1, 0, MARKER);
+        var duplicate = badge(1, 1, MARKER);
+        var second = badge(2, 0, MARKER);
+        var unknown = badge(2, 0, null);
+        checkWindow(page(ROOT, FIRST, SECOND, first, duplicate, second), BADGE, MATCHED);
+        checkWindow(page(ROOT, FIRST, SECOND, first, unknown), BADGE, MATCHED);
+        checkWindow(page(ROOT, FIRST, SECOND, unknown), BADGE, INCOMPLETE);
+        checkWindow(page(ROOT, FIRST, badge(0, 2, MARKER)), BADGE, NOT_MATCHED);
+        checkWindow(page(ROOT, FIRST), ACTION, NOT_MATCHED);
     }
 
     @Test public void strictDescendantExistenceFiltersBeforeUniquenessAndCountsOnlyTargets() {
@@ -108,6 +135,8 @@ public class IndexedMatcherTest {
         Node marker = badge(2, 3, MARKER);
         var ordinary = page(ROOT, FIRST, row, marker);
         assertEquals(List.of(1), compare(ordinary, path).targets());
+        checkWindow(ordinary, path, MATCHED);
+        checkWindow(page(ROOT, FIRST, row, badge(2, 0, MARKER)), path, NOT_MATCHED);
         assertEquals(NOT_MATCHED, compare(page(ROOT, FIRST, row, badge(2, 0, MARKER)), path).status());
         assertTrue(ReferenceMatcher.matchesEvidence(ordinary, 3, 1, path));
         assertFalse(ReferenceMatcher.matchesEvidence(ordinary, 3, 0, path));
@@ -116,6 +145,8 @@ public class IndexedMatcherTest {
             Node list = new Node(1, 4, "Row", "", "", "", null, false, !observed);
             Node item = new Node(2, 3, "Badge", MARKER, "广告", "", null, observed);
             var nested = page(ROOT, FIRST, list, item, badge(3, 1, MARKER));
+            checkWindow(nested, BADGE, NOT_MATCHED);
+            checkWindow(nested, path, NOT_MATCHED);
             assertEquals(NOT_MATCHED, compare(nested, BADGE).status());
             assertEquals(NOT_MATCHED, compare(nested, path).status());
             assertFalse(ReferenceMatcher.within(nested, 2, 1));
@@ -146,7 +177,7 @@ public class IndexedMatcherTest {
     @Test public void selectorOnlyEntryMatchesTheElementStageWithoutWindowRuleConstruction() {
         WindowSnapshot snapshot = page(ROOT, LABEL, FIRST);
         ElementTargetSelector target = new ElementTargetSelector(
-                new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, BANNER),
+                new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, new ElementConditions(BANNER, null)),
                 null, new ElementConditions(ACTION, null), Target.ELEMENT);
         ElementRule fullRule = new ElementRule("00000000-0000-4000-8000-000000000001", PKG,
                 target, new Remove(false));

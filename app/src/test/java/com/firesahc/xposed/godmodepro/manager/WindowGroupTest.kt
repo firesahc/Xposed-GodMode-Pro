@@ -14,8 +14,19 @@ class WindowGroupTest {
     private fun dialog(owner: String = "one.Dialog", title: String = "更新应用") = Rule.WindowSelector(
         Rule.Kind.DIALOG, host, owner, Rule.TextCondition(Rule.Mode.EXACT, title), null, null)
 
-    private fun page(resource: String) = Rule.WindowSelector(Rule.Kind.ACTIVITY, host, null, null, null,
-        Rule.ElementSelector("TextView", resource, Rule.TextCondition(Rule.Mode.EXACT, "推荐"), null, null, null))
+    private fun page(resource: String, child: String? = null) = Rule.WindowSelector(
+        Rule.Kind.ACTIVITY, host, null, null, null, Rule.ElementConditions(
+            Rule.ElementSelector("FrameLayout", resource, null, null, null, null),
+            child?.let { Rule.ElementSelector("TextView", null, Rule.TextCondition(Rule.Mode.EXACT, it), null, null, null) }))
+
+    @Test fun windowGroupsIncludeTheInternalCondition() {
+        val marker = "$pkg:id/feed"
+        val first = element(page(marker, "广告"))
+        val second = element(page(marker, "推荐"))
+        val third = element(page(marker, "广告"))
+        val groups = AppRules(pkg, pkg, null, listOf(first, second, third)).windows
+        assertEquals(listOf(listOf(first, third), listOf(second)), groups.map { it.entries })
+    }
 
     private fun element(window: Rule.WindowSelector, enabled: Boolean = true) = Entry(
         Rule.ElementRule(UUID.randomUUID().toString(), pkg, window, null,

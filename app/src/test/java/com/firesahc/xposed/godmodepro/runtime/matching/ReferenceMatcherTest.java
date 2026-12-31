@@ -60,7 +60,7 @@ public class ReferenceMatcherTest {
 
     @Test public void menuEvidenceCanDifferFromHiddenTargetAndLoadingBlocksDismissalOnly() {
         ElementSelector marker = new ElementSelector(null, null, exact("检查更新"), null, null, null);
-        WindowSelector popup = new WindowSelector(Kind.POPUP, HOST, "Panel", null, null, marker);
+        WindowSelector popup = new WindowSelector(Kind.POPUP, HOST, "Panel", null, null, new ElementConditions(marker, null));
         WindowRule close = new WindowRule(ID, PKG, popup);
         assertEquals(MATCHED, evaluate(close, panel(Kind.POPUP, "", true)).window());
         assertEquals(INCOMPLETE, evaluate(close, panel(Kind.POPUP, null, true)).window());

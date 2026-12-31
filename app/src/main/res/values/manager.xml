@@ -52,6 +52,7 @@
     <string name="relative_path">卡片内路径</string>
     <string name="absolute_path">窗口内路径</string>
     <string name="window_marker">窗口内必须存在的控件</string>
+    <string name="window_marker_descendant">窗口特征内的子元素</string>
     <string name="unique_element">唯一匹配 · 目标元素</string>
     <string name="save_previews">保存规则预览图</string>
     <string name="save_previews_summary">新建规则时保存所在窗口截图，详情页可查看目标位置。关闭后保留已有图片。</string>

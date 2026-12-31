@@ -36,6 +36,12 @@ final class EditorPages {
 
     // The picker can open its own condition input without losing the target's scroll position.
     void rememberDescendantOrigin(int y) { descendantOrigin = y; }
+    static boolean parentOf(String page, String role, String childRole) {
+        return "elements".equals(page) && "ELEMENT_DESCENDANT".equals(childRole)
+                || "evidence".equals(page) && "WINDOW_ELEMENT".equals(role)
+                && "WINDOW_DESCENDANT".equals(childRole);
+    }
+
     int remotePage(boolean returnToFilters) {
         open(returnToFilters ? Panel.CONDITIONS : Panel.MAIN);
         if (returnToFilters) conditionsScroll = descendantOrigin;

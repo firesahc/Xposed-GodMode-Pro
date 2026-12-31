@@ -7,6 +7,15 @@ import static org.junit.Assert.*;
 public class EditorPagesTest {
     private final EditorPages pages = new EditorPages();
 
+    @Test public void childPickersReturnOnlyToTheirOwnParentFilters() {
+        assertTrue(EditorPages.parentOf("elements", null, "ELEMENT_DESCENDANT"));
+        assertTrue(EditorPages.parentOf("evidence", "WINDOW_ELEMENT", "WINDOW_DESCENDANT"));
+        assertFalse(EditorPages.parentOf("elements", null, "WINDOW_DESCENDANT"));
+        assertFalse(EditorPages.parentOf("evidence", "WINDOW_ELEMENT", "ELEMENT_DESCENDANT"));
+        assertFalse(EditorPages.parentOf("evidence", "WINDOW_DESCENDANT", "WINDOW_DESCENDANT"));
+        assertFalse(EditorPages.parentOf("windows", null, "WINDOW_ELEMENT"));
+    }
+
     @Test public void onlyWindowPickerEditsRecognitionAndCloseOnlySummarizesIt() {
         assertEquals(EditorPages.Recognition.EDIT, EditorPages.recognition("windows", true));
         assertEquals(EditorPages.Recognition.SUMMARY, EditorPages.recognition("whole", true));

@@ -25,8 +25,9 @@ public class RuleCaptureTest {
         return new WindowSnapshot(PKG, kind, PKG + "/.Main", "Panel", title, "", nodes, true);
     }
 
-    private static ElementSelector marker(WindowSnapshot page, int index) {
-        return RuleCapture.condition(page, index, 0, RuleCapture.evidenceOptions(page.nodes().get(index), false));
+    private static ElementConditions marker(WindowSnapshot page, int index) {
+        return new ElementConditions(RuleCapture.condition(page, index, 0,
+                RuleCapture.evidenceOptions(page.nodes().get(index), false)), null);
     }
 
     private static RuleCapture.Draft select(WindowSnapshot page, int selected, int evidence, ElementSelectionOptions options) {
@@ -58,6 +59,19 @@ public class RuleCaptureTest {
                 new Node(6, 0, "Badge", "", second, "", null, false)), true);
     }
 
+    @Test public void anonymousWindowMarkerRequiresItsOwnDescendant() {
+        var page = cards("Sponsored", "Ordinary");
+        var empty = ElementSelectionOptions.unique(null);
+        assertNull(RuleCapture.condition(page, 2, 0, empty));
+        var parent = RuleCapture.condition(page, 2, 0, empty, true);
+        var child = RuleCapture.condition(page, 4, 2, RuleCapture.evidenceOptions(page.nodes().get(4), true).structure(true));
+        var marker = new ElementConditions(parent, child);
+        var draft = RuleCapture.select(page, 1, marker, null, null, null);
+        assertNotNull(draft.selector());
+        assertEquals(marker, draft.selector().window().contains());
+        assertTrue(RuleCapture.targets(draft.selector(), cards("Other", "Sponsored")).isEmpty());
+    }
+
     @Test public void configuredEvidenceSurvivesCaptureAndNarrowsAnonymousTarget() {
         var page = cards("Sponsored offer", "Ordinary");
         var windowOptions = RuleCapture.evidenceOptions(page.nodes().get(1), false);
@@ -74,15 +88,15 @@ public class RuleCaptureTest {
         var child = RuleCapture.condition(page, 4, 2, condition);
         assertEquals("Box", child.parentClass());
         assertEquals(List.of(0, 0), RuleCapture.condition(page, 4, 2, condition.structure(true)).path());
-        var draft = RuleCapture.select(page, 2, window, null, null, child);
+        var draft = RuleCapture.select(page, 2, new ElementConditions(window, null), null, null, child);
         assertEquals(List.of(2), draft.targets());
         var rule = (ElementRule) ActiveRules.decode(RuleCodec.encode(remove(page, draft)));
-        assertEquals(window, rule.window().contains());
+        assertEquals(window, rule.window().contains().self());
         assertEquals(child, rule.conditions().descendant());
         assertTrue(RuleCapture.matches(rule, cards("Sponsored post", "Other"), 2));
         assertFalse(RuleCapture.matches(rule, cards("Organic", "Sponsored"), 2));
-        assertNull(RuleCapture.select(page, 2, window, null, null, null).selector());
-        assertNull(RuleCapture.select(page, 2, window, ElementSelectionOptions.unique(null)
+        assertNull(RuleCapture.select(page, 2, new ElementConditions(window, null), null, null, null).selector());
+        assertNull(RuleCapture.select(page, 2, new ElementConditions(window, null), ElementSelectionOptions.unique(null)
                 .switchTo(FEED_ROOT, null), null, child).selector());
     }
 
@@ -184,7 +198,7 @@ public class RuleCaptureTest {
         var partial = new WindowSnapshot(PKG, page.kind(), page.host(), page.owner(), page.title(),
                 page.detail(), page.nodes(), false);
         assertTrue(ReferenceMatcher.locate(PKG, updated.selector(), partial).incomplete());
-        assertEquals("VIP", modified.window().contains().text().value());
+        assertEquals("VIP", modified.window().contains().self().text().value());
         assertEquals(modified, ActiveRules.decode(RuleCodec.encode(modified)));
         var changed = panel(Kind.ACTIVITY, "", "Other", "A", "B");
         assertFalse(RuleCapture.matches(modified, changed, 2));
@@ -293,7 +307,7 @@ public class RuleCaptureTest {
         assertEquals(List.of(2), plan.previewTargets());
         assertEquals(plan.previewTargets(), plan.targets().get(saved.id()));
         assertTrue(RuleCapture.targets(saved, panel(Kind.ACTIVITY, "", "B", "A", "A")).isEmpty());
-        assertFalse(ReferenceMatcher.matchesEvidence(initial, 2, 0, saved.window().contains()));
+        assertFalse(ReferenceMatcher.matchesEvidence(initial, 2, 0, saved.window().contains().self()));
         assertNull(select(initial, 1, -1, exact).selector());
     }
 

@@ -37,8 +37,9 @@ public final class EditSession implements View.OnAttachStateChangeListener {
 
     private final WindowRuntime runtime;
     private WindowSession window;
-    private View selected, evidence, descendant, target, container;
-    private Rule.ElementSelector marker, descendantMarker;
+    private View selected, evidence, windowChild, descendant, target, container;
+    private Rule.ElementConditions marker;
+    private Rule.ElementSelector descendantMarker;
     private Selection selection;
     private ElementSelectionOptions options;
     private Scope scope;
@@ -66,7 +67,8 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     }
 
     public View evidence() { return evidence; }
-    public Rule.ElementSelector marker() { return marker; }
+    public Rule.ElementConditions marker() { return marker; }
+    public View windowChild() { return windowChild; }
     public View descendant() { return descendant; }
     public Rule.ElementSelector descendantMarker() { return descendantMarker; }
     public boolean descendantInvalid() { return descendantMarker != null && descendant == null; }
@@ -129,7 +131,9 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     private void loseEvidence() {
         if (evidence != null && evidence != selected && evidence != descendant)
             evidence.removeOnAttachStateChangeListener(this);
-        evidence = null;
+        if (windowChild != null && windowChild != selected && windowChild != descendant)
+            windowChild.removeOnAttachStateChangeListener(this);
+        evidence = windowChild = null;
         scope = null;
     }
 
@@ -141,7 +145,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     public void clearSelection() {
         loseDescendant();
         descendantMarker = null;
-        if (selected != null && selected != evidence) selected.removeOnAttachStateChangeListener(this);
+        if (selected != null && selected != evidence && selected != windowChild) selected.removeOnAttachStateChangeListener(this);
         selected = target = container = null;
         selection = null;
         options = null;
@@ -152,7 +156,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     }
 
     private void loseDescendant() {
-        if (descendant != null && descendant != evidence) descendant.removeOnAttachStateChangeListener(this);
+        if (descendant != null && descendant != evidence && descendant != windowChild) descendant.removeOnAttachStateChangeListener(this);
         descendant = null;
         scope = null;
     }
@@ -168,12 +172,13 @@ public final class EditSession implements View.OnAttachStateChangeListener {
         return selected != null && options != null && !stale && !previewing();
     }
 
-    public ElementSequence<View> descendants() {
-        if (!canChooseChild()) return ElementSequence.incomplete(0);
+    public ElementSequence<View> descendants(View parent) {
+        if (parent == null || previewing() || selected != null && (selected != parent || !canChooseChild()))
+            return ElementSequence.incomplete(0);
         WindowTree tree = observe();
         if (tree == null) return ElementSequence.incomplete(0);
         long revision = window.bindingRevision();
-        int root = tree.index(selected);
+        int root = tree.index(parent);
         if (root < 1) return ElementSequence.incomplete(revision);
         var sequence = tree.elements(revision, root);
         return window != null && !stale && window.bindingRevision() == revision
@@ -181,22 +186,36 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     }
 
     public ElementSelectionOptions evidenceOptions(boolean child, ElementSequence.Entry<View> entry) {
-        if (entry == null) return null;
-        var saved = child ? descendantMarker : marker;
-        if (saved != null && entry.view() == (child ? descendant : evidence))
+        var saved = child ? descendantMarker : marker == null ? null : marker.self();
+        return evidenceOptions(entry, child, child ? descendant : evidence, saved);
+    }
+
+    public static ElementSelectionOptions evidenceOptions(ElementSequence.Entry<View> entry, boolean child,
+                                                           View pinned, Rule.ElementSelector saved) {
+        if (saved != null && entry.view() == pinned)
             return new ElementSelectionOptions(saved.text(), saved.description(), saved.parentClass() != null,
                     saved.path() != null, ElementSelectionOptions.Mode.UNIQUE, true, true);
         return RuleCapture.evidenceOptions(entry.node(), child);
     }
 
-    public boolean confirmEvidence(boolean child, View view, Rule.ElementSelector condition) {
-        if (condition == null || view == null || previewing() || (child ? !canChooseChild() : selected != null))
-            return false;
+    public boolean confirmDescendant(View view, Rule.ElementSelector condition) {
+        if (!canChooseChild()) return false;
         WindowTree tree = observe();
-        if (tree == null || !matches(tree, view, child ? tree.index(selected) : 0, condition)) return false;
-        if (child) return pinDescendant(view, condition);
-        pinEvidence(view, condition);
+        return tree != null && matches(tree, view, tree.index(selected), condition) && pinDescendant(view, condition);
+    }
+
+    public boolean confirmWindowEvidence(View parent, Rule.ElementSelector self, View child, Rule.ElementSelector inner) {
+        if (selected != null || previewing() || parent == null || self == null || (child == null) != (inner == null))
+            return false;
+        var conditions = new Rule.ElementConditions(self, inner);
+        if (!matchesWindowEvidence(observe(), parent, child, conditions)) return false;
+        pinEvidence(parent, child, conditions);
         return true;
+    }
+
+    private boolean matchesWindowEvidence(WindowTree tree, View parent, View child, Rule.ElementConditions conditions) {
+        return matches(tree, parent, 0, conditions.self()) && (conditions.descendant() == null
+                || child != null && matches(tree, child, tree.index(parent), conditions.descendant()));
     }
 
     private boolean pinDescendant(View candidate, Rule.ElementSelector expected) {
@@ -216,12 +235,14 @@ public final class EditSession implements View.OnAttachStateChangeListener {
         loseDescendant();
         descendant = candidate;
         descendantMarker = expected;
-        if (descendant != null && descendant != evidence) descendant.addOnAttachStateChangeListener(this);
+        if (descendant != null && descendant != evidence && descendant != windowChild) descendant.addOnAttachStateChangeListener(this);
     }
 
-    private void pinEvidence(View candidate, Rule.ElementSelector expected) {
+    private void pinEvidence(View candidate, View child, Rule.ElementConditions expected) {
         releaseEvidence();
         evidence = candidate;
+        windowChild = child;
+        if (child != null && child != selected && child != descendant) child.addOnAttachStateChangeListener(this);
         marker = expected;
         if (evidence != selected && evidence != descendant) evidence.addOnAttachStateChangeListener(this);
     }
@@ -239,7 +260,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     private WindowTree inspect() {
         if (evidenceInvalid() || descendantInvalid()) return null;
         WindowTree tree = observe();
-        if (evidence != null && !matches(tree, evidence, 0, marker)) loseEvidence();
+        if (evidence != null && !matchesWindowEvidence(tree, evidence, windowChild, marker)) loseEvidence();
         if (descendant != null && !matches(tree, descendant, tree == null ? -1 : tree.index(selected), descendantMarker))
             loseDescendant();
         return evidenceInvalid() || descendantInvalid() ? null : tree;
@@ -260,7 +281,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
             return new WindowInfo(selector, selector.owner(), selector.title() == null ? TitleState.UNUSED : TitleState.EXACT);
         }
 
-        static WindowInfo observe(WindowSnapshot snapshot, Rule.ElementSelector evidence) {
+        static WindowInfo observe(WindowSnapshot snapshot, Rule.ElementConditions evidence) {
             if (snapshot == null || !snapshot.complete() || snapshot.kind() == null || snapshot.host().isEmpty())
                 return new WindowInfo(null, null, TitleState.UNAVAILABLE);
             var selector = RuleCapture.window(snapshot, evidence);
@@ -312,7 +333,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
             clearSelection();
             selected = view;
             selectionId = restoredId == null ? UUID.randomUUID().toString() : restoredId;
-            if (selected != evidence) selected.addOnAttachStateChangeListener(this);
+            if (selected != evidence && selected != windowChild) selected.addOnAttachStateChangeListener(this);
         }
         boolean remap = next != null && next != ElementSelectionOptions.Mode.UNIQUE && options.item();
         Scope previous = scope;
@@ -418,7 +439,8 @@ public final class EditSession implements View.OnAttachStateChangeListener {
 
     // A one-shot picker may outlive the grant. Never retain a live View, preview or authorization.
     public record Bookmark(long windowId, long revision, String id, WeakReference<View> selected,
-                           WeakReference<View> evidence, WeakReference<View> container, Rule.ElementSelector marker,
+                           WeakReference<View> evidence, WeakReference<View> container, Rule.ElementConditions marker,
+                           WeakReference<View> windowChild,
                            WeakReference<View> descendant, Rule.ElementSelector descendantMarker,
                            ElementSelectionOptions options, Rule.ElementOperation operation,
                            Rule.ElementTargetSelector selector, Selection selection,
@@ -433,7 +455,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     public Bookmark bookmark() {
         if (window == null || selected == null || stale || previewing() || evidenceInvalid() || descendantInvalid()) return null;
         return new Bookmark(window.id(), window.bindingRevision(), selectionId,
-                new WeakReference<>(selected), new WeakReference<>(evidence), new WeakReference<>(container), marker,
+                new WeakReference<>(selected), new WeakReference<>(evidence), new WeakReference<>(container), marker, new WeakReference<>(windowChild),
                 new WeakReference<>(descendant), descendantMarker, options, operation,
                 selector(), selection, scope == null ? List.of() : references(scope.views),
                 scope == null ? List.of() : references(scope.witnesses));
@@ -453,7 +475,9 @@ public final class EditSession implements View.OnAttachStateChangeListener {
         View pinned = saved.evidence.get();
         if (saved.marker != null) {
             if (pinned == null) return false;
-            pinEvidence(pinned, saved.marker);
+            View child = saved.windowChild.get();
+            if (saved.marker.descendant() != null && child == null) return false;
+            pinEvidence(pinned, child, saved.marker);
         }
         if (!select(view, saved.options, saved.id, null)) return false;
         if (saved.descendantMarker != null) {
@@ -518,7 +542,8 @@ public final class EditSession implements View.OnAttachStateChangeListener {
 
     /** A layout callback may only invalidate. The binding drops its preview on the same stack. */
     WindowBinding invalidate(Predicate<View> affected) {
-        boolean lostPin = evidence != null && affected.test(evidence);
+        boolean lostPin = evidence != null && affected.test(evidence)
+                || windowChild != null && affected.test(windowChild);
         if (!(selected != null && affected.test(selected) || lostPin || descendant != null && affected.test(descendant)
                 || scope != null && (scope.views.stream().anyMatch(affected)
                 || scope.witnesses.stream().anyMatch(affected)))) return null;
@@ -539,9 +564,9 @@ public final class EditSession implements View.OnAttachStateChangeListener {
 
     @Override public void onViewAttachedToWindow(View v) {}
     @Override public void onViewDetachedFromWindow(View v) {
-        if (v == selected || v == evidence || v == descendant) {
+        if (v == selected || v == evidence || v == windowChild || v == descendant) {
             stale = true;
-            if (v == evidence) loseEvidence();
+            if (v == evidence || v == windowChild) loseEvidence();
             clearSelection();
         }
     }

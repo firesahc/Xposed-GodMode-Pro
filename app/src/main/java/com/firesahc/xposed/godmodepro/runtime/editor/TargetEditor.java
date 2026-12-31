@@ -34,7 +34,15 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     private Page page = Page.WINDOWS;
     private ElementSequence<View> sequence;
     // The owning page stays fixed while the cursor browses a temporary evidence sequence.
-    private boolean choosingEvidence;
+    private enum EvidenceRole { WINDOW_ELEMENT, WINDOW_DESCENDANT, ELEMENT_DESCENDANT }
+    private EvidenceRole role;
+    private record ParentChoice(ElementSequence.Entry<View> entry, long revision, ElementSelectionOptions options) {}
+    private ParentChoice parentChoice;
+    private long childRevision;
+    private View pendingChild;
+    private Rule.ElementSelector pendingCondition;
+
+    private boolean choosingEvidence() { return role != null; }
     private ElementSelectionOptions evidenceOptions;
     private boolean browsing, picking;
     private int position = -1;
@@ -49,7 +57,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     public record Pick(String ticket, EditSession.Bookmark bookmark) {}
 
     public Pick preparePick() {
-        if (page != Page.ELEMENTS || browsing || choosingEvidence) return null;
+        if (page != Page.ELEMENTS || browsing || choosingEvidence()) return null;
         var bookmark = edit.bookmark();
         if (bookmark == null) return null;
         picking = true;
@@ -145,7 +153,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         windowIndex = index;
         windowCount = windows.size();
         if ("reset".equals(action)) {
-            boolean stay = page == Page.ELEMENTS && !choosingEvidence;
+            boolean stay = page == Page.ELEMENTS && !choosingEvidence();
             int old = position;
             edit.returnToWindow();
             resetSequence();
@@ -171,7 +179,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 if (cursor == null && sequence.size() > 0) return move(0);
                 if (cursor != null && position < 0) return stale("控件已离开可见区域，请重新选择");
                 // A refreshed sequence can retain its coordinates while list eligibility changes.
-                if (!choosingEvidence && cursor != null && cursor == edit.selected() && edit.selection() != null
+                if (!choosingEvidence() && cursor != null && cursor == edit.selected() && edit.selection() != null
                         && sequence.at(position).feedAvailable() != edit.selection().feedAvailable()) {
                     if (edit.options().item()) return stale("卡片已变化，请重新选择");
                     return update(cursor, edit.options());
@@ -180,32 +188,44 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             if (page == Page.WHOLE && edit.draft() == null) return prepareClose();
             return state("");
         }
-        if ("cancelEvidence".equals(action)) return closeEvidence(false);
+        if (action.startsWith("cancelEvidence:"))
+            return coordinates(action, "cancelEvidence") ? closeEvidence(false) : state("识别特征已变化，请重新确认");
         if (browsing) return state("请先结束快速浏览");
         if (action.startsWith("confirmEvidence:")) {
-            if (!choosingEvidence || sequence == null
-                    || !action.equals("confirmEvidence:" + sequence.version() + ":" + position))
+            if (!choosingEvidence() || !coordinates(action, "confirmEvidence"))
                 return state("识别特征已变化，请重新确认");
             return closeEvidence(true);
         }
         if (action.startsWith("evidenceCondition:")) {
-            if (!choosingEvidence || sequence == null || evidenceOptions == null)
+            if (!choosingEvidence() || sequence == null || evidenceOptions == null)
                 return state("请先选择识别特征");
             String prefix = "evidenceCondition:" + sequence.version() + ":" + position + ":";
             if (!action.startsWith(prefix)) return state("识别特征已变化，请重新确认");
             return configure(action.substring(prefix.length()));
         }
-        if (choosingEvidence && !"prev".equals(action) && !"next".equals(action)) return state("请先结束证据选择");
+        if (action.startsWith("beginDescendant:") || action.startsWith("clearDescendant:")) {
+            boolean clear = action.startsWith("clearDescendant:");
+            if (!coordinates(action, clear ? "clearDescendant" : "beginDescendant") || current() == null
+                    || choosingDescendant() || edit.previewing()) return state("选区已变化，请重新选择");
+            if (role == EvidenceRole.WINDOW_ELEMENT) {
+                if (sequence.bindingRevision() != session.bindingRevision()) return stale("窗口特征已变化，请重新选择");
+                if (clear) {
+                    pendingChild = null;
+                    pendingCondition = null;
+                    return state("");
+                }
+                parentChoice = new ParentChoice(sequence.at(position), sequence.bindingRevision(), evidenceOptions);
+                return beginEvidence(EvidenceRole.WINDOW_DESCENDANT, pendingChild);
+            }
+            if (page != Page.ELEMENTS || edit.selection() == null || current() != edit.selected())
+                return state("请先选择元素并取消预览");
+            if (clear) return edit.clearDescendant() ? state("") : stale("原控件已失效，请重新选择");
+            return beginEvidence(EvidenceRole.ELEMENT_DESCENDANT, edit.descendant());
+        }
+        if (choosingEvidence() && !"prev".equals(action) && !"next".equals(action)) return state("请先结束证据选择");
         if (page != Page.WINDOWS && ("beginEvidence".equals(action) || "clearEvidence".equals(action)
                 || "whole".equals(action) || "enterElements".equals(action))) return state("请先返回窗口页");
-        if ("beginDescendant".equals(action) || "clearDescendant".equals(action)) {
-            if (page != Page.ELEMENTS || edit.selection() == null || edit.previewing())
-                return state("请先选择元素并取消预览");
-            if ("clearDescendant".equals(action))
-                return edit.clearDescendant() ? state("") : stale("原控件已失效，请重新选择");
-            return beginEvidence(edit.descendant());
-        }
-        if ("beginEvidence".equals(action)) return beginEvidence(edit.evidence());
+        if ("beginEvidence".equals(action)) return beginEvidence(EvidenceRole.WINDOW_ELEMENT, edit.evidence());
         if ("clearEvidence".equals(action)) {
             edit.releaseEvidence();
             return state("");
@@ -233,7 +253,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             int old = sequence.position(cursor);
             if (cursor != null && old < 0) return stale("控件已离开可见区域，请重新选择");
             int next = sequence.step(old, "next".equals(action) ? 1 : -1);
-            if (choosingEvidence && next == old && old >= 0) {
+            if (choosingEvidence() && next == old && old >= 0) {
                 position = old;
                 return state("");
             }
@@ -295,7 +315,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         return state("未知指令");
     }
 
-    private boolean navigating() { return choosingEvidence || page == Page.ELEMENTS; }
+    private boolean navigating() { return choosingEvidence() || page == Page.ELEMENTS; }
 
     private View current() {
         var entry = sequence == null ? null : sequence.at(position);
@@ -303,8 +323,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     private void refreshSequence() {
-        var next = choosingDescendant() ? edit.descendants() : runtime.elements(session);
-        next.inheritVersion(sequence, choosingEvidence ? position : -1);
+        var next = choosingDescendant() ? edit.descendants(role == EvidenceRole.WINDOW_DESCENDANT
+                ? parentChoice.entry().view() : edit.selected()) : runtime.elements(session);
+        next.inheritVersion(sequence, choosingEvidence() ? position : -1);
         sequence = next;
     }
 
@@ -316,7 +337,10 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     private void resetSequence() {
-        choosingEvidence = false;
+        role = null;
+        parentChoice = null;
+        pendingChild = null;
+        pendingCondition = null;
         resetCoordinates();
     }
 
@@ -356,43 +380,85 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         position = target;
         if (sequence.at(position) == null) {
             position = -1;
-            if (!choosingEvidence) edit.clearSelection();
+            if (!choosingEvidence()) edit.clearSelection();
             evidenceOptions = null;
             return state(choosingDescendant() ? "当前元素没有可用的子元素" : "没有可选控件");
         }
-        if (choosingEvidence) {
-            evidenceOptions = edit.evidenceOptions(choosingDescendant(), sequence.at(position));
+        if (choosingEvidence()) {
+            if (role == EvidenceRole.WINDOW_ELEMENT) {
+                childRevision = sequence.bindingRevision();
+                pendingChild = current() == edit.evidence() ? edit.windowChild() : null;
+                pendingCondition = pendingChild == null ? null : edit.marker().descendant();
+            }
+            evidenceOptions = role == EvidenceRole.WINDOW_DESCENDANT
+                    ? EditSession.evidenceOptions(sequence.at(position), true, pendingChild, pendingCondition)
+                    : edit.evidenceOptions(choosingDescendant(), sequence.at(position));
             return state("");
         }
         View view = current();
         return update(view, view == edit.selected() ? edit.options() : null);
     }
 
-    private boolean choosingDescendant() {
-        return choosingEvidence && page == Page.ELEMENTS;
+    private boolean coordinates(String action, String command) {
+        return sequence != null && action.equals(command + ":" + sequence.version() + ":" + position);
     }
 
-    private Bundle beginEvidence(View pinned) {
-        choosingEvidence = true;
+    private boolean choosingDescendant() {
+        return role == EvidenceRole.ELEMENT_DESCENDANT || role == EvidenceRole.WINDOW_DESCENDANT;
+    }
+
+    private Bundle beginEvidence(EvidenceRole next, View pinned) {
+        role = next;
         resetCoordinates();
         refreshSequence();
         return move(Math.max(0, sequence.position(pinned)));
     }
 
+    private boolean invalidChild() {
+        return role == EvidenceRole.WINDOW_ELEMENT && pendingChild != null
+                && (sequence.bindingRevision() != childRevision || !sequence.matchesChild(position, pendingChild, pendingCondition));
+    }
+
+    private Rule.ElementSelector candidateCondition() {
+        if (invalidChild()) return null;
+        return sequence.condition(position, evidenceOptions, role == EvidenceRole.WINDOW_ELEMENT && pendingChild != null);
+    }
+
+    private Bundle resumeWindowCandidate() {
+        var parent = parentChoice;
+        parentChoice = null;
+        role = EvidenceRole.WINDOW_ELEMENT;
+        resetCoordinates();
+        refreshSequence();
+        position = sequence.position(parent.entry().view());
+        if (!sequence.complete() || sequence.bindingRevision() != parent.revision() || position < 0
+                || sequence.at(position).parent() != parent.entry().parent()
+                || !parent.entry().equals(sequence.at(position))) return stale("原窗口特征已变化，请重新选择");
+        evidenceOptions = parent.options();
+        return state("");
+    }
+
     private Bundle closeEvidence(boolean confirm) {
-        if (!choosingEvidence || confirm && browsing) return state("请先选择证据控件");
+        if (role == null || confirm && browsing) return state("请先选择证据控件");
         if (confirm) {
             var candidate = sequence.at(position);
-            var condition = sequence.condition(position, evidenceOptions);
+            var condition = candidateCondition();
             long version = sequence.version();
             refreshSequence();
             if (version != sequence.version() || candidate == null || current() != candidate.view())
                 return stale("识别特征已变化，请重新选择");
-            if (condition == null || !condition.equals(sequence.condition(position, evidenceOptions))
-                    || !edit.confirmEvidence(choosingDescendant(), candidate.view(), condition))
-                return state("识别特征已变化或条件不足，请重新确认");
+            if (condition == null || !condition.equals(candidateCondition())) return state("识别特征已变化或条件不足，请重新确认");
+            if (role == EvidenceRole.WINDOW_DESCENDANT) {
+                childRevision = sequence.bindingRevision();
+                pendingChild = current();
+                pendingCondition = condition;
+            } else if (role == EvidenceRole.WINDOW_ELEMENT) {
+                if (!edit.confirmWindowEvidence(current(), condition, pendingChild, pendingCondition))
+                    return state("窗口特征已变化，请重新选择内部特征");
+            } else if (!edit.confirmDescendant(current(), condition)) return state("子元素已变化，请重新选择");
         }
-        if (!choosingDescendant()) return windowPage("");
+        if (role == EvidenceRole.WINDOW_DESCENDANT) return resumeWindowCandidate();
+        if (role == EvidenceRole.WINDOW_ELEMENT) return windowPage("");
         resetSequence();
         refreshSequence();
         position = sequence.position(edit.selected());
@@ -415,7 +481,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     private Bundle configure(String command) {
-        var options = choosingEvidence ? evidenceOptions : edit.options();
+        var options = choosingEvidence() ? evidenceOptions : edit.options();
         if ("parent".equals(command) || "path".equals(command))
             return applyOptions(options.structure("path".equals(command)));
         String[] parts = command.split(":", 3);
@@ -431,7 +497,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     private Bundle applyOptions(ElementSelectionOptions options) {
-        if (!choosingEvidence) return update(edit.selected(), options);
+        if (!choosingEvidence()) return update(edit.selected(), options);
         evidenceOptions = options;
         return state("");
     }
@@ -450,7 +516,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
 
     /** The session verifies the preview and selected instances immediately before save. */
     public String capture() {
-        if (page == Page.WINDOWS || browsing || choosingEvidence) return null;
+        if (page == Page.WINDOWS || browsing || choosingEvidence()) return null;
         String encoded = edit.capture();
         report(encoded != null ? Edit.CAPTURE_READY : Edit.CAPTURE_REJECTED);
         return encoded;
@@ -473,10 +539,10 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         highlight();
         var options = edit.options();
         var selection = edit.selection();
-        boolean whole = page == Page.WHOLE && !choosingEvidence;
-        boolean editing = page == Page.ELEMENTS && !choosingEvidence && !browsing;
+        boolean whole = page == Page.WHOLE && !choosingEvidence();
+        boolean editing = page == Page.ELEMENTS && !choosingEvidence() && !browsing;
         Bundle out = new Bundle();
-        out.putString("page", choosingEvidence ? "evidence" : page.name().toLowerCase(java.util.Locale.ROOT));
+        out.putString("page", choosingEvidence() ? "evidence" : page.name().toLowerCase(java.util.Locale.ROOT));
         out.putLong("version", sequence == null ? 0 : sequence.version());
         out.putInt("position", position);
         out.putInt("total", sequence == null ? 0 : sequence.size());
@@ -485,23 +551,36 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         out.putInt("windowCount", windowCount);
         out.putBoolean("canClose", session != null && session.canClose());
         out.putString("windowKind", session == null ? "" : session.kind().name());
-        out.putString("evidenceLabel", edit.marker() == null ? "" : describe(edit.marker()));
+        out.putString("evidenceLabel", edit.marker() == null ? "" : describe(edit.marker().self()));
         out.putBoolean("browsing", browsing);
         var entry = sequence == null ? null : sequence.at(position);
         out.putBoolean("choosingDescendant", choosingDescendant());
-        boolean candidate = choosingEvidence && !browsing && entry != null && evidenceOptions != null;
-        var condition = candidate ? sequence.condition(position, evidenceOptions) : null;
+        boolean candidate = choosingEvidence() && !browsing && entry != null && evidenceOptions != null;
+        var condition = candidate ? candidateCondition() : null;
+        if (role != null) out.putString("evidenceRole", role.name());
+        if (candidate && role == EvidenceRole.WINDOW_ELEMENT) {
+            out.putBoolean("canChooseDescendant", current() instanceof android.view.ViewGroup);
+            out.putBoolean("descendant", pendingChild != null);
+            out.putBoolean("descendantInvalid", invalidChild());
+            if (pendingCondition != null) out.putString("descendantLabel", describe(pendingCondition));
+        }
         out.putBoolean("canConfirmEvidence", condition != null);
         if (session != null && !browsing) out.putString("host", session.host());
         var rule = editing ? edit.selector() : null;
         Rule.WindowSelector selector = rule == null ? null : rule.window();
-        if (session != null && !choosingEvidence && (whole || page == Page.WINDOWS)) {
+        if (session != null && !choosingEvidence() && (whole || page == Page.WINDOWS)) {
             var info = whole && edit.draft() != null ? EditSession.WindowInfo.from(edit.draft().window()) : edit.windowInfo();
             if (whole && edit.evidenceInvalid()) return windowPage(message);
             selector = info.selector();
             out.putString("titleState", info.titleState().name());
             out.putString("owner", info.owner());
-            if (edit.evidence() != null) putEvidence(out, edit.marker());
+            if (edit.evidence() != null) {
+                putEvidence(out, "evidence", edit.marker().self());
+                if (edit.marker().descendant() != null) {
+                    putEvidence(out, "evidenceDescendant", edit.marker().descendant());
+                    out.putString("evidenceDescendantLabel", describe(edit.marker().descendant()));
+                }
+            }
             out.putBoolean("windowReady", selector != null);
             out.putBoolean("evidenceInvalid", edit.evidenceInvalid());
             out.putString("windowTitle", selector == null || selector.title() == null ? "" : selector.title().value());
@@ -605,14 +684,14 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         return details;
     }
 
-    private static void putEvidence(Bundle out, Rule.ElementSelector marker) {
-        if (marker.viewClass() != null) out.putString("evidenceClass", marker.viewClass());
-        if (marker.resource() != null) out.putString("evidenceResource", marker.resource());
-        if (marker.text() != null) putCondition(out, "evidenceText", marker.text().value(), marker.text());
+    private static void putEvidence(Bundle out, String prefix, Rule.ElementSelector marker) {
+        if (marker.viewClass() != null) out.putString(prefix + "Class", marker.viewClass());
+        if (marker.resource() != null) out.putString(prefix + "Resource", marker.resource());
+        if (marker.text() != null) putCondition(out, prefix + "Text", marker.text().value(), marker.text());
         if (marker.description() != null)
-            putCondition(out, "evidenceDescription", marker.description().value(), marker.description());
-        out.putString("evidenceParent", marker.parentClass());
-        if (marker.path() != null) out.putString("evidencePath", marker.path().toString());
+            putCondition(out, prefix + "Description", marker.description().value(), marker.description());
+        out.putString(prefix + "Parent", marker.parentClass());
+        if (marker.path() != null) out.putString(prefix + "Path", marker.path().toString());
     }
 
     private static String describe(Rule.ElementSelector marker) {
@@ -639,7 +718,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         }
         if (!navigating()) {
             outline.show(session.root(), false);
-        } else if (browsing || choosingEvidence) {
+        } else if (browsing || choosingEvidence()) {
             // A drag moves independently of the confirmed selection. Never reuse its feed hint.
             var entry = sequence == null ? null : sequence.at(position);
             if (entry == null || sequence.bindingRevision() != session.bindingRevision()
@@ -647,7 +726,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 outline.hide();
                 return;
             }
-            outline.show(entry.view(), !choosingEvidence && runtime.itemsEnabled() && entry.feedAvailable());
+            outline.show(entry.view(), !choosingEvidence() && runtime.itemsEnabled() && entry.feedAvailable());
         } else {
             var selection = edit.selection();
             outline.show(edit.selected(), selection != null && selection.feedAvailable());

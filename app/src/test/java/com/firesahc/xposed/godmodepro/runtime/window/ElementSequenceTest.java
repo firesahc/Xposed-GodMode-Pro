@@ -34,6 +34,20 @@ public class ElementSequenceTest {
         return sequence;
     }
 
+    @Test public void windowChildIsBoundToItsOriginalInstanceAndParent() {
+        var child = new Node(1, 4, "Label", "", "badge", "", null, false);
+        var entries = new ElementSequence<Object>(9, snapshot(node(2, "box"), child, node(3, "badge")), 0);
+        entries.add(PARENT, null, 1, false);
+        entries.add(FIRST, PARENT, 2, false);
+        entries.add(SECOND, null, 3, false);
+        var marker = new Rule.ElementSelector("Label", null,
+                new Rule.TextCondition(Rule.Mode.EXACT, "badge"), null, null, null);
+        assertTrue(entries.matchesChild(0, FIRST, marker));
+        assertFalse(entries.matchesChild(0, SECOND, marker));
+        assertFalse(entries.matchesChild(0, new String("same"), marker));
+        assertFalse(entries.matchesChild(1, FIRST, marker));
+    }
+
     @Test public void boundariesClampAndPositionUsesIdentity() {
         var empty = sequence(0);
         assertEquals(-1, empty.step(-1, 1));

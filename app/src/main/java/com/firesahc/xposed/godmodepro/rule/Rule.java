@@ -18,6 +18,12 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
 
     default boolean closesWindow() { return this instanceof WindowRule; }
 
+    default boolean hasDescendantConditions() {
+        ElementConditions marker = window().contains();
+        return marker != null && marker.descendant() != null
+                || this instanceof ElementRule e && e.conditions().descendant() != null;
+    }
+
     default String operationLabel() {
         if (this instanceof WindowRule) return "关闭窗口";
         return ((ElementRule) this).operation().label();
@@ -26,12 +32,11 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
     default String label() {
         if (this instanceof WindowRule && window().title() != null && window().contains() == null)
             return "关闭 · " + window().title().value();
-        ElementSelector s = this instanceof ElementRule e ? e.conditions().self() : window().contains();
-        String name = elementName(s);
+        ElementConditions conditions = this instanceof ElementRule e ? e.conditions() : window().contains();
+        String name = elementName(conditions.self());
+        if (conditions.descendant() != null) name += " · 含「" + elementName(conditions.descendant()) + "」";
         if (this instanceof ElementRule e) {
             String verb = e.operation() instanceof Remove ? "移除" : "修改";
-            ElementSelector child = e.conditions().descendant();
-            if (child != null) name += " · 含「" + elementName(child) + "」";
             if (e.item() == null) return verb + " · " + name;
             return "信息流 · " + verb + (e.target() == Target.ITEM_ROOT ? "整张卡片" : "对应元素") + " · " + name;
         }
@@ -85,7 +90,7 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
     }
 
     record WindowSelector(Kind kind, String host, String owner, TextCondition title,
-                          TextCondition detail, ElementSelector contains) {
+                          TextCondition detail, ElementConditions contains) {
         public WindowSelector {
             require(kind != null);
             check(host, 512);
@@ -107,7 +112,7 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
             validate(id, packageName, window);
             require(window.kind != Kind.ACTIVITY);
             if (window.title != null) require(!placeholder(window.title.value));
-            require(specific(window.title) || marker(window.contains, packageName));
+            require(specific(window.title) || window.contains != null && marker(window.contains.self, packageName));
         }
     }
 

@@ -28,14 +28,6 @@
     <include android:id="@+id/beginEvidence" layout="@layout/editor_property"/>
     <Button style="@style/ToolSecondaryAction" android:id="@+id/clearEvidence" android:text="@string/unset_evidence"/>
     <include android:id="@+id/evidenceSummary" layout="@layout/editor_property"/>
-    <LinearLayout style="@style/ToolStack" android:id="@+id/markerDetails">
-        <View style="@style/ToolSubDivider"/>
-        <TextView style="@style/ToolSection" android:text="@string/editor_evidence"/>
-        <include android:id="@+id/markerClass" layout="@layout/editor_property"/>
-        <include android:id="@+id/markerResource" layout="@layout/editor_property"/>
-        <include android:id="@+id/markerText" layout="@layout/editor_property"/>
-        <include android:id="@+id/markerDescription" layout="@layout/editor_property"/>
-        <include android:id="@+id/markerParent" layout="@layout/editor_property"/>
-        <include android:id="@+id/markerPath" layout="@layout/editor_property"/>
-    </LinearLayout>
+    <include android:id="@+id/markerDetails" layout="@layout/editor_marker_details"/>
+    <include android:id="@+id/childDetails" layout="@layout/editor_marker_details"/>
 </LinearLayout>

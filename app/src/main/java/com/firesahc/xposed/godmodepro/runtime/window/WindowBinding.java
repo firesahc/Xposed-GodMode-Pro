@@ -410,7 +410,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             RuleIndex current = rules;
             boolean observeItems = current.hasItems() || previewRule != null && previewRule.item() != null;
             boolean observeLists = current.hasDescendants()
-                    || previewRule != null && previewRule.conditions().descendant() != null;
+                    || previewRule != null && previewRule.hasDescendantConditions();
             WindowTree tree = inspect(observeItems, observeLists);
             if (current != rules || !registry.contains(session)) return false;
             RuleIndex.Plan plan = match(current, tree);

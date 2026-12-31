@@ -23,7 +23,7 @@ public final class ActiveRules {
         else {
             validateWindow(w);
             if (w.contains() != null
-                    && (placeholder(w.contains().text()) || placeholder(w.contains().description()))) {
+                    && (loading(w.contains().self()) || loading(w.contains().descendant()))) {
                 throw new IllegalArgumentException("Loading content cannot identify a window");
             }
         }
@@ -49,6 +49,10 @@ public final class ActiveRules {
                 || (w.title() != null && Rule.placeholder(w.title().value()))) {
             throw new IllegalArgumentException("Unsupported window conditions");
         }
+    }
+
+    private static boolean loading(ElementSelector node) {
+        return node != null && (placeholder(node.text()) || placeholder(node.description()));
     }
 
     private static boolean placeholder(TextCondition condition) {

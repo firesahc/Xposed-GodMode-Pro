@@ -35,7 +35,7 @@ public class RuleCodecTest {
 
     @Test public void roundTripAllActionsScopesAndNullableViewType() {
         List<Rule> rules = List.of(new WindowRule(id(1), PKG, DIALOG),
-                new ElementRule(id(2), PKG, new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, LABEL),
+                new ElementRule(id(2), PKG, new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, new ElementConditions(LABEL, null)),
                         null, LABEL, Target.ELEMENT),
                 new ElementRule(id(3), PKG, DIALOG, ITEM, LABEL, Target.ITEM_ROOT),
                 new ElementRule(id(4), PKG, DIALOG, new ItemScope(ITEM.container(), null, null),
@@ -46,18 +46,33 @@ public class RuleCodecTest {
         assertEquals("版本更新 🛰", DIALOG.title().value());
     }
 
-    @Test public void schemaSixDescendantBytesStayStable() {
+    @Test public void schemaSixIsIsolatedEvenWithoutWindowEvidence() {
         // Produced by the pre-unification codec at f661d106.
         String row = "BgIAJDAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMQALY29tLmV4YW1wbGUACEFDVElW"
                 + "SVRZABFjb20uZXhhbXBsZS8uTWFpbgAAAAAAAQADQm94AAAAAAABAQAFQmFkZ2UAAAABAAEAAAdFTEVNRU5UAA";
-        var rule = (ElementRule) ActiveRules.decode(row);
-        assertEquals("Box", rule.conditions().self().viewClass());
-        assertEquals(List.of(1), rule.conditions().descendant().path());
-        assertEquals(row, encode(rule));
+        rejects(Reason.UNSUPPORTED_VERSION, () -> ActiveRules.decode(row));
+    }
+
+    @Test public void bothLevelsRoundTripWithImageAndRejectOversize() {
+        var box = new ElementSelector("Box", null, null, null, null, null);
+        var marker = new ElementConditions(box, LABEL);
+        var dialog = new WindowSelector(Kind.DIALOG, HOST, null, DIALOG.title(), null, marker);
+        var close = new WindowRule(id(1), PKG, dialog);
+        assertEquals(close, ActiveRules.decode(encode(close)));
+        assertTrue(close.label().contains("广告"));
+        var image = new Modify(null, null, null, null, null, PNG);
+        var locator = new ElementTargetSelector(dialog, null, new ElementConditions(box, LABEL), Target.ELEMENT);
+        var rule = new ElementRule(id(2), PKG, locator, image);
+        assertEquals(rule, ActiveRules.decode(encode(rule)));
+        var huge = large(3, 0);
+        var big = new ElementConditions(huge.conditions().self(), huge.conditions().self());
+        var window = new WindowSelector(Kind.POPUP, HOST, null, null, null, big);
+        var oversized = new ElementTargetSelector(window, huge.item(), big, Target.ELEMENT);
+        rejects(Reason.RULE_TOO_LONG, () -> encode(new ElementRule(id(3), PKG, oversized, image)));
     }
 
     @Test public void scopedEvidenceSurvivesRoundTripAndChangesBehavior() {
-        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, LABEL);
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, new ElementConditions(LABEL, null));
         var box = new ElementSelector("FrameLayout", null, null, null, null, null);
         var selector = new ElementTargetSelector(window, null, new ElementConditions(box, LABEL), Target.ELEMENT);
         var rule = new ElementRule(id(1), PKG, selector, new Remove(false));
@@ -150,10 +165,10 @@ public class RuleCodecTest {
         rejects(Reason.MALFORMED, () -> decode(valid + "="));
         byte[] bytes = Base64.getUrlDecoder().decode(valid);
         Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
-        assertEquals(6, bytes[0]);
-        bytes[0] = 5;
+        assertEquals(7, bytes[0]);
+        bytes[0] = 6;
         rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
-        bytes[0] = 7;
+        bytes[0] = 8;
         rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
         bytes[0] = SCHEMA;
         bytes[1] = 99;
@@ -170,7 +185,7 @@ public class RuleCodecTest {
         TextCondition text = new TextCondition(Mode.EXACT, "z".repeat(256));
         ElementSelector selector = new ElementSelector(name, null, text, text, null, name);
         WindowSelector popup = new WindowSelector(Kind.POPUP, HOST + index + "a".repeat(extra),
-                name, null, null, selector);
+                name, null, null, new ElementConditions(selector, null));
         return new ElementRule(id(index), PKG, popup, new ItemScope(selector, name, null),
                 selector, Target.ELEMENT);
     }
