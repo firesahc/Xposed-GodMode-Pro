@@ -112,6 +112,13 @@ def check_imports():
             check_source_tree(Path("app/src", variant, language))
 
 
+def check_compose(source, relative, code):
+    overlay = relative.startswith("manager/overlay/")
+    if not relative.startswith("manager/") or (overlay and not relative.startswith("manager/overlay/ui/")):
+        require(not re.search(r"^\s*import\s+(?:static\s+)?androidx\.(?:activity\.)?compose\.", code, re.M),
+                f"Compose belongs only in the manager UI: {source}")
+
+
 def check_source_tree(base):
     for source in (*base.rglob("*.java"), *base.rglob("*.kt"), *base.rglob("*.aidl")):
         code = source.read_text("utf-8")
@@ -121,9 +128,7 @@ def check_source_tree(base):
         if not relative.startswith(("inject/", "platform/xposed/")):
             require(not re.search(r"^\s*import\s+(?:static\s+)?de\.robv\.android\.xposed\.", code, re.M),
                     f"Xposed imports must stay inside inject/ or platform/xposed/: {source}")
-        if not relative.startswith("manager/") or relative.startswith("manager/overlay/"):
-            require(not re.search(r"^\s*import\s+androidx\.(?:activity\.)?compose\.", code, re.M),
-                    f"Compose belongs only in the manager UI: {source}")
+        check_compose(source, relative, code)
         if relative.startswith("rule/"):
             require(not re.search(r"^\s*import\s+(?:static\s+)?(?:android|androidx)\.", code, re.M),
                     f"Rule model must stay platform independent: {source}")
@@ -263,6 +268,7 @@ def main():
     if not args.skip_build:
         subprocess.run([sys.executable, "-B", "scripts/test_versions.py"], check=True)
         subprocess.run([sys.executable, "-B", "scripts/test_logging.py"], check=True)
+        subprocess.run([sys.executable, "-B", "scripts/test_ui.py"], check=True)
         env = dict(os.environ, ANDROID_HOME=str(sdk))
         subprocess.run(["gradlew.bat" if WIN else "./gradlew",
                         ":app:testDebugUnitTest", ":app:lintDebug", ":test-target:lintDebug",
