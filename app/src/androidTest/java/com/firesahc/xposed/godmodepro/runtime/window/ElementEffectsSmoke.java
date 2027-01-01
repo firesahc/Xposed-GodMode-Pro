@@ -166,6 +166,17 @@ public final class ElementEffectsSmoke {
             check(next.getTop() == 120 && label.getWidth() == 160 && label.getHeight() == 60
                     && label.getTextSize() == 14f && label.getAlpha() == 1f, "combined restoration");
 
+            check(runtime.setRules(List.of(keep, alpha)) && runtime.requiresBindingObservation()
+                    && !runtime.requiresEarlyObservation(), "keep protects visibility without early scans");
+            check(label.getVisibility() == View.INVISIBLE && label.getAlpha() == 0f, "keep overrides alpha");
+            runtime.beforeVisibility(label, View.INVISIBLE);
+            label.setVisibility(View.INVISIBLE);
+            check(runtime.setRules(List.of()) && label.getVisibility() == View.INVISIBLE
+                    && label.getAlpha() == 1f, "same-value host hide survives removal and releases alpha");
+            label.setVisibility(View.VISIBLE);
+            check(runtime.setRules(List.of(keep)) && label.getVisibility() == View.INVISIBLE, "keep only");
+            check(runtime.setRules(List.of()) && label.getVisibility() == View.VISIBLE, "owned keep restores");
+
             verifyWindowMarker(activity, runtime, binding, row, label);
 
             row.removeView(label);

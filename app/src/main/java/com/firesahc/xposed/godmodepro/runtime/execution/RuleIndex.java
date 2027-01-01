@@ -33,12 +33,14 @@ public final class RuleIndex {
 
     public RuleIndex(String packageName, List<String> snapshot) {
         boolean items = false;
+        boolean removals = false;
         boolean descendants = false;
         for (Rule rule : ActiveRules.decodeSnapshot(packageName, snapshot)) {
             Scope key = new Scope(rule.window().kind(), rule.window().host());
             descendants |= rule.hasDescendantConditions();
             if (rule instanceof ElementRule element) {
                 items |= element.item() != null;
+                removals |= element.operation() instanceof Rule.Remove;
                 if (element.operation() instanceof Rule.Remove remove && !remove.invisible())
                     anchors.computeIfAbsent(key, ignored -> new ArrayList<>()).add(element.conditions().self());
                 else if (layoutChange(element.operation())) {
@@ -56,7 +58,8 @@ public final class RuleIndex {
         candidates.forEach(this::indexRepeatedSelectors);
         anchors.replaceAll((key, list) -> Collections.unmodifiableList(list));
         layoutAnchors.replaceAll((key, list) -> Collections.unmodifiableList(list));
-        requiresBindingObservation = items || descendants || hasEarlyCandidates();
+        // INVISIBLE needs same-value host write and rebind protection without early scans.
+        requiresBindingObservation = items || descendants || removals || hasEarlyCandidates();
     }
 
     /** Preserve rule order for diagnostics. Only repeated selectors need snapshot-local slots. */

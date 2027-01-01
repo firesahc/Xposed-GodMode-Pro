@@ -273,7 +273,14 @@ public class RuleIndexTest {
                 new Modify(null, null, 0.5f, null, null, null));
         RuleIndex other = new RuleIndex(PKG, List.of(RuleCodec.encode(keep), RuleCodec.encode(modify)));
         assertFalse(other.hasEarlyCandidates());
-        assertFalse(other.requiresBindingObservation());
+        assertTrue(other.requiresBindingObservation());
+        var keepOnly = new RuleIndex(PKG, List.of(RuleCodec.encode(keep)));
+        assertTrue(keepOnly.requiresBindingObservation());
+        assertFalse(keepOnly.hasEarlyCandidates());
+        assertFalse(keepOnly.hasItems());
+        assertFalse(new RuleIndex(PKG, List.of(RuleCodec.encode(modify))).requiresBindingObservation());
+        assertEquals(Map.of(keep.id(), List.of(1), modify.id(), List.of(1)),
+                other.evaluate(panel(Kind.ACTIVITY, ""), null).targets());
         assertFalse(new RuleIndex(PKG, List.of()).requiresBindingObservation());
 
         ItemScope item = new ItemScope(new ElementSelector("List", PKG + ":id/feed",
