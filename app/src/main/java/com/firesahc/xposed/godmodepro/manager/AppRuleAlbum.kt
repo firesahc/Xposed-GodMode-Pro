@@ -13,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -95,15 +94,16 @@ private fun AlbumCard(entry: Entry, onClick: () -> Unit, onLongClick: () -> Unit
         .combinedClickable(onClick = onClick, onLongClickLabel = stringResource(R.string.rule_actions),
             onLongClick = onLongClick)
         .semantics { if (!entry.enabled()) stateDescription = disabled }) {
-        val content = Modifier.fillMaxSize().alpha(if (entry.enabled()) 1f else 0.5f)
+        val content = if (entry.enabled()) Modifier else Modifier.alpha(0.8f)
         if (preview != null) {
-            Image(preview, rule.label(), content)
+            Image(preview, rule.label(), content.fillMaxSize())
         } else {
-            Column(content.padding(horizontal = 8.dp), verticalArrangement = Arrangement.Center,
+            Column(Modifier.fillMaxSize().padding(horizontal = 8.dp)
+                .padding(bottom = if (entry.enabled()) 0.dp else 12.dp), verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(ruleIcon(rule), null, Modifier.size(16.dp), tint = MaterialTheme.colors.primary)
-                    Text(if (!entry.enabled()) disabled else if (rule.closesWindow()) kind(entry) else rule.operationLabel(),
+                    Icon(ruleIcon(rule), null, content.size(16.dp), tint = MaterialTheme.colors.primary)
+                    Text(if (rule.closesWindow()) kind(entry) else rule.operationLabel(),
                         style = MaterialTheme.typography.caption, color = tint.copy(alpha = 0.7f),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -111,10 +111,6 @@ private fun AlbumCard(entry: Entry, onClick: () -> Unit, onLongClick: () -> Unit
                     overflow = TextOverflow.Ellipsis)
             }
         }
-        if (!entry.enabled() && preview != null) {
-            Text(disabled, Modifier.align(Alignment.TopEnd).padding(3.dp)
-                .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
-                .padding(horizontal = 5.dp, vertical = 1.dp), color = Color.White, fontSize = 11.sp, maxLines = 1)
-        }
+        if (!entry.enabled()) RuleDisabledBadge(Modifier.align(Alignment.BottomEnd).padding(3.dp).size(16.dp))
     }
 }

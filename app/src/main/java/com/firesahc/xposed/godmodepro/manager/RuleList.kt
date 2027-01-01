@@ -15,14 +15,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.firesahc.xposed.godmodepro.R
@@ -84,12 +91,26 @@ private fun WindowHeader(group: WindowGroup, hint: String?, first: Boolean, mode
 }
 
 @Composable
-internal fun RuleThumbnail(rule: Rule, image: ImageBitmap?) {
+internal fun RuleDisabledBadge(modifier: Modifier) {
+    Canvas(modifier) {
+        drawCircle(Color.White)
+        drawCircle(Color(0xFF555555), radius = size.minDimension / 2 - 1.dp.toPx())
+        val d = size.minDimension
+        val bar = Size(d * 0.125f, d * 0.375f)
+        drawRect(Color.White, Offset(center.x - 1.5f * bar.width, center.y - bar.height / 2), bar)
+        drawRect(Color.White, Offset(center.x + 0.5f * bar.width, center.y - bar.height / 2), bar)
+    }
+}
+
+@Composable
+internal fun RuleThumbnail(rule: Rule, image: ImageBitmap?, showDisabledBadge: Boolean = false) {
     val tint = MaterialTheme.colors.onSurface
     Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(tint.copy(alpha = 0.06f)),
         contentAlignment = Alignment.Center) {
-        if (image != null) Image(image, null, Modifier.fillMaxSize())
-        else Icon(ruleIcon(rule), null, tint = tint.copy(alpha = 0.55f))
+        val content = if (showDisabledBadge) Modifier.alpha(0.8f) else Modifier
+        if (image != null) Image(image, null, content.fillMaxSize())
+        else Icon(ruleIcon(rule), null, content, tint = tint.copy(alpha = 0.55f))
+        if (showDisabledBadge) RuleDisabledBadge(Modifier.align(Alignment.BottomEnd).padding(2.dp).size(14.dp))
     }
 }
 
@@ -115,10 +136,15 @@ private fun RuleRow(entry: Entry, model: ManagerModel, onOpenRule: (String) -> U
     Row(Modifier.fillMaxWidth().then(target).heightIn(min = 72.dp)
         .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        RuleThumbnail(rule, rememberRuleThumbnail(entry))
+        RuleThumbnail(rule, rememberRuleThumbnail(entry), showDisabledBadge = actions.selecting && !entry.enabled())
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 6.dp)) {
             Text(title, style = MaterialTheme.typography.subtitle1, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(ruleActionSummary(rule), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.body2,
+            val summary = ruleActionSummary(rule)
+            val spoken = if (actions.selecting) {
+                val status = stringResource(if (entry.enabled()) R.string.transfer_enabled else R.string.rule_disabled)
+                Modifier.clearAndSetSemantics { text = AnnotatedString("$summary · $status") }
+            } else Modifier
+            Text(summary, spoken.padding(top = 2.dp), style = MaterialTheme.typography.body2,
                 color = tint.copy(alpha = 0.68f), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (actions.selecting) {
