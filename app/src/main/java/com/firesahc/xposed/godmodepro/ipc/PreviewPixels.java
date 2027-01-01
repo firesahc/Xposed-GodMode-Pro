@@ -23,7 +23,7 @@ public final class PreviewPixels {
 
     private PreviewPixels() {}
 
-    static PreviewRegion region(Bundle reply) {
+    private static PreviewRegion region(Bundle reply) {
         // Older injected processes only sent a local bitmap.
         return decodeRegion(reply.getString(KIND), reply.getFloatArray(BOUNDS));
     }
@@ -76,18 +76,25 @@ public final class PreviewPixels {
         return reply.getParcelable(PIXELS);
     }
 
-    static Bitmap copy(Bundle reply) throws ErrnoException {
+    /** Borrows the reply. The caller recycles the independent bitmap and closes the reply separately. */
+    public static CapturedPreview read(Bundle reply) throws ErrnoException {
         SharedMemory memory = handle(reply);
         if (memory == null) return null;
         int w = reply.getInt(WIDTH), h = reply.getInt(HEIGHT);
         if (!valid(w, h, memory.getSize())) return null;
-        ByteBuffer buffer = memory.mapReadOnly();
+        PreviewRegion placement = region(reply);
+        Bitmap image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         try {
-            Bitmap image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            image.copyPixelsFromBuffer(buffer);
-            return image;
-        } finally {
-            SharedMemory.unmap(buffer);
+            ByteBuffer buffer = memory.mapReadOnly();
+            try {
+                image.copyPixelsFromBuffer(buffer);
+            } finally {
+                SharedMemory.unmap(buffer);
+            }
+            return new CapturedPreview(image, placement);
+        } catch (ErrnoException | RuntimeException | Error failure) {
+            image.recycle();
+            throw failure;
         }
     }
 

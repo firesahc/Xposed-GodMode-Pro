@@ -38,7 +38,7 @@ def sdk_path():
     return Path(os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT") or ".")
 
 
-def check_logging(source, relative, code):
+def source_tokens(relative, code):
     # Keep file literals separate from executable code: examples in comments are not calls.
     literals = []
 
@@ -51,12 +51,44 @@ def check_logging(source, relative, code):
     body = re.sub(r'''//[^\n]*|/\*.*?\*/|""".*?"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' ''',
                   mask, code, flags=re.S | re.X)
     body = re.sub(r'\s*(::|\??\.)\s*', lambda m: m[1].lstrip('?'), body)
+    if relative.endswith('.kt'):
+        body = body.replace('`', '')
+    return body, literals
+
+
+# Only explicit project references are checked here. This is not a call graph.
+PROJECT_DEPS = {
+    'rule': ('rule',),
+    'runtime.observation': ('runtime.observation', 'rule'),
+    'runtime.matching': ('runtime.matching', 'runtime.observation', 'rule'),
+    'runtime.execution': ('runtime.execution', 'runtime.matching', 'runtime.observation', 'rule'),
+    'ipc': ('ipc', 'rule', 'preview'),
+}
+
+
+def check_dependencies(source, relative, code):
+    body, _ = source_tokens(relative, code)
+    package = re.search(r'\bpackage\s+([\w.]+)', body)
+    declared = package[1].removeprefix(APP + '.') if package else ''
+    path = relative.replace('/', '.')
+    for owner, allowed in PROJECT_DEPS.items():
+        if not (path.startswith(owner + '.') or declared == owner or declared.startswith(owner + '.')):
+            continue
+        for dependency in re.findall(r'\b' + re.escape(APP) + r'\.([\w.*]+)', body):
+            require(any(dependency == name or dependency.startswith(name + '.') for name in allowed),
+                    f'{owner} cannot depend on {dependency}: {source}')
+        if owner != 'ipc':
+            require(not re.search(r'\b(?:android|androidx|de\.robv\.android\.xposed)\.', body),
+                    f'{owner} must stay platform independent: {source}')
+
+
+def check_logging(source, relative, code):
+    body, literals = source_tokens(relative, code)
     if relative.endswith('.aidl'):
         if relative not in ('ipc/IAuthority.aidl', 'ipc/ILogIngress.aidl', 'ipc/ILogPolicy.aidl', 'ipc/ILogCheckpoint.aidl'):
             require(not re.search(r'\bILog(?:Ingress|Policy|Checkpoint)\b', body), f'Unexpected diagnostic IPC: {source}')
         return
     if relative.endswith('.kt'):
-        body = body.replace('`', '')
         for name, alias in re.findall(r'\bimport\s+([\w.]+)\s+as\s+(\w+)', body):
             body = re.sub(rf'\b{re.escape(alias)}\b', lambda _: name, body)
     if relative not in ('diagnostics/store/LogDiagnosticSink.java', 'diagnostics/store/LogWriter.java'):
@@ -124,14 +156,12 @@ def check_source_tree(base):
         code = source.read_text("utf-8")
         path = source.relative_to(base).as_posix()
         relative = path.removeprefix(APP.replace(".", "/") + "/")
+        check_dependencies(source, relative, code)
         check_logging(source, relative, code)
         if not relative.startswith(("inject/", "platform/xposed/")):
             require(not re.search(r"^\s*import\s+(?:static\s+)?de\.robv\.android\.xposed\.", code, re.M),
                     f"Xposed imports must stay inside inject/ or platform/xposed/: {source}")
         check_compose(source, relative, code)
-        if relative.startswith("rule/"):
-            require(not re.search(r"^\s*import\s+(?:static\s+)?(?:android|androidx)\.", code, re.M),
-                    f"Rule model must stay platform independent: {source}")
 
 
 def versions():
@@ -268,6 +298,7 @@ def main():
     if not args.skip_build:
         subprocess.run([sys.executable, "-B", "scripts/test_versions.py"], check=True)
         subprocess.run([sys.executable, "-B", "scripts/test_logging.py"], check=True)
+        subprocess.run([sys.executable, "-B", "scripts/test_dependencies.py"], check=True)
         subprocess.run([sys.executable, "-B", "scripts/test_ui.py"], check=True)
         env = dict(os.environ, ANDROID_HOME=str(sdk))
         subprocess.run(["gradlew.bat" if WIN else "./gradlew",

@@ -41,6 +41,7 @@ public final class DiagnosticSmoke extends Instrumentation {
                 com.firesahc.xposed.godmodepro.manager.overlay.OverlaySmoke.verify(this);
                 result.putString("overlay", "passed");
             }
+            com.firesahc.xposed.godmodepro.manager.control.PreviewAttachmentSmoke.verify(getTargetContext());
             com.firesahc.xposed.godmodepro.storage.RuleTransferSmoke.verify(getTargetContext());
             result.putString("transfer", "passed");
             result.putString("diagnostics", "passed");

@@ -27,7 +27,7 @@ import android.service.quicksettings.TileService;
 import android.widget.Toast;
 
 import com.firesahc.xposed.godmodepro.R;
-import com.firesahc.xposed.godmodepro.ipc.ControlClient;
+import com.firesahc.xposed.godmodepro.manager.control.ControlClient;
 import com.firesahc.xposed.godmodepro.manager.MainActivity;
 import com.firesahc.xposed.godmodepro.manager.tile.EditorTileService;
 

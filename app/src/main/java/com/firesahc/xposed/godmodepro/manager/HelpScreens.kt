@@ -31,7 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.firesahc.xposed.godmodepro.manager.overlay.EditorService
 import com.firesahc.xposed.godmodepro.R
-import com.firesahc.xposed.godmodepro.ipc.ControlClient
+import com.firesahc.xposed.godmodepro.manager.control.ControlClient
 import com.firesahc.xposed.godmodepro.storage.RuleManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

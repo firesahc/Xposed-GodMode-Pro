@@ -1,21 +1,23 @@
-package com.firesahc.xposed.godmodepro.ipc;
+package com.firesahc.xposed.godmodepro.manager.control;
 
 import android.content.Context;
-import android.graphics.Bitmap;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
-import android.system.ErrnoException;
 
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
 import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
+import com.firesahc.xposed.godmodepro.ipc.Discovery;
+import com.firesahc.xposed.godmodepro.ipc.IAuthority;
+import com.firesahc.xposed.godmodepro.ipc.IResult;
+import com.firesahc.xposed.godmodepro.ipc.ITarget;
+import com.firesahc.xposed.godmodepro.ipc.PreviewPixels;
 import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.storage.RuleManager;
 
-import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
@@ -135,7 +137,7 @@ public final class ControlClient implements AutoCloseable {
         }
     }
 
-    public Bundle command(String action) throws Exception {
+    private Bundle command(String action) throws Exception {
         return command(action, message -> {}, () -> false);
     }
 
@@ -157,6 +159,8 @@ public final class ControlClient implements AutoCloseable {
 
     private Bundle commit(Bundle capture, Consumer<String> receipt,
                           BooleanSupplier current) throws Exception {
+        // Capture may outlive the session. Never follow a stale capture with another command.
+        if (!current.getAsBoolean()) throw new IllegalStateException("编辑会话已切换");
         String rule = null;
         Bundle state;
         if (capture != null) {
@@ -170,10 +174,13 @@ public final class ControlClient implements AutoCloseable {
         Answer reply = new Answer();
         String request = UUID.randomUUID().toString();
         EditRef edit = EditRef.of(request, rule);
+        IAuthority service = connect();
+        // Discovery can block. A local refusal before dispatch is not an uncertain receipt.
+        if (!current.getAsBoolean()) throw new IllegalStateException("编辑会话已切换");
         edit.report(Code.EDIT_COMMAND, DiagnosticLevel.INFO, "REQUESTED");
         Bundle result;
         try {
-            connect().change(token, request, rule, reply);
+            service.change(token, request, rule, reply);
             result = reply.await();
         } catch (Exception failure) {
             receipt.accept("操作结果未确认，请检查规则列表");
@@ -197,7 +204,7 @@ public final class ControlClient implements AutoCloseable {
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.INFO, "CONFIRMED");
             canUndo = result.getBoolean("canUndo");
             if (rule != null && supportsPreviews && RuleManager.previewsEnabled(context)) {
-                String outcome = storePreview(capture, rule, request);
+                String outcome = PreviewAttachment.store(context, capture, rule, request);
                 edit.report(Code.PREVIEW_RESULT, "ATTACHED".equals(outcome) ? DiagnosticLevel.INFO
                         : DiagnosticLevel.WARN, outcome);
             }
@@ -224,34 +231,6 @@ public final class ControlClient implements AutoCloseable {
         void report(Code code, DiagnosticLevel level, String outcome) {
             DiagnosticRuntime.emit(code, level, DiagnosticRole.MANAGER, app,
                     b -> b.traceRef(request).ruleRef(id).phase(phase).outcome(outcome));
-        }
-    }
-
-    // Runs on the controller worker, only after the authority confirms the save.
-    private String storePreview(Bundle capture, String encoded, String request) {
-        Bitmap image = null;
-        try {
-            image = PreviewPixels.copy(capture);
-            if (image == null) return "NO_IMAGE";
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            if (!image.compress(Bitmap.CompressFormat.WEBP_LOSSY, 85, bytes)) return "ENCODE_FAILED";
-            if (bytes.size() > RuleManager.MAX_PREVIEW_BYTES) {
-                // Noisy screenshots can exceed the per-rule budget. Retry once at half size.
-                Bitmap smaller = Bitmap.createScaledBitmap(image, Math.max(1, image.getWidth() / 2),
-                        Math.max(1, image.getHeight() / 2), true);
-                if (smaller != image) image.recycle();
-                image = smaller;
-                bytes.reset();
-                if (!image.compress(Bitmap.CompressFormat.WEBP_LOSSY, 80, bytes)) return "ENCODE_FAILED";
-            }
-            if (bytes.size() > RuleManager.MAX_PREVIEW_BYTES) return "TOO_LARGE";
-            return new RuleManager(context).attachPreview(ActiveRules.decode(encoded), bytes.toByteArray(),
-                    PreviewPixels.region(capture), request) ? "ATTACHED" : "REJECTED";
-        } catch (ErrnoException | RuntimeException | OutOfMemoryError ignored) {
-            // The committed rule must not be retried on an optional image failure.
-            return "FAILED";
-        } finally {
-            if (image != null) image.recycle();
         }
     }
 
