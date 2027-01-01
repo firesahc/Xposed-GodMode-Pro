@@ -42,7 +42,7 @@ V1 仅用于读取，仍核对旧清单的数量和字段类型。`full` 不决�
 
 属性重叠提示按每包计划完成后的启用规则计算。相同元素选择器下，多条修改规则指定同一属性时，应用汇总和单项提示都应按已应用项的实际写入目标判断，再对应到归档勾选项。此提示不改变匹配、执行或导入决策。
 
-**已知偏差 A08。** [导入界面](../app/src/main/java/com/firesahc/xposed/godmodepro/manager/RuleTransferScreen.kt) 用归档规则查询重叠集合。若归档 C 通过 `STATE` 启用同行为但异 UUID 的本地 A，A 与已启用的 B 同时修改宽度，集合中是 A、B。查询 C 会漏掉该项提示，也可能漏掉应用汇总提示。规划和事务仍使用 A 的身份。
+例如，归档 C 通过 `STATE` 启用同行为但异 UUID 的本地 A，A 与已启用的 B 同时修改宽度。重叠集合包含 A、B。[实际导入目标](../app/src/main/java/com/firesahc/xposed/godmodepro/backup/RuleImportPlanner.java)为 A，[界面](../app/src/main/java/com/firesahc/xposed/godmodepro/manager/RuleTransferScreen.kt)在 C 的勾选行和应用汇总中显示提示。合并跳过 C 时不为其生成提示。
 
 ### 写入与预览图
 

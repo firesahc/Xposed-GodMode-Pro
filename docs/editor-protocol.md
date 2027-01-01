@@ -1,6 +1,6 @@
 # 编辑会话与跨进程协议合同
 
-[项目级架构](architecture.md)规定进程边界。本文规定编辑意图、会话、目标命令和提交回执如何协作。底层沿用 V8 的字符串命令和 Bundle 回复。下文按职责分类，未声明新的 AIDL 方法、结果枚举或必填字段。尚未统一的部分见[符合性记录](architecture-status.md)。
+[项目级架构](architecture.md)规定进程边界。本文规定编辑意图、会话、目标命令和提交回执如何协作。V9 使用字符串命令和 Bundle 回复。管理端、系统与目标进程须同时加载 V9，发现与存储连接分别使用 `DISCOVER_V9` 和 `STORAGE_V9`。不接受旧协议连接、缺少身份的旧命令或旧回执，不提供降级路径。规则编码仍为 Schema 7。实现与验收进度见[符合性记录](architecture-status.md)。
 
 ## 谁能改变什么
 
@@ -14,32 +14,47 @@
 | TargetEditor | 窗口页面、序列、位置、角色、高亮、待确认的父子候选 | 取消后回到父页面，切换角色替换序列 |
 | EditSession | 已确认条件、实例、操作草稿、预览请求及捕获资源 | 复验失败不得捕获。撤权清理临时资源，不卸载正式规则 |
 
-当前管理端协调分布在 [EditorService](../app/src/main/java/com/firesahc/xposed/godmodepro/manager/overlay/EditorService.java)、[EditorCommands](../app/src/main/java/com/firesahc/xposed/godmodepro/manager/overlay/EditorCommands.java) 和 [ControlClient](../app/src/main/java/com/firesahc/xposed/godmodepro/ipc/ControlClient.java)。目标入口与编辑状态分别见 [TargetEntry](../app/src/main/java/com/firesahc/xposed/godmodepro/inject/TargetEntry.java)、[TargetEditor](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/editor/TargetEditor.java) 和 [EditSession](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/window/EditSession.java)。
+管理端的 [EditorSettings](../app/src/main/java/com/firesahc/xposed/godmodepro/manager/overlay/EditorSettings.java) 持久化编辑许可、代次和工具栏偏好。[EditorEntries](../app/src/main/java/com/firesahc/xposed/godmodepro/manager/overlay/EditorEntries.java) 管理快捷通知、磁贴及启动意图。[EditorService](../app/src/main/java/com/firesahc/xposed/godmodepro/manager/overlay/EditorService.java) 复核启动请求，持有前台服务、悬浮窗和连接意图，与 [EditorCommands](../app/src/main/java/com/firesahc/xposed/godmodepro/manager/overlay/EditorCommands.java) 协调串行调度。
+
+[ControlClient](../app/src/main/java/com/firesahc/xposed/godmodepro/manager/control/ControlClient.java) 在管理端工作线程使用授权、发送请求并核对回执。[PreviewAttachment](../app/src/main/java/com/firesahc/xposed/godmodepro/manager/control/PreviewAttachment.java) 只在保存确认后压缩和附加截图。公共 IPC 层只传输受控像素，不执行附图、存储或管理端诊断策略。
+
+目标入口与编辑状态分别见 [TargetEntry](../app/src/main/java/com/firesahc/xposed/godmodepro/inject/TargetEntry.java)、[TargetEditor](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/editor/TargetEditor.java) 和 [EditSession](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/window/EditSession.java)。[EditorPageReply](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/editor/EditorPageReply.java) 从已观察的值组装页面字段，不驱动导航、重扫窗口或重新匹配。
 
 ## 从连接到选择
 
 1. 目标端聚合默认显示器上已恢复 Activity 及所属窗口的可见性和焦点。Authority 核对登记实例、调用身份和进程重要性。自动跟随要求唯一聚焦候选，手选要求可见且符合资格。无可靠目标时等待。分屏手选保持到失效或用户主动恢复跟随。
-2. 同目标心跳保留已有授权。输入或拖动期间用状态查询保活，避免覆盖尚未应用的输入。旧目标未提供可靠前台上报时不能自动跟随。目标收到授权后，在首条有效命令到达时才创建编辑器。
+2. 同目标心跳保留已有授权。输入或拖动期间用状态查询保活，避免覆盖尚未应用的输入。目标未提供可靠前台上报时不能自动跟随。目标收到授权后，在首条有效命令到达时才创建编辑器。
 3. 每次只向工作线程提交一条命令。仅可覆盖尚未发送的连续 `seek:` 位置，`finish:` 可替代队尾待发位置。保留松手、离散操作及命令间顺序。队列屏障可以跳过旧页面渲染，不能吞掉已获得的提交回执。
 4. 目标端沿冻结候选序列拖动浏览，松手后重新观察窗口并核验实例、结构及绑定版本。窗口切换、失效或撤权后丢弃旧候选。每个候选的序号只在该序列内有效。
 
-## V8 命令边界
+分派时 `EditorCommands.Flight` 固定命令、目标、手选模式、会话代次、许可代次和起始时间。切换会话立即作废旧命令，仍由原工作项占用串行位置直到返回。旧回复只释放自己的位置并允许新队列前进，不能渲染页面、消费新回执或释放后续工作项。捕获返回后、提交前复核在途身份和许可。已发出的写入按实际回执处理。
+
+## V9 命令边界
+
+[EditorCommand](../app/src/main/java/com/firesahc/xposed/godmodepro/ipc/EditorCommand.java) 约定目标端命令的字段和解析方式。`selectionId` 与选图票据使用规范 UUID 字符串。候选命令使用 `<version>:<position>`，仅取消候选时允许空序列的位置为 `-1`。遇到未知命令、缺少参数或非法格式时拒绝分派。
 
 | 意图或命令示例 | 在哪里解释 | 必须保留的判断 |
 | --- | --- | --- |
 | `follow`、`targets`、`select`、`release` | 管理端协调连接并调用 Authority | 只向原会话交付结果。目标列表和释放不要求返回编辑页面 |
 | `windowPrev`、`windowNext`、`back`、`seek:`、`finish:` | 目标端导航 | 活动窗口、当前页面、对应候选序列及位置 |
 | `evidenceCondition:`、`confirmEvidence:`、`beginDescendant:` | 目标端候选选择 | 角色、序列版本、位置及实际实例。父子候选最终在同一快照复验 |
-| `condition:` | 已选择元素的条件修改 | 当前 V8 普通条件无选区 ID，依赖串行化、页面和当前选区检查。延迟提交风险见 A09 |
-| `scope:set:`、`op:set:` | 作用范围或元素操作 | 检查选区 ID、当前条件、模式和预览状态。操作参数由 `OperationCommand` 解析 |
+| `condition:<selectionId>:<mode>:<options>` | 已选择元素的条件修改 | 核对选区与当前模式，再解析条件。条件中的冒号属于参数内容 |
+| `scope:set:<selectionId>:<mode>:<next>` | 切换作用范围 | 核对原模式、选区及新范围的准入条件，成功后按新对象复验 |
+| `op:set:<selectionId>:<mode>:<operation>` | 设置元素操作 | 核对选区、模式、预览状态及实际对象能力。操作参数由 `OperationCommand` 解析 |
 | `preview`、`cancelPreview` | 临时效果 | 预览前复验选区和实例，取消只释放临时效果。带图路径须先确认能力 |
-| `op:pick:`、`resumePick:` | 目标签发票据，管理端启动系统选图并返回 | 选区有效、原目标、单次票据与书签复验 |
+| `op:pick:<selectionId>:<mode>`、`resumePick:<ticket>` | 目标签发票据，管理端启动系统选图并返回 | 发票前核对选区和模式，返回时核对原目标、单次票据与书签 |
 | `save`、`undo` | 管理端发起的跨进程用例 | 保存先向目标 `capture` 或 `captureWithImage`，撤销目标由原授权历史固定。二者都由 Authority 提交 |
 | `status`、`reset` | 目标端页面查询或复位 | 状态查询可保活，复位会改变编辑状态，不能盲目重放 |
+
+`selectionId` 与 `mode` 取自发起操作时的选区和 `selectionMode`。模式为 `UNIQUE`、`FEED_ELEMENT` 或 `FEED_ROOT`，`next` 表示请求切换到的模式。选区 ID 相同但当前模式已经改变时，拒绝旧命令。身份缺失、模式非法或已过期时不得用接收时的选区补齐，不得更新草稿。识别候选沿用序列版本和位置，取消候选保留原已确认条件。
 
 即使管理端已分类命令，目标仍须复核授权。自动跟随失焦但仍可见时，当前入口只放行状态查询、条件、范围、识别条件、操作配置类命令及取消预览，分派后仍须检查各命令前置条件。不得据此允许新保存、撤销或其他要求聚焦的操作。
 
 ## 状态、选区与资源
+
+打开输入时固定管理端会话、目标、窗口和页面，再按页面记录原选区与模式或候选角色及坐标。主题重建时沿用原身份。心跳发现身份变化时关闭失效输入，应用前再次核对。已排队的命令保留原参数。工具栏折叠或队列阻止页面展示时，独立提示已收到的提交回执。
+
+[EditorPage](../app/src/main/java/com/firesahc/xposed/godmodepro/ipc/EditorPage.java) 检查目标页面的游标和身份字段。可编辑元素必须携带选区和模式，候选必须携带合法角色。附图存在像素时必须提供完整区域，缺失或非法区域使附图失败。
 
 | 数据组 | 来源与消费规则 |
 | --- | --- |
@@ -47,7 +62,8 @@
 | `selectionId`、`selectionMode`、`evidenceRole` | 只解释当前页面提供的字段。基准元素未变时选区 ID 可不变，切换作用对象仍须清除旧操作并复核能力 |
 | `windowReady`、`evidenceInvalid`、`located`、`canSave` | 目标端提供当前观察结果。未提供窗口就绪字段时提示重载，明确未就绪时提示等待。保存前再次复验 |
 | `opAccepted`、`canUndo` | 操作接受只更新草稿。管理端从授权回执维护撤销提示，最终资格仍由 Authority 决定 |
-| `commitConfirmed`、`message` | 管理端在提交后的页面上标记确认或失败。缺少标记表示该页没有附带提交判断。标记为假时仍须区分明确拒绝和结果未知。窗口提示与回执可同时出现 |
+| `commitStatus` | 可选，管理端将本次提交的结果投影到页面。缺失表示该页没有附带提交判断。目标页面无权确认写入 |
+| `message`、`messageKind` | 可选，分别表示展示文字和类别。类别为 `INFO`、`WARNING` 或 `PREVIEW`。窗口提示可与提交反馈同时出现，不从文案推断严重程度或提交结果 |
 
 `selected` 是基准元素，`target` 是实际操作对象。整卡预览和保存同时核验卡片实例及 `mappedAnchors()` 对应实例。目标变化后不能沿用旧对象的操作能力。所有修改和信息流操作必须成功预览后才可保存。预览和正式应用共享[效果裁决](two-phase-execution.md)。
 
@@ -59,6 +75,14 @@
 4. 重新观察并复验窗口、目标、证据集合与作用范围后才自动回填表单，仍需用户应用修改。原实例失效时仅允许用户在同一进程内重新选择并主动载入输入。断联、切换进程或退出后不沿用旧输入。迟到或重复回包不能自动应用。
 
 ## 提交与回执
+
+Authority 的 `change` 回调使用 [CommitReceipt](../app/src/main/java/com/firesahc/xposed/godmodepro/ipc/CommitReceipt.java)。Bundle 必须且只能包含四个字段，`commitRequest` 为本次请求 UUID 字符串，`commitStatus` 与 `commitReason` 为下表配对的字符串，`canUndo` 为布尔值。管理端核对请求、字段数量、类型与组合。缺失、额外字段、错配或非法枚举都不能确认写入。发送后未取得有效回执按未确认处理，不自动重新提交。
+
+| `commitStatus` | `commitReason` | 管理端处理 |
+| --- | --- | --- |
+| `CONFIRMED` | `APPLIED` | 记录成功，随后才允许附图和复位。撤权后仍可能收到确认，此时不能继承原授权的撤销能力 |
+| `REJECTED` | `CONFLICT`、`NO_UNDO`、`UNAVAILABLE` | 明确拒绝，不附图。按回执更新撤销提示，`NO_UNDO` 仅适用于撤销并要求 `canUndo=false` |
+| `UNKNOWN` | `UNCONFIRMED` | 结果未知，要求 `canUndo=false`。提示用户核对规则列表，不假定存储已回滚 |
 
 ```mermaid
 sequenceDiagram
@@ -83,7 +107,7 @@ sequenceDiagram
         end
         M->>T: 复位页面
     else 明确拒绝或最终无法确认
-        A-->>M: 若连接有效则返回错误
+        A-->>M: 若连接有效则返回 REJECTED 或 UNKNOWN
         M->>M: 记录反馈，不自动重发保存或撤销
     end
 ```
@@ -101,4 +125,4 @@ sequenceDiagram
 
 停止时先阻止新命令并失效原会话，清除票据与回调，中断等待并在原串行工作线程释放连接。迟到的共享像素必须关闭。目标撤权或过期时释放选区、临时效果与高亮。下一会话不能恢复已失效授权的撤销栈。
 
-回归至少覆盖旧选区命令、拖动后的离散操作、父子候选取消、选图期间换绑、输入法失焦、目标切换、存储回执丢失、附图失败与复位失败。分别断言数据库、撤销历史、页面反馈和目标实际效果，证据见[验证记录](verification.md)。
+回归至少覆盖旧协议拒绝、身份缺失、同选区换模式、旧候选、拖动后的离散操作、父子候选取消、选图期间换绑、输入法失焦、捕获期间切换目标、超时与销毁后的迟到回复。分别注入三种提交状态、请求错配、非法字段、回执丢失、附图失败与复位失败，核对数据库、撤销历史、页面反馈和目标实际效果。各版本证据见[验证记录](verification.md)。
