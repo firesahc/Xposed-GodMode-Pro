@@ -49,6 +49,10 @@ public final class RuleStorageService extends Service {
         return shared;
     }
 
+    private static final class Rejected extends IllegalStateException {
+        Rejected(RuntimeException cause) { super(cause.getMessage(), cause); }
+    }
+
     private final IStorageV2.Stub binder = new IStorageV2.Stub() {
         @Override public Bundle transactRules(String appId, String requestId, String addRule,
                                                String removeId) {
@@ -57,6 +61,10 @@ public final class RuleStorageService extends Service {
             }
             try {
                 return store(RuleStorageService.this).transact(new Request(appId, requestId, addRule, removeId));
+            } catch (Rejected rejected) {
+                Bundle result = new Bundle();
+                result.putBoolean("rejected", true);
+                return result;
             } catch (RuleCodec.Failure failure) {
                 throw new IllegalStateException(failure.reason().name(), failure);
             } catch (IllegalStateException failure) {
@@ -494,9 +502,15 @@ public final class RuleStorageService extends Service {
                     }
                 }
                 replay = previous != null;
-                if (!replay && request.remove() != null && states.containsKey(request.remove()))
-                    throw new IllegalStateException("Managed rule cannot be undone");
-                affected = request.apply(rules, previous);
+                try {
+                    if (!replay && request.remove() != null && states.containsKey(request.remove()))
+                        throw new IllegalStateException("Managed rule cannot be undone");
+                    affected = request.apply(rules, previous);
+                } catch (RuleCodec.Failure | IllegalStateException invalid) {
+                    // Only a pre-write refusal can prove that this attempt changed nothing.
+                    if (request.id() == null) throw invalid;
+                    throw new Rejected(invalid);
+                }
                 if (request.id() != null && !replay) {
                     write(db, request.app(), rules);
                     if (request.remove() != null) deletePreview(db, request.app(), request.remove());

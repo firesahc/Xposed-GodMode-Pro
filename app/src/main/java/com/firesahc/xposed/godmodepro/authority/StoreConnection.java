@@ -32,11 +32,17 @@ final class StoreConnection {
         long totalUs() { return TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - started); }
     }
 
-    Bundle request(String app, String id, String add, String remove) throws Exception {
-        return request(app, id, add, remove, new Timing());
+    static final class Rejected extends Exception {}
+
+    Bundle load(String app, Timing timing) throws Exception {
+        return request(app, null, timing, () -> {});
     }
 
-    Bundle request(String app, String id, String add, String remove, Timing timing) throws Exception {
+    Bundle write(String app, EditHistory.Mutation change, Runnable admit) throws Exception {
+        return request(app, change, new Timing(), admit);
+    }
+
+    private Bundle request(String app, EditHistory.Mutation change, Timing timing, Runnable admit) throws Exception {
         var ready = new CompletableFuture<IStorageV2>();
         ServiceConnection connection = new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName name, IBinder binder) {
@@ -53,12 +59,15 @@ final class StoreConnection {
                 throw new IllegalStateException("存储服务不可用");
             IStorageV2 service = ready.get(3, TimeUnit.SECONDS);
             timing.enter("TRANSACT");
-            Bundle output = service.transactRules(app, id, add, remove);
+            admit.run();
+            Bundle output = change == null ? service.transactRules(app, null, null, null)
+                    : service.transactRules(app, change.request(), change.add(), change.remove());
+            if (change != null && output.getBoolean("rejected")) throw new Rejected();
             timing.enter("VALIDATE");
             // Validate on the worker before touching the undo history or publishing a revision.
             ActiveRules.decodeSnapshot(app, output.getStringArrayList("rules"));
-            if (id != null) {
-                String expected = add == null ? remove : ActiveRules.decode(add).id();
+            if (change != null) {
+                String expected = change.add() == null ? change.remove() : ActiveRules.decode(change.add()).id();
                 if (!expected.equals(output.getString("affected")))
                     throw new IllegalStateException("Unexpected mutation receipt");
             }

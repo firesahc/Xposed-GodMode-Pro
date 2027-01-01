@@ -127,7 +127,7 @@ public final class Authority extends IAuthority.Stub {
         var timing = new StoreConnection.Timing();
         Bundle data;
         try {
-            data = storage.request(app, null, null, null, timing);
+            data = storage.load(app, timing);
         } catch (Exception unavailable) {
             long duration = timing.phaseUs();
             synchronized (this) {
@@ -329,8 +329,13 @@ public final class Authority extends IAuthority.Stub {
         });
     }
 
-    private boolean current(Grant grant) {
+    private boolean ownsGrant(Grant grant) {
         return grant != null && grant == active && grant.token.isBinderAlive()
+                && targets.get(grant.target.key) == grant.target;
+    }
+
+    private boolean current(Grant grant) {
+        return ownsGrant(grant)
                 && (grant.automatic ? foreground.accepts(grant.target.key) : foreground.visible(grant.target.key));
     }
 
@@ -347,12 +352,51 @@ public final class Authority extends IAuthority.Stub {
         }
     }
 
+    private void write(Grant grant, long expected, EditHistory.Attempt attempt) throws Exception {
+        String app = grant.target.app;
+        Runnable admit = () -> {
+            boolean eligible = eligible(grant.target, processes(), grant.automatic);
+            synchronized (this) {
+                // Logical acceptance after binding. Never hold the monitor across storage IPC.
+                attempt.admit(eligible && epoch == expected && current(grant));
+            }
+        };
+        try {
+            Bundle output;
+            try {
+                output = storage.write(app, attempt.change, admit);
+            } catch (RemoteException lostReply) {
+                output = storage.write(app, attempt.change, admit);
+            }
+            synchronized (this) {
+                if (expected != epoch) throw new SecurityException();
+                publish(app, output, attempt.change.request());
+                // A focus change blocks new sends but does not revoke this receipt.
+                attempt.confirm(ownsGrant(grant), output.getString("affected"));
+            }
+        } catch (StoreConnection.Rejected rejected) {
+            attempt.reject();
+            throw rejected;
+        } finally {
+            if (attempt.uncertain()) {
+                attempt.abandon();
+                synchronized (this) {
+                    if (epoch == expected && targets.values().stream().anyMatch(t -> t.app.equals(app))) {
+                        var job = snapshots.refresh(app);
+                        worker.execute(() -> load(job, 0));
+                    }
+                }
+            }
+        }
+    }
+
     private void commit(Grant grant, String request, String rule, IResult result) {
         Bundle reply = new Bundle();
+        EditHistory history = grant.history;
+        EditHistory.Attempt attempt = null;
         try {
             String app = grant.target.app;
             record(DiagnosticCodes.Code.COMMIT_BEGIN, app, request, -1);
-            EditHistory history = grant.history;
             var mutation = history.prepare(request, rule);
             if (!eligible(grant.target, processes(), grant.automatic)) throw new SecurityException();
             long expected;
@@ -361,40 +405,20 @@ public final class Authority extends IAuthority.Stub {
                 expected = epoch;
             }
             if (!history.committed(request)) {
-                Bundle output;
-                try {
-                    output = storage.request(app, request, rule, mutation.remove());
-                } catch (RemoteException lostReply) {
-                    boolean stillVisible = eligible(grant.target, processes(), grant.automatic);
-                    synchronized (this) {
-                        if (epoch != expected) throw new SecurityException();
-                        if (!stillVisible || !current(grant)) {
-                            if (targets.values().stream().anyMatch(t -> t.app.equals(app))) {
-                                var job = snapshots.refresh(app);
-                                worker.execute(() -> load(job, 0));
-                            }
-                            throw new SecurityException();
-                        }
-                    }
-                    output = storage.request(app, request, rule, mutation.remove());
-                }
-                synchronized (this) {
-                    if (expected != epoch) throw new SecurityException();
-                    // A transaction already accepted by storage is still authoritative for this
-                    // package. Its response and undo record belong only to the original grant.
-                    publish(app, output, request);
-                    if (!current(grant)) throw new SecurityException();
-                    history.accept(mutation, output.getString("affected"));
-                }
+                attempt = history.new Attempt(mutation);
+                write(grant, expected, attempt);
             }
-            reply.putBoolean("canUndo", history.canUndo());
             record(DiagnosticCodes.Code.COMMIT_CONFIRMED, app, request, -1);
             reply.putString("message", rule == null ? "已撤销" : "规则已保存");
         } catch (Exception failure) {
             record(DiagnosticCodes.Code.COMMIT_UNCONFIRMED, grant.target.app, request, -1);
-            reply.putBoolean("canUndo", grant.history.canUndo());
-            reply.putString("error", rule == null && !grant.history.canUndo()
-                    ? "没有可撤销的规则" : "未确认保存结果，请检查连接或规则是否重复");
+            String error = attempt != null && attempt.uncertain() ? "操作结果未确认，请检查规则列表"
+                    : failure instanceof StoreConnection.Rejected ? "操作被拒绝，请检查规则是否重复或已变化"
+                    : rule == null && !history.canUndo() ? "没有可撤销的规则" : "操作未完成，请检查编辑授权或连接";
+            reply.putString("error", error);
+        }
+        synchronized (this) {
+            reply.putBoolean("canUndo", ownsGrant(grant) && history.canUndo());
         }
         try { result.complete(reply); } catch (RemoteException | RuntimeException ignored) { }
     }
