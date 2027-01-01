@@ -38,6 +38,38 @@ def sdk_path():
     return Path(os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT") or ".")
 
 
+# In Kotlin, a template expression switches back to code until its matching brace.
+def kotlin_tokens(code, literals):
+    syntax = re.compile(r'''//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|"""|"|[{}]''', re.S)
+    strings = {'"': re.compile(r'\\.|"|\$\{'), '"""': re.compile(r'"""|\$\{')}
+
+    def expression(start, template):
+        parts = []
+        depth = 0
+        while match := syntax.search(code, start):
+            parts.append(code[start:match.start()])
+            token, start = match[0], match.end()
+            if token == '{':
+                depth += 1
+            elif token == '}':
+                if template and depth == 0:
+                    return ' '.join(parts), start
+                depth -= 1
+            elif token in strings:
+                begin = start
+                while marker := strings[token].search(code, start):
+                    start = marker.end()
+                    if marker[0] == token:
+                        literals.append(code[begin:marker.start()])
+                        break
+                    if marker[0] == '${':
+                        body, start = expression(start, True)
+                        parts.append(body)
+        return ' '.join(parts + [code[start:]]), len(code)
+
+    return expression(0, False)[0]
+
+
 def source_tokens(relative, code):
     # Keep file literals separate from executable code: examples in comments are not calls.
     literals = []
@@ -48,8 +80,11 @@ def source_tokens(relative, code):
             literals.append(token.strip('"'))
         return ' '
 
-    body = re.sub(r'''//[^\n]*|/\*.*?\*/|""".*?"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' ''',
-                  mask, code, flags=re.S | re.X)
+    if relative.endswith('.kt') and '${' in code:
+        body = kotlin_tokens(code, literals)
+    else:
+        body = re.sub(r'''//[^\n]*|/\*.*?\*/|""".*?"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' ''',
+                      mask, code, flags=re.S | re.X)
     body = re.sub(r'\s*(::|\??\.)\s*', lambda m: m[1].lstrip('?'), body)
     if relative.endswith('.kt'):
         body = body.replace('`', '')
@@ -63,6 +98,7 @@ PROJECT_DEPS = {
     'runtime.matching': ('runtime.matching', 'runtime.observation', 'rule'),
     'runtime.execution': ('runtime.execution', 'runtime.matching', 'runtime.observation', 'rule'),
     'ipc': ('ipc', 'rule', 'preview'),
+    'preview': ('preview',),
 }
 
 
@@ -77,7 +113,7 @@ def check_dependencies(source, relative, code):
         for dependency in re.findall(r'\b' + re.escape(APP) + r'\.([\w.*]+)', body):
             require(any(dependency == name or dependency.startswith(name + '.') for name in allowed),
                     f'{owner} cannot depend on {dependency}: {source}')
-        if owner != 'ipc':
+        if owner not in ('ipc', 'preview'):
             require(not re.search(r'\b(?:android|androidx|de\.robv\.android\.xposed)\.', body),
                     f'{owner} must stay platform independent: {source}')
 

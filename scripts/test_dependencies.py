@@ -25,6 +25,26 @@ class DependencyTest(unittest.TestCase):
             with self.subTest(code=code), self.assertRaises(SystemExit):
                 check_dependencies('example', 'ipc/Example.' + extension, code)
 
+    def test_template_expressions_are_code(self):
+        for code in (
+                'val x = "app ${' + APP + '.storage.RuleManager(context)}"',
+                'val x = """${run { ' + APP + '.manager.MainActivity::class }}"""',
+                'val x = "${if (ok) "ok" else ' + APP + '.diagnostics.core.DiagnosticRuntime.emit()}"'):
+            with self.subTest(code=code), self.assertRaises(SystemExit):
+                check_dependencies('example', 'ipc/P.kt', code)
+        for code in (
+                r'val x = "\${' + APP + '.storage.RuleManager}"',
+                'val x = "${if (ok) "' + APP + '.storage.RuleManager" else "ok"}"',
+                'val x = """${a} ' + APP + '.storage.RuleManager"""'):
+            with self.subTest(code=code):
+                check_dependencies('example', 'ipc/P.kt', code)
+
+    def test_preview_data_cannot_introduce_indirect_ipc_dependencies(self):
+        check_dependencies('example', 'preview/P.java', 'import android.graphics.Bitmap;')
+        for dependency in ('storage.RuleManager', 'manager.control.ControlClient', 'ipc.PreviewPixels'):
+            with self.subTest(dependency=dependency), self.assertRaises(SystemExit):
+                check_dependencies('example', 'preview/P.java', f'import {APP}.{dependency};')
+
     def test_allowed_dependencies_and_examples(self):
         check_dependencies('example', 'runtime/observation/O.java', f'import {APP}.rule.Rule;')
         check_dependencies('example', 'runtime/matching/M.kt',
