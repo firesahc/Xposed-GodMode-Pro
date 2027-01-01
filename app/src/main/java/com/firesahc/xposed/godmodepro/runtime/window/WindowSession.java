@@ -61,8 +61,8 @@ public final class WindowSession {
 
     boolean closeAttempted() { return closeAttempted; }
 
-    boolean dismiss() {
-        if (!canClose()) return false;
+    boolean dismiss(java.util.function.BooleanSupplier current) {
+        if (!canClose() || !current.getAsBoolean() || closeAttempted) return false;
         // dismiss can synchronously invoke arbitrary host listeners.
         closeAttempted = true;
         WindowDiagnostics.lifecycle(Code.WINDOW_CLOSE_REQUESTED, this);

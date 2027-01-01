@@ -66,7 +66,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private boolean dirty, contentQueued, closing;
     private long nextScan;
     private RuleIndex rules;
-    private boolean evaluating, nestedAddition;
+    private boolean evaluating, nestedAddition, staleFrameRequested;
     private static final int SCANS_PER_PHASE = 8;
     // Reserve most scans for collapsing rows when layout edits share the same scope.
     private static final int MIXED_LAYOUT_SCANS = 2;
@@ -100,9 +100,14 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         pending.put(view, new Ticket(index, revision, ids, parents));
     }
 
+    private boolean observationCurrent(RuleIndex index, long revision) {
+        return rules == index && session.bindingRevision() == revision && registry.contains(session)
+                && observer != null;
+    }
+
     private boolean current(RuleIndex index, long revision) {
-        return !nestedAddition && rules == index && session.bindingRevision() == revision && registry.contains(session)
-                && observer != null && !closing && previewRule == null;
+        return !nestedAddition && observationCurrent(index, revision)
+                && !closing && previewRule == null;
     }
 
     void viewAdded(View child) {
@@ -400,6 +405,30 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
 
     void rebind() { diagnostics.rebind(); }
 
+    // A host getter can synchronously recycle a row even on the window thread.
+    private final class Observation {
+        final RuleIndex index = rules;
+        final long revision = session.bindingRevision();
+        final ElementRule preview = previewRule;
+        final WindowRuntime.Items reader = itemType;
+        final WindowTree tree = inspect(index.hasItems() || preview != null && preview.item() != null,
+                index.hasDescendants() || preview != null && preview.hasDescendantConditions());
+
+        boolean current() {
+            if (observationCurrent(index, revision) && preview == previewRule && reader == itemType) return true;
+            // Do not reconcile a stale snapshot as an empty plan or extend an incomplete retry.
+            if (observer != null && registry.contains(session)) {
+                dirty = true;
+                // Request at most one extra frame per run of stale observations.
+                if (!staleFrameRequested) {
+                    staleFrameRequested = true;
+                    session.root().postInvalidateOnAnimation();
+                }
+            }
+            return false;
+        }
+    }
+
     private boolean evaluate(boolean commitClose) {
         if (!registry.contains(session)) return false;
         boolean previous = evaluating;
@@ -408,34 +437,33 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         nextScan = SystemClock.uptimeMillis() + 200;
         try {
             RuleIndex current = rules;
-            boolean observeItems = current.hasItems() || previewRule != null && previewRule.item() != null;
-            boolean observeLists = current.hasDescendants()
-                    || previewRule != null && previewRule.hasDescendantConditions();
-            WindowTree tree = inspect(observeItems, observeLists);
-            if (current != rules || !registry.contains(session)) return false;
-            RuleIndex.Plan plan = match(current, tree);
+            Observation observation = new Observation();
+            if (!observation.current()) return false;
+            RuleIndex.Plan plan = match(current, observation.tree);
             if (plan != null && plan.closeMatched()) {
                 try {
                     if (commitClose) {
-                        if (session.dismiss()) return false;
-                    } else if (session.canClose()) {
+                        if (session.dismiss(observation::current)) return false;
+                    } else if (session.canClose() && observation.current()) {
                         if (!closing) closing = main.post(dismiss);
                         if (closing) return true;
                     }
                 } catch (RuntimeException ignored) {
                     diagnostics.failure(WindowDiagnostics.Failure.CLOSE_FAILED);
                     // A custom owner can throw or synchronously replace content in dismiss().
-                    if (!registry.contains(session) || current != rules) return false;
-                    tree = inspect(observeItems, observeLists);
-                    plan = match(current, tree);
+                    if (!registry.contains(session) || current != rules || observer == null) return false;
+                    observation = new Observation();
+                    if (!observation.current()) return false;
+                    plan = match(current, observation.tree);
                 }
             }
-            if (current != rules || !registry.contains(session)) return false;
+            if (!observation.current()) return false;
             if (closing) {
                 main.removeCallbacks(dismiss);
                 closing = false;
             }
-            reconcile(tree, plan);
+            staleFrameRequested = false;
+            reconcile(observation.tree, plan);
         } catch (RuntimeException ignored) {
             diagnostics.failure(WindowDiagnostics.Failure.EVALUATION_FAILED);
             // Do not fail a host frame when a custom view refuses an operation.
@@ -470,7 +498,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         main.removeCallbacks(retry);
         main.removeCallbacks(checkContent);
         main.removeCallbacks(dismiss);
-        closing = contentQueued = false;
+        closing = contentQueued = staleFrameRequested = false;
         if (observer != null && observer.isAlive()) {
             observer.removeOnPreDrawListener(this);
             observer.removeOnGlobalLayoutListener(this);

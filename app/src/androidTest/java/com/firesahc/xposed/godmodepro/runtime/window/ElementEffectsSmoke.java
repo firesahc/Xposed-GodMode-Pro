@@ -531,6 +531,34 @@ public final class ElementEffectsSmoke {
             column.removeView(row);
             detached.run();
             checkRestored(row, "detached row cannot receive a stale write");
+
+            // Read the matching label first, then rebind from a later accessor in this scan.
+            runtime.setRules(List.of());
+            column.addView(row, 0);
+            label.setText("ad");
+            class Reentrant extends View {
+                boolean armed;
+                Reentrant() { super(activity); }
+                @Override public boolean onCheckIsTextEditor() {
+                    if (armed) {
+                        armed = false;
+                        runtime.beforeItemChange(row);
+                        label.setText("ordinary");
+                    }
+                    return false;
+                }
+            }
+            var trigger = new Reentrant();
+            row.addView(trigger, 1, 1);
+            trigger.armed = true;
+            check(runtime.setRules(List.of(RuleCodec.encode(rule))) && !trigger.armed, "rebind during inspection");
+            checkRestored(row, "discard mixed observation");
+            binding.onPreDraw();
+            checkRestored(row, "stable ordinary row");
+            label.setText("ad");
+            binding.onGlobalLayout();
+            binding.onPreDraw();
+            check(row.getVisibility() == View.INVISIBLE, "fresh plan after interrupted inspection");
         } finally {
             runtime.setRules(List.of());
             runtime.disableItems();
