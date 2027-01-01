@@ -82,7 +82,7 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
     val create = documentPicker(ActivityResultContracts.CreateDocument("application/zip"),
         transfer::choosingExport, cancelled = { if (!transferring) transfer.reset() }) { uri ->
         if (transfer.exportEntries.isNotEmpty() && !transfer.busy) {
-            if (page == Page.EXPORT) transfer.export(uri) else transfer.export(uri, actions::finish)
+            transfer.export(uri)
         }
     }
     fun export(entries: List<Entry>) {
@@ -97,9 +97,15 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
             if (model.failed) model.reload()
             return
         }
-        transfer.beginExport(entries)
+        val targets = if (selecting) app?.let(actions::exportSelection) else entries
+        if (targets == null) {
+            Toast.makeText(activity, R.string.rule_selection_changed, Toast.LENGTH_LONG).show()
+            model.reload()
+            return
+        }
+        transfer.beginExport(targets)
         if (page == Page.SETTINGS) page = Page.EXPORT
-        else create(exportFileName(entries.first().rule().packageName()))
+        else create(exportFileName(targets.first().rule().packageName()))
     }
     BackHandler(page != Page.HOME || query != null || locked) { back() }
     LaunchedEffect(page, model.apps, model.failed, model.saving, exporting) {

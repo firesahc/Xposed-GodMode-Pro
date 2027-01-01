@@ -43,13 +43,48 @@ internal class RuleActions {
         selected = next
     }
 
+    // Accept only the change committed by this request. Reconcile any other edits on reload.
+    fun onEnabledChanged(entries: List<Entry>, enabled: Boolean) {
+        if (!selecting) return
+        val next = selected.toMutableMap()
+        for (entry in entries) {
+            val key = entry.transferKey()
+            if (next[key] == entry && entry.enabled() != enabled) {
+                next[key] = Entry(entry.rule(), enabled, entry.hasPreview())
+            }
+        }
+        selected = next
+    }
+
+    fun onDeleted(entries: List<Entry>) {
+        if (!selecting) return
+        val next = selected.toMutableMap()
+        for (entry in entries) next.remove(entry.transferKey(), entry)
+        selected = next
+    }
+
+    private fun Entry.matchesTarget(other: Entry) =
+        rule() == other.rule() && enabled() == other.enabled()
+
+    // A preview can arrive while the user keeps the same rules checked.
+    fun exportSelection(app: AppRules): List<Entry>? {
+        val targets = selected.toMutableMap()
+        val result = mutableListOf<Entry>()
+        for (current in app.entries) {
+            val original = targets.remove(current.transferKey()) ?: continue
+            if (!original.matchesTarget(current)) return null
+            result.add(current)
+        }
+        return result.takeIf { targets.isEmpty() && it.isNotEmpty() }
+    }
+
     fun reconcile(apps: List<AppRules>): Boolean {
         val target = quick?.entry ?: deletion?.entries?.firstOrNull() ?: selected.values.firstOrNull() ?: return true
         val pkg = target.rule().packageName()
         val current = apps.find { it.pkg == pkg }?.entries.orEmpty().associateBy { it.transferKey() }
         fun matches(entry: Entry): Boolean {
             val fresh = current[entry.transferKey()] ?: return false
-            return fresh.rule() == entry.rule() && fresh.enabled() == entry.enabled()
+            return fresh.matchesTarget(entry)
         }
         if (quick?.entry?.let(::matches) == false) {
             quick = null
@@ -82,11 +117,11 @@ internal fun RuleMenu(
         if (actions.selecting) {
             DropdownMenuItem(enabled = enabled && entries.any { !it.enabled() }, onClick = {
                 dismiss()
-                model.setEnabled(entries, true, actions::finish)
+                model.setEnabled(entries, true) { actions.onEnabledChanged(entries, true) }
             }) { Text(stringResource(R.string.rule_enable_selected)) }
             DropdownMenuItem(enabled = enabled && entries.any { it.enabled() }, onClick = {
                 dismiss()
-                model.setEnabled(entries, false, actions::finish)
+                model.setEnabled(entries, false) { actions.onEnabledChanged(entries, false) }
             }) { Text(stringResource(R.string.rule_disable_selected)) }
         } else if (entry == null) {
             DropdownMenuItem(enabled = enabled, onClick = { dismiss(); actions.start() }) {
@@ -181,7 +216,7 @@ internal fun DeleteRuleDialog(request: DeleteRequest, model: ManagerModel) {
         confirmButton = {
             TextButton(enabled = !model.saving && !model.failed && model.apps != null, onClick = {
                 dismiss()
-                model.deleteRules(entries, all, model.actions::finish)
+                model.deleteRules(entries, all) { model.actions.onDeleted(entries) }
             }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colors.error)) {
                 Text(stringResource(R.string.rule_delete))
             }

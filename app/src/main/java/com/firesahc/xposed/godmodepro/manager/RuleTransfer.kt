@@ -121,7 +121,7 @@ internal class RuleTransfer(
         }
     }
 
-    fun export(uri: Uri?, onSuccess: () -> Unit = {}) {
+    fun export(uri: Uri?) {
         if (uri == null || busy || selected.isEmpty()) return
         val entries = exportEntries
         val keys = selected
@@ -148,7 +148,6 @@ internal class RuleTransfer(
                 committing = false
                 busy = false
             }
-            onSuccess()
         }
     }
 

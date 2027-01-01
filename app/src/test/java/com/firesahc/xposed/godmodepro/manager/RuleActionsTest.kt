@@ -117,4 +117,73 @@ class RuleActionsTest {
         assertFalse(actions.reconcile(listOf(AppRules(another, pkg, null, listOf(sameId)))))
         assertNull(actions.quick)
     }
+
+    @Test fun mixedSelectionCanBeDisabledExportedAndEnabledAgainWithoutReselecting() {
+        val withPreview = Entry(first.rule(), true, true)
+        val alreadyOff = Entry(second.rule(), false)
+        val targets = listOf(withPreview, alreadyOff)
+        actions.start()
+        actions.toggle(targets)
+
+        actions.onEnabledChanged(targets, false)
+        val disabled = listOf(Entry(first.rule(), false, true), alreadyOff)
+        val refreshed = app.copy(entries = disabled + other)
+        assertTrue(actions.reconcile(listOf(refreshed)))
+        assertEquals(disabled.toSet(), actions.selected.values.toSet())
+        assertEquals(disabled, actions.exportSelection(refreshed))
+        assertTrue(actions.selecting)
+
+        actions.onEnabledChanged(actions.selected.values.toList(), true)
+        val enabled = listOf(withPreview, second)
+        assertTrue(actions.reconcile(listOf(app.copy(entries = enabled + other))))
+        assertEquals(enabled.toSet(), actions.selected.values.toSet())
+        assertTrue(actions.selecting)
+    }
+
+    @Test fun successfulChangeDoesNotAcceptExternalEditsOnReload() {
+        actions.start()
+        actions.toggle(app.entries)
+        actions.onEnabledChanged(app.entries, false)
+        val disabled = Entry(first.rule(), false)
+        val replaced = Entry(entry("changed", id = second.rule().id()).rule(), false)
+        val refreshed = app.copy(entries = listOf(disabled, replaced, other))
+        assertFalse(actions.reconcile(listOf(refreshed)))
+        assertEquals(listOf(disabled), actions.selected.values.toList())
+        assertTrue(actions.selecting)
+    }
+
+    @Test fun deletionRemovesOnlyCommittedTargetsAndAllowsAnotherSelectionAtZero() {
+        actions.start()
+        actions.toggle(listOf(first, second))
+        actions.onDeleted(listOf(first))
+        assertTrue(actions.reconcile(listOf(app.copy(entries = listOf(second, other)))))
+        assertEquals(listOf(second), actions.selected.values.toList())
+        actions.onDeleted(listOf(second))
+        assertTrue(actions.reconcile(listOf(app.copy(entries = listOf(other)))))
+        assertTrue(actions.selected.isEmpty())
+        assertTrue(actions.selecting)
+        actions.toggle(listOf(other))
+        assertEquals(listOf(other), actions.selected.values.toList())
+    }
+
+    @Test fun exportUsesCurrentPreviewPresenceAndAppOrderWithoutChangingSelection() {
+        val oldSecond = Entry(second.rule(), true, true)
+        actions.start()
+        actions.toggle(listOf(oldSecond, first))
+        val newFirst = Entry(first.rule(), true, true)
+        val refreshed = app.copy(entries = listOf(newFirst, other, second))
+        assertEquals(listOf(newFirst, second), actions.exportSelection(refreshed))
+        assertEquals(setOf(first, oldSecond), actions.selected.values.toSet())
+        assertTrue(actions.selecting)
+    }
+
+    @Test fun exportRejectsEntireSelectionIfAnyTargetIsMissingReplacedOrToggled() {
+        actions.start()
+        actions.toggle(listOf(first, second))
+        val replaced = entry("changed", id = second.rule().id())
+        val toggled = Entry(second.rule(), false)
+        assertNull(actions.exportSelection(app.copy(entries = listOf(first, other))))
+        assertNull(actions.exportSelection(app.copy(entries = listOf(first, replaced, other))))
+        assertNull(actions.exportSelection(app.copy(entries = listOf(first, toggled, other))))
+    }
 }
