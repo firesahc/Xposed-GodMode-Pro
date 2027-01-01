@@ -15,6 +15,9 @@ public final class PreviewAttachmentSmoke {
         Bundle reply = new Bundle();
         if (!"NO_IMAGE".equals(PreviewAttachment.store(context, reply, "", "")))
             throw new AssertionError("An absent preview is optional");
+        reply.putInt("previewWidth", 4);
+        if (!"FAILED".equals(PreviewAttachment.store(context, reply, "", "")))
+            throw new AssertionError("A partial transfer is not an absent preview");
         PreviewRegion region = new PreviewRegion(PreviewRegion.Kind.CONTEXT, .25f, 0, .75f, 1);
         Bitmap source = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
         source.eraseColor(0xff123456);
@@ -26,6 +29,10 @@ public final class PreviewAttachmentSmoke {
                 copy = PreviewPixels.read(reply);
                 if (copy == null || !region.equals(copy.region()))
                     throw new AssertionError("Region lost during transfer");
+                reply.putInt("previewWidth", 3);
+                if (!"FAILED".equals(PreviewAttachment.store(context, reply, "", "")))
+                    throw new AssertionError("Pixel size mismatch was not reported");
+                reply.putInt("previewWidth", 4);
                 reply.putFloatArray("previewBounds", new float[]{1, 0, 0, 1});
                 try {
                     CapturedPreview malformed = PreviewPixels.read(reply);

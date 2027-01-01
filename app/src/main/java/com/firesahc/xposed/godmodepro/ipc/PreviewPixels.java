@@ -74,12 +74,15 @@ public final class PreviewPixels {
         return reply.getParcelable(PIXELS);
     }
 
-    /** Borrows the reply. The caller recycles the independent bitmap and closes the reply separately. */
+    /** Null means no attachment. A partial or invalid payload is a transport error.
+     * The caller recycles the independent bitmap and closes the borrowed reply separately. */
     public static CapturedPreview read(Bundle reply) throws ErrnoException {
+        if (!reply.containsKey(PIXELS) && !reply.containsKey(WIDTH) && !reply.containsKey(HEIGHT)
+                && !reply.containsKey(KIND) && !reply.containsKey(BOUNDS)) return null;
         SharedMemory memory = handle(reply);
-        if (memory == null) return null;
         int w = reply.getInt(WIDTH), h = reply.getInt(HEIGHT);
-        if (!valid(w, h, memory.getSize())) return null;
+        if (memory == null || !valid(w, h, memory.getSize()))
+            throw new IllegalArgumentException("Invalid preview pixels");
         PreviewRegion placement = region(reply);
         Bitmap image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         try {
