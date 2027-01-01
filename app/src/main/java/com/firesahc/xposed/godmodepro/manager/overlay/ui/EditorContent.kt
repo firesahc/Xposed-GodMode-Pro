@@ -84,7 +84,7 @@ internal fun windowFeedback(context: Context, state: Bundle, mode: Recognition):
             else -> R.string.editor_window_pending
         }
         // A successful command and a failed subsequent observation are both relevant.
-        val committed = message.startsWith("规则已保存") || message.startsWith("已撤销")
+        val committed = state.getBoolean("commitConfirmed")
         return (if (committed) message + " · " else "") + context.getString(hint) to true
     }
     val feedback = when {

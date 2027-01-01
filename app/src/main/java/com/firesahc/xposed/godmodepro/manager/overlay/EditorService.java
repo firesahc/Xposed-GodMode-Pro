@@ -370,7 +370,8 @@ public final class EditorService extends Service implements EditorWindow.Events 
             }
             state = client.resumePick(id, manual, action);
         } else if ("select".equals(action)) state = client.select(id);
-        else state = client.command(action);
+        else state = client.command(action, message -> commands.received(session, message),
+                () -> !ending && commands.session() == session && access(this).current(generation));
         if (state == null || !state.containsKey("page"))
             throw new IllegalStateException("Unsupported editor protocol");
         return new Reply(id, state, null);
@@ -403,6 +404,7 @@ public final class EditorService extends Service implements EditorWindow.Events 
                 return;
             }
             if (reply == null) {
+                showReceipt();
                 commands.invalidate();
                 target = null;
                 manual = choosing = false;
@@ -433,16 +435,25 @@ public final class EditorService extends Service implements EditorWindow.Events 
                         Toast.makeText(this, R.string.op_target_lost, Toast.LENGTH_SHORT).show();
                     } else if (action.startsWith("op:")) window.operationReply(reply.state);
                     window.render(target, reply.state);
+                    commands.takeReceipt(); // The normal page carries the message.
                 }
             }
         }
+        // A queued barrier can suppress the normal page.
+        if (session == commands.session()) showReceipt();
         String next = commands.poll();
         if (next != null) dispatch(next);
+    }
+
+    private void showReceipt() {
+        String message = commands.takeReceipt();
+        if (message != null) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
     @Override public void finish(int reason) {
         if (ending) return;
         ending = true;
+        if (reason != 0) showReceipt();
         commands.invalidate();
         if (reason != 0) Toast.makeText(this, reason, Toast.LENGTH_SHORT).show();
         stopSelf();

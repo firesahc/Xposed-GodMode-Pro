@@ -101,4 +101,19 @@ public class EditorCommandsTest {
         assertNotEquals(first, commands.session());
         assertNull(commands.poll());
     }
+
+    @Test public void confirmationSurvivesBlockedResetButIsConsumedOncePerSession() {
+        long original = commands.session();
+        commands.received(original, "saved");
+        commands.offer("back");
+        assertTrue(commands.hasBarrier());
+        assertEquals("saved", commands.takeReceipt());
+        assertNull(commands.takeReceipt());
+        commands.received(original, "undo");
+        commands.invalidate();
+        assertNull(commands.takeReceipt());
+        commands.received(commands.session(), "new");
+        commands.received(original, "late");
+        assertEquals("new", commands.takeReceipt());
+    }
 }

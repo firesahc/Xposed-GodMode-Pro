@@ -18,6 +18,8 @@ import com.firesahc.xposed.godmodepro.storage.RuleManager;
 import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -110,25 +112,40 @@ public final class ControlClient implements AutoCloseable {
     }
 
     private Bundle send(String action) throws Exception {
+        return send(action, () -> false);
+    }
+
+    private Bundle send(String action, BooleanSupplier current) throws Exception {
         if (peer == null) throw new IllegalStateException("未选择目标");
-        Answer reply = new Answer();
-        peer.command(token, action, reply);
-        Bundle data = reply.await();
-        if (data.containsKey("error")) {
+        // The serial worker retains the original peer/token. Never retry a dispatched
+        // operation, a generic error or a lost reply. Only an explicit focus refusal is safe.
+        long until = android.os.SystemClock.elapsedRealtime() + 1000;
+        while (true) {
+            Answer reply = new Answer();
+            peer.command(token, action, reply);
+            Bundle data = reply.await();
+            if (!data.containsKey("error")) return data;
+            boolean waiting = "reset".equals(action) && following != null && data.getBoolean("resetAwaitingFocus");
             PreviewPixels.close(data);
-            throw new IllegalStateException("编辑授权已失效");
+            if (!waiting || !current.getAsBoolean() || android.os.SystemClock.elapsedRealtime() >= until)
+                throw new IllegalStateException("编辑授权已失效");
+            Thread.sleep(100);
+            if (!current.getAsBoolean()) throw new IllegalStateException("编辑会话已切换");
         }
-        return data;
     }
 
     public Bundle command(String action) throws Exception {
+        return command(action, message -> {}, () -> false);
+    }
+
+    public Bundle command(String action, Consumer<String> receipt, BooleanSupplier current) throws Exception {
         Bundle state;
         boolean withImage = supportsPreviews && ("save".equals(action) || "preview".equals(action))
                 && RuleManager.previewsEnabled(context);
         if ("save".equals(action) || "undo".equals(action)) {
             Bundle capture = "save".equals(action) ? send(withImage ? PreviewPixels.CAPTURE : "capture") : null;
             try {
-                state = commit(capture);
+                state = commit(capture, receipt, current);
             } finally {
                 PreviewPixels.close(capture);
             }
@@ -137,7 +154,8 @@ public final class ControlClient implements AutoCloseable {
         return state;
     }
 
-    private Bundle commit(Bundle capture) throws Exception {
+    private Bundle commit(Bundle capture, Consumer<String> receipt,
+                          BooleanSupplier current) throws Exception {
         String rule = null;
         Bundle state;
         if (capture != null) {
@@ -157,6 +175,7 @@ public final class ControlClient implements AutoCloseable {
             connect().change(token, request, rule, reply);
             result = reply.await();
         } catch (Exception failure) {
+            receipt.accept("操作结果未确认，请检查规则列表");
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, "UNCONFIRMED");
             if (rule != null) {
                 try { send("cancelPreview"); }
@@ -165,11 +184,14 @@ public final class ControlClient implements AutoCloseable {
             throw failure;
         }
         if (result.containsKey("error")) {
+            receipt.accept(result.getString("error"));
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, "ERROR");
             canUndo = result.getBoolean("canUndo", canUndo);
             state = send(rule == null ? "status" : "cancelPreview");
             state.putString("message", result.getString("error"));
         } else {
+            String committed = result.getString("message", rule == null ? "已撤销" : "规则已保存");
+            receipt.accept(committed);
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.INFO, "CONFIRMED");
             canUndo = result.getBoolean("canUndo");
             if (rule != null && supportsPreviews && RuleManager.previewsEnabled(context)) {
@@ -177,9 +199,9 @@ public final class ControlClient implements AutoCloseable {
                 edit.report(Code.PREVIEW_RESULT, "ATTACHED".equals(outcome) ? DiagnosticLevel.INFO
                         : DiagnosticLevel.WARN, outcome);
             }
-            state = send("reset");
+            state = send("reset", current);
+            state.putBoolean("commitConfirmed", true);
             String notice = state.getString("message", "");
-            String committed = result.getString("message", "");
             state.putString("message", notice.isEmpty() ? committed : committed + " · " + notice);
         }
         return state;

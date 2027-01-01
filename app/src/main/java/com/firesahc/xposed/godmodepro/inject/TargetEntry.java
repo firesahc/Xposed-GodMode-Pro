@@ -189,7 +189,11 @@ final class TargetEntry extends ITarget.Stub {
                         && (action == null || !action.startsWith("condition:") && !action.startsWith("scope:")
                         && !action.startsWith("evidenceCondition:")
                         && !action.startsWith("op:")
-                        && !action.equals("cancelPreview"))) throw new SecurityException();
+                        && !action.equals("cancelPreview"))) {
+                    // Only this pre-dispatch refusal proves that reset had no side effects.
+                    if ("reset".equals(action)) answer.putBoolean("resetAwaitingFocus", true);
+                    throw new SecurityException();
+                }
                 main.removeCallbacks(expire);
                 main.postDelayed(expire, 8000);
                 if (editor == null) editor = new TargetEditor(runtime);

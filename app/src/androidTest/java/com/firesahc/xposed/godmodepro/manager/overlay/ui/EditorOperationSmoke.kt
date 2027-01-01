@@ -179,6 +179,7 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
             putString("evidenceTextMode", "CONTAINS")
             putString("evidenceParent", "android.widget.LinearLayout")
             putString("evidencePath", "[0, 2]")
+            putBoolean("commitConfirmed", true)
             putString("message", "规则已保存")
         }
         val commands = mutableListOf<String>()

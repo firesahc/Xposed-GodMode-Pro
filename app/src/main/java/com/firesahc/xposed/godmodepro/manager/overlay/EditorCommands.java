@@ -28,6 +28,19 @@ final class EditorCommands {
 
     private final ArrayDeque<String> pending = new ArrayDeque<>();
     private volatile long session;
+    // One command is in flight. The worker records its receipt before optional image I/O
+    // and page reset. Only this hand-off and session invalidation cross threads.
+    private String receipt;
+
+    synchronized void received(long owner, String message) {
+        if (owner == session) receipt = message;
+    }
+
+    synchronized String takeReceipt() {
+        String message = receipt;
+        receipt = null;
+        return message;
+    }
 
     // A manual choice in split screen survives polls until release or loss of visibility.
     static String heartbeat(boolean choosing, boolean manual, boolean connected, boolean editing, boolean dragging) {
@@ -47,7 +60,8 @@ final class EditorCommands {
         return candidate("evidenceCondition", version, position) + ":" + options;
     }
 
-    void invalidate() {
+    synchronized void invalidate() {
+        receipt = null;
         session++;
         pending.clear();
     }
