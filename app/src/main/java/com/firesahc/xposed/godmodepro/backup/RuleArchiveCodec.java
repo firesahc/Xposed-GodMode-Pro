@@ -31,10 +31,15 @@ public final class RuleArchiveCodec {
     private static final int APP_BYTES = 256 * 1024;
     private static final String MANIFEST = "manifest.json";
     private static final String FORMAT = "godmode-pro-rules";
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
 
     public static final class Unsupported extends IOException {
         private Unsupported() { super("Unsupported archive format or schema"); }
+    }
+
+    public static final class InvalidPreview extends IOException {
+        public InvalidPreview() { super("Missing or invalid rule preview"); }
+        private InvalidPreview(Exception cause) { super("Cannot read rule preview", cause); }
     }
 
     private RuleArchiveCodec() {}
@@ -65,8 +70,7 @@ public final class RuleArchiveCodec {
                 checkPackage(seen, app.packageName());
                 count += app.rows().size();
                 check(!app.rows().isEmpty() && count <= MAX_RULES);
-                catalog.put(new JSONObject().put("packageName", app.packageName()).put("full", app.full())
-                        .put("ruleCount", app.rows().size()));
+                catalog.put(new JSONObject().put("packageName", app.packageName()));
                 List<String> encoded = new ArrayList<>();
                 JSONArray rows = new JSONArray();
                 for (Row row : app.rows()) {
@@ -74,7 +78,8 @@ public final class RuleArchiveCodec {
                     encoded.add(code);
                     JSONObject object = new JSONObject().put("rule", code).put("enabled", row.enabled());
                     Picture p = row.picture();
-                    if (archive.includesPreviews() && p != null) {
+                    if (p != null) {
+                        checkPreview(row.rule(), p);
                         PreviewRegion r = p.region();
                         object.put("preview", new JSONObject().put("kind", r.kind().name())
                                 .put("left", r.left()).put("top", r.top())
@@ -92,8 +97,7 @@ public final class RuleArchiveCodec {
                 remaining -= json(out, rules(i), new JSONObject().put("rows", rows), Math.min(APP_BYTES, remaining));
             }
             json(out, MANIFEST, new JSONObject().put("format", FORMAT).put("version", VERSION)
-                    .put("schema", RuleCodec.SCHEMA).put("includesPreviews", archive.includesPreviews())
-                    .put("apps", catalog), Math.min(MANIFEST_BYTES, remaining));
+                    .put("schema", RuleCodec.SCHEMA).put("apps", catalog), Math.min(MANIFEST_BYTES, remaining));
         } catch (JSONException | IllegalArgumentException e) {
             throw new IOException("Invalid rule export", e);
         }
@@ -118,9 +122,11 @@ public final class RuleArchiveCodec {
             Set<String> names = entries(file);
             check(names.remove(MANIFEST));
             JSONObject manifest = json(file, MANIFEST);
-            if (!FORMAT.equals(manifest.opt("format")) || !Integer.valueOf(VERSION).equals(manifest.opt("version"))
+            boolean legacy = Integer.valueOf(1).equals(manifest.opt("version"));
+            if (!FORMAT.equals(manifest.opt("format")) || (!legacy && !Integer.valueOf(VERSION).equals(manifest.opt("version")))
                     || !Integer.valueOf(RuleCodec.SCHEMA).equals(manifest.opt("schema"))) throw new Unsupported();
-            boolean previews = (Boolean) manifest.get("includesPreviews");
+            if (!legacy) check(!manifest.has("includesPreviews"));
+            boolean previews = !legacy || (Boolean) manifest.get("includesPreviews");
             JSONArray catalog = manifest.getJSONArray("apps");
             check(catalog.length() > 0 && catalog.length() <= MAX_APPS);
             Set<String> seen = new HashSet<>();
@@ -131,15 +137,22 @@ public final class RuleArchiveCodec {
                 JSONObject descriptor = catalog.getJSONObject(i);
                 String pkg = (String) descriptor.get("packageName");
                 checkPackage(seen, pkg);
-                boolean full = (Boolean) descriptor.get("full");
-                int expected = (Integer) descriptor.get("ruleCount");
-                check(expected > 0 && expected <= MAX_RULES - count);
-                count += expected;
+                int expected = 0;
+                if (legacy) {
+                    check(descriptor.get("full") instanceof Boolean);
+                    expected = (Integer) descriptor.get("ruleCount");
+                    check(expected > 0 && expected <= MAX_RULES - count);
+                    count += expected;
+                } else check(!descriptor.has("full") && !descriptor.has("ruleCount"));
                 check(names.remove(rules(i)));
                 String prefix = pictures(i);
                 try {
                     JSONArray rows = json(file, rules(i)).getJSONArray("rows");
-                    check(rows.length() == expected);
+                    if (legacy) check(rows.length() == expected);
+                    else {
+                        check(rows.length() > 0 && rows.length() <= MAX_RULES - count);
+                        count += rows.length();
+                    }
                     List<String> encoded = new ArrayList<>();
                     for (int j = 0; j < rows.length(); j++) {
                         JSONObject row = rows.getJSONObject(j);
@@ -153,22 +166,20 @@ public final class RuleArchiveCodec {
                         Rule rule = decoded.get(j);
                         Picture picture = null;
                         if (row.has("preview")) {
-                            check(previews);
                             String name = prefix + rule.id() + ".webp";
-                            names.remove(name);
-                            picture = picture(file, name, row, freshDir);
-                            if (picture == null) warnings.add("INVALID_PREVIEW:" + pkg);
+                            if (!previews || !names.remove(name)) throw new InvalidPreview();
+                            picture = picture(file, name, row, freshDir, rule);
                         }
                         result.add(new Row(rule, (Boolean) row.get("enabled"), picture));
                     }
-                    apps.add(new App(pkg, full, result));
+                    apps.add(new App(pkg, result));
                 } catch (JSONException | ClassCastException | IllegalArgumentException invalid) {
                     warnings.add("INVALID_APP:" + pkg);
                     if (previews) names.removeIf(name -> name.startsWith(prefix));
                 }
             }
             check(names.isEmpty() && !apps.isEmpty());
-            return new RuleArchive(apps, previews, warnings);
+            return new RuleArchive(apps, warnings, legacy);
         } catch (JSONException | IllegalArgumentException | ClassCastException invalid) {
             throw new IOException("Invalid rule archive", invalid);
         }
@@ -196,18 +207,34 @@ public final class RuleArchiveCodec {
         return names;
     }
 
-    private static Picture picture(ZipFile file, String name, JSONObject row, File dir) throws IOException {
+    private static Picture picture(ZipFile file, String name, JSONObject row, File dir, Rule rule) throws IOException {
         ZipEntry entry = file.getEntry(name);
-        if (entry == null || entry.getSize() == 0) return null;
+        if (entry == null || entry.getSize() == 0) throw new InvalidPreview();
         try {
             JSONObject p = row.getJSONObject("preview");
             PreviewRegion region = new PreviewRegion(PreviewRegion.Kind.valueOf((String) p.get("kind")),
                     number(p, "left"), number(p, "top"), number(p, "right"), number(p, "bottom"));
             File target = File.createTempFile("preview-", ".webp", dir);
             try (var out = new FileOutputStream(target)) { extract(file, entry, out); }
-            return new Picture(target, region);
+            Picture result = new Picture(target, region);
+            checkPreview(rule, result);
+            return result;
         } catch (JSONException | ClassCastException | IllegalArgumentException | ZipException invalid) {
-            return null;
+            throw new InvalidPreview(invalid);
+        }
+    }
+
+    // Pixel decoding is performed by the manager. Reject mismatched or truncated containers here.
+    private static void checkPreview(Rule rule, Picture picture) throws IOException {
+        var region = picture.region();
+        if (region == null || (region.kind() != PreviewRegion.Kind.TARGET
+                && (region.kind() == PreviewRegion.Kind.WINDOW) != rule.closesWindow())) throw new InvalidPreview();
+        File file = picture.file();
+        if (file == null || !file.isFile() || file.length() <= 12 || file.length() > MAX_PREVIEW_BYTES)
+            throw new InvalidPreview();
+        try (var input = new DataInputStream(new BufferedInputStream(new FileInputStream(file)))) {
+            if (input.readInt() != 0x52494646 || Integer.reverseBytes(input.readInt()) != file.length() - 8
+                    || input.readInt() != 0x57454250) throw new InvalidPreview();
         }
     }
 

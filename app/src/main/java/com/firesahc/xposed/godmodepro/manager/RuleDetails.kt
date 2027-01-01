@@ -8,7 +8,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -26,7 +25,6 @@ import com.firesahc.xposed.godmodepro.storage.RuleManager.Entry
 @Composable
 internal fun RuleDetails(appLabel: String, entry: Entry, model: ManagerModel) {
     val rule = entry.rule()
-    var confirm by rememberSaveable(rule.id()) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
         Row(Modifier.detailPanel(rulePanelColor()), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -36,18 +34,12 @@ internal fun RuleDetails(appLabel: String, entry: Entry, model: ManagerModel) {
                 Summary(ruleActionSummary(rule))
             }
             val label = stringResource(R.string.rule_enabled)
-            Switch(entry.enabled(), { model.change(entry, it) },
+            Switch(entry.enabled(), { model.setEnabled(listOf(entry), it) },
                 modifier = Modifier.semantics { contentDescription = label }, enabled = !model.saving)
         }
         RuleScreenshot(entry)
         RuleDefinition(rule)
-        TextButton(onClick = { confirm = true }, enabled = !model.saving,
-            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colors.error),
-            modifier = Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.delete_rule))
-        }
     }
-    if (confirm) DeleteRuleDialog(entry, model) { confirm = false }
 }
 
 @Composable

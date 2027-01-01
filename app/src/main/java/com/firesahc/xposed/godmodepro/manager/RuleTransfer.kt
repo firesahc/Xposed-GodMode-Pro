@@ -32,20 +32,14 @@ internal class RuleTransfer(
     var replace: Boolean
         get() = replaceState
         set(value) { replaceState = value; replan() }
-    private var adoptState by mutableStateOf<Set<String>>(emptySet())
-    var adopt: Set<String>
-        get() = adoptState
-        set(value) { adoptState = value; replan() }
-    var pictures by mutableStateOf(true)
     var busy by mutableStateOf(false)
         private set
     var committing by mutableStateOf(false)
         private set
     var message by mutableStateOf<String?>(null)
         private set
-    var choosingImport = false
-    var choosingExport = false
-    private var partial = false
+    var choosingImport by mutableStateOf(false)
+    var choosingExport by mutableStateOf(false)
     private var job: Job? = null
     private var planning: Job? = null
     private var workspace: RuleTransferFiles? = null
@@ -57,10 +51,9 @@ internal class RuleTransfer(
         val source = local
         val keys = selected
         val mode = replace
-        val overrides = adopt
         planning = scope.launch {
             plan = withContext(Dispatchers.Default) {
-                RuleImportPlanner.plan(source, input, keys, mode, overrides)
+                RuleImportPlanner.plan(source, input, keys, mode)
             }
         }
     }
@@ -82,18 +75,15 @@ internal class RuleTransfer(
         local = emptyList()
         exportEntries = emptyList()
         selectedState = emptySet()
-        adoptState = emptySet()
         replaceState = false
-        pictures = true
         busy = false
         message = null
     }
 
-    fun beginExport(entries: List<RuleManager.Entry>, partial: Boolean = false) {
+    fun beginExport(entries: List<RuleManager.Entry>) {
         if (busy) return
         reset()
-        this.partial = partial
-        exportEntries = entries
+        exportEntries = entries.toList()
         selected = entries.mapTo(mutableSetOf()) { it.transferKey() }
     }
 
@@ -119,7 +109,8 @@ internal class RuleTransfer(
             } catch (failure: Exception) {
                 ensureActive()
                 message = when (failure) {
-                    is RuleArchiveCodec.Unsupported -> "不支持此备份格式或规则版本。请选择 GodMode Pro 的 V1 归档和第七版规则。"
+                    is RuleArchiveCodec.Unsupported -> "不支持此文件格式或规则版本。请选择 GodMode Pro V1 或 V2 归档和第七版规则。"
+                    is RuleArchiveCodec.InvalidPreview -> "规则预览图缺失或损坏，本次未导入。"
                     is SecurityException -> "无法访问文件，请通过系统文件选择器重新选择。"
                     else -> "无法读取规则。请检查文件是否完整、大小是否超限及本地存储是否可用。"
                 }
@@ -130,36 +121,40 @@ internal class RuleTransfer(
         }
     }
 
-    fun export(uri: Uri?) {
+    fun export(uri: Uri?, onSuccess: () -> Unit = {}) {
         if (uri == null || busy || selected.isEmpty()) return
         val entries = exportEntries
         val keys = selected
-        val limited = partial
-        val includeImages = pictures
+        committing = true
         busy = true
         job = scope.launch {
             try {
                 message = withContext(Dispatchers.IO) {
                     val files = RuleTransferFiles(context)
-                    try { files.write(uri, store, entries, keys, limited, includeImages) }
+                    try { files.write(uri, store, entries, keys) }
                     finally { files.close() }
                 }
                 exportEntries = emptyList()
             } catch (failure: Exception) {
-                val removed = withContext(NonCancellable + Dispatchers.IO) {
-                    RuleTransferFiles.removeOutput(context, uri)
-                }
                 ensureActive()
-                message = (if (failure is RuleImportPlanner.Stale) "规则已变更，请返回重新选择。"
-                    else "导出失败，请检查文件大小和存储空间。") +
-                    if (removed) "" else "\n保存位置可能残留不完整文件。"
-            } finally { if (isActive) busy = false }
+                message = when (failure) {
+                    is RuleImportPlanner.Stale -> "规则已变更，请重新选择。"
+                    is RuleArchiveCodec.InvalidPreview -> "规则预览图缺失或损坏，本次未导出。"
+                    is RuleTransferFiles.OutputFailure -> "写入失败，目标文件可能不完整，请检查保存位置。"
+                    else -> "导出失败，请检查文件大小和存储空间。"
+                }
+                return@launch
+            } finally {
+                committing = false
+                busy = false
+            }
+            onSuccess()
         }
     }
 
     fun commit() {
         val confirmed = plan ?: return
-        if (busy || confirmed.errors().isNotEmpty()) return
+        if (busy || confirmed.changes() == 0 || confirmed.errors().isNotEmpty()) return
         busy = true
         committing = true
         job = scope.launch {
@@ -171,14 +166,12 @@ internal class RuleTransfer(
                     RuleManager.Delivery.PARTIAL -> "部分应用等待刷新。"
                     RuleManager.Delivery.PENDING -> "已保存到本地，等待连接模块后刷新。"
                 }
-                val counts = confirmed.items().filter { it.applied() }.groupingBy { it.kind() }.eachCount()
+                val added = confirmed.items().count { it.kind() == RuleImportPlanner.Kind.ADD }
                 val skipped = confirmed.items().count { !it.applied() }
                 message = buildString {
-                    append("已处理 ${confirmed.batches().size} 个应用，规则变更 ${confirmed.changes()} 项。")
-                    append("\n新增 ${counts[RuleImportPlanner.Kind.ADD] ?: 0} 条")
-                    append("，替换 ${counts[RuleImportPlanner.Kind.CONFLICT] ?: 0} 条")
-                    append("，更新开关 ${counts[RuleImportPlanner.Kind.STATE] ?: 0} 条")
-                    append("，删除 ${counts[RuleImportPlanner.Kind.DELETE] ?: 0} 条。")
+                    append("已处理 ${confirmed.batches().size} 个应用，共导入 ${confirmed.changes()} 条规则。")
+                    append("\n新增 ${added} 条")
+                    append("，覆盖 ${confirmed.changes() - added} 条。")
                     append("\n保留 $skipped 条，恢复 $written 张预览图。\n$result")
                 }
                 archive = null
@@ -186,7 +179,6 @@ internal class RuleTransfer(
                 local = emptyList()
             } catch (_: RuleImportPlanner.Stale) {
                 replaceState = false
-                adoptState = emptySet()
                 plan = null
                 message = try {
                     local = withContext(Dispatchers.IO) { store.list() }

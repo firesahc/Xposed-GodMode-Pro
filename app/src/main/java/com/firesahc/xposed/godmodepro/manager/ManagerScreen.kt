@@ -47,9 +47,12 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
     var id by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     var detailOrigin by rememberSaveable { mutableStateOf(Page.HOME) }
-    var transferOrigin by rememberSaveable { mutableStateOf(Page.SETTINGS) }
+    val actions = model.actions
     val transfer = model.transfer
     val transferring = page == Page.IMPORT || page == Page.EXPORT
+    val selecting = page == Page.RULES && actions.selecting
+    val exporting = !transferring && (transfer.busy || transfer.choosingExport)
+    val locked = exporting || transfer.choosingExport || transfer.choosingImport || (selecting && model.saving)
     val albumScrolls = rememberSaveableStateHolder()
     val homeScroll = rememberLazyListState()
     val settingsScroll = rememberScrollState()
@@ -58,9 +61,11 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
     val entry = app?.entries?.find { it.rule().id() == id }
     fun back() {
         when {
+            locked -> return
+            selecting -> actions.finish()
             transferring -> if (!transfer.committing) {
                 transfer.reset()
-                page = transferOrigin
+                page = Page.SETTINGS
             }
             page == Page.DETAILS -> page = detailOrigin
             page == Page.LOGS || page == Page.ABOUT -> page = Page.SETTINGS
@@ -70,12 +75,18 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
     }
     val picker = documentPicker(ActivityResultContracts.OpenDocument(), transfer::choosingImport) { uri ->
         if (page == Page.SETTINGS && !transfer.busy) {
-            transferOrigin = page
             transfer.open(uri)
             page = Page.IMPORT
         }
     }
-    fun export(entries: List<Entry>, partial: Boolean = false) {
+    val create = documentPicker(ActivityResultContracts.CreateDocument("application/zip"),
+        transfer::choosingExport, cancelled = { if (!transferring) transfer.reset() }) { uri ->
+        if (transfer.exportEntries.isNotEmpty() && !transfer.busy) {
+            if (page == Page.EXPORT) transfer.export(uri) else transfer.export(uri, actions::finish)
+        }
+    }
+    fun export(entries: List<Entry>) {
+        if (transfer.choosingExport || transfer.choosingImport || transfer.busy) return
         if (entries.isEmpty() || model.failed || model.saving || model.apps == null) {
             val message = when {
                 model.failed -> R.string.rule_read_error
@@ -86,21 +97,28 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
             if (model.failed) model.reload()
             return
         }
-        transferOrigin = page
-        transfer.beginExport(entries, partial)
-        page = Page.EXPORT
+        transfer.beginExport(entries)
+        if (page == Page.SETTINGS) page = Page.EXPORT
+        else create(exportFileName(entries.first().rule().packageName()))
     }
-    BackHandler(page != Page.HOME || query != null) { back() }
-    LaunchedEffect(page, app, entry, model.apps) {
-        if (model.apps != null && !model.failed) {
+    BackHandler(page != Page.HOME || query != null || locked) { back() }
+    LaunchedEffect(page, model.apps, model.failed, model.saving, exporting) {
+        val apps = model.apps
+        if (apps != null && !model.failed && !model.saving && !exporting) {
+            if (!actions.reconcile(apps)) {
+                Toast.makeText(activity, R.string.rule_selection_changed, Toast.LENGTH_LONG).show()
+            }
             if (page == Page.DETAILS && entry == null) page = detailOrigin
-            if (page == Page.RULES && app == null) page = Page.HOME
+            if (page == Page.RULES && app == null) {
+                actions.finish()
+                page = Page.HOME
+            }
         }
     }
     LaunchedEffect(model.notice) {
-        if (model.notice != 0) {
-            Toast.makeText(activity, model.notice, Toast.LENGTH_LONG).show()
-            model.notice = 0
+        model.notice?.let { notice ->
+            Toast.makeText(activity, notice, Toast.LENGTH_LONG).show()
+            model.notice = null
         }
     }
     Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -125,14 +143,20 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                             Modifier.size(26.dp), tint = MaterialTheme.colors.primary)
                         Spacer(Modifier.width(14.dp))
                     }
-                    Text(if (page == Page.RULES && app != null) app.label else stringResource(page.title),
+                    Text(when {
+                        selecting && app != null -> stringResource(R.string.transfer_app_count,
+                            actions.selected.size, app.entries.size)
+                        page == Page.RULES && app != null -> app.label
+                        else -> stringResource(page.title)
+                    },
                         fontWeight = if (home) FontWeight.Medium else FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             },
             navigationIcon = if (home && !search) null else ({
-                IconButton(onClick = ::back, enabled = !transferring || !transfer.committing) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                IconButton(onClick = ::back, enabled = !locked && (!transferring || !transfer.committing)) {
+                    if (selecting) Icon(Icons.Default.Close, stringResource(R.string.cancel))
+                    else Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                 }
             }),
             actions = {
@@ -145,26 +169,19 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                     }
                 } else if (!model.failed && app != null &&
                     (page == Page.RULES || (page == Page.DETAILS && entry != null))) {
-                    var menu by remember(page) { mutableStateOf(false) }
-                    Box {
-                        IconButton(onClick = { menu = true }, enabled = !model.saving) {
-                            Icon(Icons.Default.MoreVert, stringResource(R.string.transfer_export))
+                    if (selecting) {
+                        TextButton(enabled = !locked, onClick = { actions.toggle(app.entries) }) {
+                            Text(stringResource(if (actions.selected.size == app.entries.size)
+                                R.string.rule_clear_selection else R.string.transfer_all))
                         }
-                        DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                            if (page == Page.DETAILS && entry != null) {
-                                DropdownMenuItem(onClick = { menu = false; export(listOf(entry), true) }) {
-                                    Text(stringResource(R.string.transfer_export))
-                                }
-                            } else {
-                                DropdownMenuItem(onClick = { menu = false; export(app.entries) }) {
-                                    Text(stringResource(R.string.transfer_export_app))
-                                }
-                                DropdownMenuItem(onClick = {
-                                    menu = false
-                                    export(app.entries, true)
-                                    transfer.selected = emptySet()
-                                }) { Text(stringResource(R.string.transfer_choose)) }
-                            }
+                    }
+                    var menu by remember(page, app, selecting) { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { menu = true }, enabled = !model.saving && !locked) {
+                            Icon(Icons.Default.MoreVert, stringResource(R.string.rule_actions))
+                        }
+                        if (menu) RuleMenu(app, entry.takeIf { page == Page.DETAILS }, model, ::export) {
+                            menu = false
                         }
                     }
                 }
@@ -179,11 +196,11 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
         when (page) {
             Page.SETTINGS -> SettingsContent(activity, activity.shortcut, activity.overlay, activity.notificationsAllowed,
                 scroll = settingsScroll,
-                about = { page = Page.ABOUT },
-                logs = { page = Page.LOGS },
-                importRules = { picker(arrayOf("*/*")) },
+                about = { if (!transfer.choosingImport) page = Page.ABOUT },
+                logs = { if (!transfer.choosingImport) page = Page.LOGS },
+                importRules = { if (!transfer.busy && !transfer.choosingExport) picker(arrayOf("*/*")) },
                 exportRules = { export(model.apps.orEmpty().flatMap { it.entries }) })
-            Page.IMPORT, Page.EXPORT -> RuleTransferScreen(model, page == Page.IMPORT, ::back)
+            Page.IMPORT, Page.EXPORT -> RuleTransferScreen(model, page == Page.IMPORT, ::back, create)
             Page.LOGS -> DiagnosticsScreen(model.apps.orEmpty())
             Page.GUIDE -> GuideContent()
             Page.ABOUT -> AboutContent()
@@ -240,6 +257,24 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
             Page.DETAILS -> if (!model.failed && entry != null) RuleDetails(app.label, entry, model)
         }
     }
+    actions.quick?.let { RuleActionDialog(it, model, ::export) }
+    actions.deletion?.let { DeleteRuleDialog(it, model) }
+    if (exporting) {
+        AlertDialog(onDismissRequest = {}, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.transfer_exporting))
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        }, confirmButton = {})
+    } else if (!transferring) {
+        transfer.message?.let { message ->
+            AlertDialog(onDismissRequest = transfer::reset, text = {
+                Text(message, Modifier.verticalScroll(rememberScrollState()))
+            }, confirmButton = {
+                TextButton(onClick = transfer::reset) { Text(stringResource(android.R.string.ok)) }
+            })
+        }
+    }
 }
 
 @Composable
@@ -251,17 +286,3 @@ internal fun windowKind(window: Rule.WindowSelector) = stringResource(when (wind
     Rule.Kind.POPUP -> R.string.popup_kind
     else -> R.string.page_kind
 })
-
-@Composable
-internal fun DeleteRuleDialog(entry: Entry, model: ManagerModel, dismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = dismiss,
-        text = { Text(stringResource(R.string.delete_prompt, entry.rule().label())) },
-        confirmButton = {
-            TextButton(enabled = !model.saving && !model.failed,
-                onClick = { dismiss(); model.change(entry, null) }) {
-                Text(stringResource(R.string.delete_rule), color = MaterialTheme.colors.error)
-            }
-        }, dismissButton = {
-            TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) }
-        })
-}

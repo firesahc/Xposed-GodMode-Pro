@@ -166,10 +166,9 @@ public class RuleStorageServiceTest {
         var after = RuleManager.Entry.read(APP, encode(rule), Map.of(), Set.of(rule.id()));
         assertFalse(before.hasPreview());
         assertTrue(after.hasPreview());
-        before.verify(rules, Map.of());
-        after.verify(rules, Map.of());
-        new Request(APP, uuid(), null, rule.id()).apply(rules, null);
-        assertThrows(IllegalStateException.class, () -> after.verify(rules, Map.of()));
+        before.verify(rule, Map.of());
+        after.verify(rule, Map.of());
+        assertThrows(IllegalStateException.class, () -> after.verify(null, Map.of()));
     }
 
     @Test public void staleManagerActionsCannotRestoreOrOverwriteRules() {
@@ -177,9 +176,9 @@ public class RuleStorageServiceTest {
         var entry = new RuleManager.Entry(rule, true);
         add(rule).apply(rules, null);
         add(dialog("B")).apply(rules, null);
-        entry.verify(rules, Map.of());
-        assertThrows(IllegalStateException.class, () -> entry.verify(rules, Map.of(rule.id(), false)));
-        rules.remove(encode(rule));
-        assertThrows(IllegalStateException.class, () -> entry.verify(rules, Map.of()));
+        entry.verify(rule, Map.of());
+        assertThrows(IllegalStateException.class, () -> entry.verify(rule, Map.of(rule.id(), false)));
+        assertThrows(IllegalStateException.class, () -> entry.verify(dialog("B"), Map.of()));
+        assertThrows(IllegalStateException.class, () -> entry.verify(null, Map.of()));
     }
 }

@@ -9,6 +9,7 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.firesahc.xposed.godmodepro.R
+import com.firesahc.xposed.godmodepro.backup.RuleImportPlanner
 import com.firesahc.xposed.godmodepro.rule.Rule
 import com.firesahc.xposed.godmodepro.storage.RuleManager
 import com.firesahc.xposed.godmodepro.storage.RuleManager.Entry
@@ -28,6 +29,7 @@ internal class WindowGroup(val window: Rule.WindowSelector, val entries: List<En
 }
 
 class ManagerModel(app: Application) : AndroidViewModel(app) {
+    internal val actions = RuleActions()
     private val store = RuleManager(app)
     private val access = Mutex()
     internal val transfer = RuleTransfer(app, viewModelScope, store) { plan ->
@@ -56,7 +58,7 @@ class ManagerModel(app: Application) : AndroidViewModel(app) {
         private set
     var saving by mutableStateOf(false)
         private set
-    var notice by mutableIntStateOf(0)
+    var notice by mutableStateOf<String?>(null)
 
     private fun group(pkg: String, entries: List<Entry>): AppRules {
         return try {
@@ -92,23 +94,42 @@ class ManagerModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // null removes a rule only after confirmation from the album or details.
-    fun change(entry: Entry, enabled: Boolean?) {
-        if (saving || failed) return
+    fun setEnabled(entries: List<Entry>, enabled: Boolean, onSuccess: () -> Unit = {}) =
+        change(entries, if (enabled) R.string.rules_enabled else R.string.rules_disabled, onSuccess) {
+            store.setEnabled(entries, enabled)
+        }
+
+    fun deleteRules(entries: List<Entry>, all: Boolean, onSuccess: () -> Unit = {}) =
+        change(entries, R.string.rules_deleted, onSuccess) { store.deleteRules(entries, all) }
+
+    private fun change(entries: List<Entry>, result: Int, onSuccess: () -> Unit, write: () -> Int) {
+        if (entries.isEmpty() || saving || failed || transfer.busy || transfer.choosingExport) return
         saving = true
         viewModelScope.launch {
             try {
                 access.withLock {
-                    try {
-                        val synced = withContext(Dispatchers.IO) {
-                            if (enabled == null) store.delete(entry) else store.setEnabled(entry, enabled)
+                    withContext(NonCancellable) {
+                        val app = getApplication<Application>()
+                        val changed = try {
+                            withContext(Dispatchers.IO) { write() }
+                        } catch (failure: RuntimeException) {
+                            notice = app.getString(if (failure is RuleImportPlanner.Stale)
+                                R.string.rule_selection_changed else R.string.rule_write_error)
+                            read()
+                            return@withContext
                         }
-                        notice = if (synced) R.string.rule_saved else R.string.rule_offline
-                    } catch (_: RuntimeException) {
-                        currentCoroutineContext().ensureActive()
-                        notice = R.string.rule_write_error
+                        if (result == R.string.rules_deleted) invalidateRulePreviews()
+                        read()
+                        onSuccess()
+                        val delivery = withContext(Dispatchers.IO) { store.deliverPending() }
+                        notice = when {
+                            failed -> app.getString(R.string.rules_reload_failed)
+                            delivery == RuleManager.Delivery.PENDING || delivery == RuleManager.Delivery.PARTIAL ->
+                                app.getString(R.string.rule_offline)
+                            result == R.string.rules_deleted || entries.size > 1 -> app.getString(result, changed)
+                            else -> null
+                        }
                     }
-                    read()
                 }
             } finally { saving = false }
         }

@@ -3,6 +3,8 @@ package com.firesahc.xposed.godmodepro.manager
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
@@ -18,7 +20,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.firesahc.xposed.godmodepro.R
@@ -31,7 +35,7 @@ internal fun RuleList(app: AppRules, model: ManagerModel, state: LazyListState, 
     LazyColumn(state = state, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 20.dp)) {
         app.windows.forEachIndexed { groupIndex, group ->
             item {
-                WindowHeader(group, hints[group.window], groupIndex == 0)
+                WindowHeader(group, hints[group.window], groupIndex == 0, model)
             }
             itemsIndexed(group.entries, key = { _, entry -> entry.rule().id() }) { index, entry ->
                 val top = if (index == 0) 12.dp else 0.dp
@@ -39,7 +43,9 @@ internal fun RuleList(app: AppRules, model: ManagerModel, state: LazyListState, 
                 Column(Modifier.clip(RoundedCornerShape(top, top, bottom, bottom)).background(rulePanelColor())) {
                     if (index > 0) Divider(Modifier.padding(start = 72.dp, end = 12.dp),
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.09f))
-                    RuleRow(entry, model, onOpenRule)
+                    RuleRow(entry, model, onOpenRule) {
+                        if (!model.saving) model.actions.quick = QuickRule(app.label, entry, showToggle = false)
+                    }
                 }
             }
         }
@@ -47,18 +53,30 @@ internal fun RuleList(app: AppRules, model: ManagerModel, state: LazyListState, 
 }
 
 @Composable
-private fun WindowHeader(group: WindowGroup, hint: String?, first: Boolean) {
+private fun WindowHeader(group: WindowGroup, hint: String?, first: Boolean, model: ManagerModel) {
     val window = group.window
     val secondary = MaterialTheme.colors.onSurface.copy(alpha = 0.68f)
-    Column(Modifier.padding(horizontal = 4.dp).padding(top = if (first) 12.dp else 20.dp, bottom = 8.dp)
+    val actions = model.actions
+    val count = if (actions.selecting) group.entries.count { it.transferKey() in actions.selected } else 0
+    val checked = when (count) {
+        0 -> ToggleableState.Off
+        group.entries.size -> ToggleableState.On
+        else -> ToggleableState.Indeterminate
+    }
+    val target = if (actions.selecting) Modifier.triStateToggleable(checked, enabled = !model.saving,
+        role = Role.Checkbox) { actions.toggle(group.entries) }.heightIn(min = 48.dp) else Modifier
+    Column(target.padding(horizontal = 4.dp).padding(top = if (first) 12.dp else 20.dp, bottom = 8.dp)
         .semantics { heading() }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.rule_window_heading, windowKind(window), window.shortHost()),
                 Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.subtitle2,
                 color = MaterialTheme.colors.primary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(stringResource(R.string.rule_enabled_count, group.enabledCount, group.entries.size),
+            Text(if (actions.selecting) stringResource(R.string.transfer_app_count, count, group.entries.size)
+                else stringResource(R.string.rule_enabled_count, group.enabledCount, group.entries.size),
                 style = MaterialTheme.typography.caption, color = secondary)
+            if (actions.selecting) TriStateCheckbox(checked, onClick = null, enabled = !model.saving,
+                modifier = Modifier.padding(horizontal = 12.dp))
         }
         if (hint != null) Text(hint, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.caption,
             color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -81,12 +99,20 @@ internal fun ruleIcon(rule: Rule) = when {
     else -> Icons.Default.Info
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RuleRow(entry: Entry, model: ManagerModel, onOpenRule: (String) -> Unit) {
+private fun RuleRow(entry: Entry, model: ManagerModel, onOpenRule: (String) -> Unit, more: () -> Unit) {
     val rule = entry.rule()
     val title = ruleTitle(rule)
     val tint = MaterialTheme.colors.onSurface
-    Row(Modifier.fillMaxWidth().clickable { onOpenRule(rule.id()) }.heightIn(min = 72.dp)
+    val actions = model.actions
+    val checked = actions.selecting && entry.transferKey() in actions.selected
+    val background = if (checked) Modifier.background(MaterialTheme.colors.primary.copy(alpha = .08f)) else Modifier
+    val target = if (actions.selecting) background.toggleable(checked, enabled = !model.saving,
+        role = Role.Checkbox) { actions.toggle(listOf(entry)) }
+    else Modifier.combinedClickable(onClick = { onOpenRule(rule.id()) },
+        onLongClickLabel = stringResource(R.string.rule_actions), onLongClick = more)
+    Row(Modifier.fillMaxWidth().then(target).heightIn(min = 72.dp)
         .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         RuleThumbnail(rule, rememberRuleThumbnail(entry))
@@ -95,8 +121,13 @@ private fun RuleRow(entry: Entry, model: ManagerModel, onOpenRule: (String) -> U
             Text(ruleActionSummary(rule), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.body2,
                 color = tint.copy(alpha = 0.68f), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        val label = stringResource(R.string.rule_enabled)
-        Switch(entry.enabled(), { model.change(entry, it) },
-            modifier = Modifier.semantics { contentDescription = "$label · $title" }, enabled = !model.saving)
+        if (actions.selecting) {
+            Checkbox(checked, onCheckedChange = null, enabled = !model.saving,
+                modifier = Modifier.padding(horizontal = 8.dp))
+        } else {
+            val label = stringResource(R.string.rule_enabled)
+            Switch(entry.enabled(), { model.setEnabled(listOf(entry), it) },
+                modifier = Modifier.semantics { contentDescription = "$label · $title" }, enabled = !model.saving)
+        }
     }
 }

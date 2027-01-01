@@ -8,8 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -45,7 +44,6 @@ internal fun AppRuleAlbum(
     onOpenApp: () -> Unit,
     onOpenRule: (String) -> Unit
 ) {
-    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     val enabled = group.entries.count { it.enabled() }
     val total = group.entries.size
     val secondary = MaterialTheme.colors.onSurface.copy(alpha = 0.65f)
@@ -73,13 +71,10 @@ internal fun AppRuleAlbum(
             items(group.entries, key = { it.rule().id() }) { entry ->
                 AlbumCard(entry,
                     onClick = { onOpenRule(entry.rule().id()) },
-                    onLongClick = { if (!model.saving) deleting = entry.rule().id() })
+                    onLongClick = {
+                        if (!model.saving) model.actions.quick = QuickRule(group.label, entry, showToggle = true)
+                    })
             }
-        }
-    }
-    deleting?.let { id ->
-        group.entries.find { it.rule().id() == id }?.let { entry ->
-            DeleteRuleDialog(entry, model) { deleting = null }
         }
     }
 }
@@ -97,7 +92,7 @@ private fun AlbumCard(entry: Entry, onClick: () -> Unit, onLongClick: () -> Unit
     Box(Modifier.size(width, 64.dp).clip(shape)
         .background(tint.copy(alpha = 0.045f))
         .border(1.dp, tint.copy(alpha = 0.10f), shape)
-        .combinedClickable(onClick = onClick, onLongClickLabel = stringResource(R.string.delete_rule),
+        .combinedClickable(onClick = onClick, onLongClickLabel = stringResource(R.string.rule_actions),
             onLongClick = onLongClick)
         .semantics { if (!entry.enabled()) stateDescription = disabled }) {
         val content = Modifier.fillMaxSize().alpha(if (entry.enabled()) 1f else 0.5f)

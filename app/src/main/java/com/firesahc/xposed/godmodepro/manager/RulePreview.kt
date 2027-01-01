@@ -85,19 +85,20 @@ private fun rememberPreview(entry: RuleManager.Entry, thumbnail: Boolean): Detai
     if (!entry.hasPreview()) return null
     val context = LocalContext.current.applicationContext
     val rule = entry.rule()
-    val id = previewGeneration.toString() + "/" + rule.packageName() + "/" + rule.id()
+    val generation = previewGeneration
+    val id = generation.toString() + "/" + rule.packageName() + "/" + rule.id()
     return key(id, thumbnail) {
         val initial = if (thumbnail) thumbnails.get(id) else null
         val preview by produceState(initial?.let { DetailPreview(it.asImageBitmap(), PreviewRegion.TARGET) }) {
             if (initial != null) return@produceState
-            value = withContext(Dispatchers.IO) {
+            val decoded = withContext(Dispatchers.IO) {
                 decoders.withPermit {
                     try {
                         val saved = RuleManager(context).preview(rule) ?: return@withPermit null
                         currentCoroutineContext().ensureActive()
                         val image = decodePreview(saved, thumbnail) ?: return@withPermit null
-                        if (thumbnail) thumbnails.put(id, image)
-                        DetailPreview(image.asImageBitmap(), saved.region())
+                        currentCoroutineContext().ensureActive()
+                        image to saved.region()
                     } catch (_: RuntimeException) {
                         currentCoroutineContext().ensureActive()
                         null
@@ -106,7 +107,10 @@ private fun rememberPreview(entry: RuleManager.Entry, thumbnail: Boolean): Detai
                         null
                     }
                 }
-            }
+            } ?: return@produceState
+            if (generation != previewGeneration) return@produceState
+            if (thumbnail) thumbnails.put(id, decoded.first)
+            value = DetailPreview(decoded.first.asImageBitmap(), decoded.second)
         }
         preview
     }

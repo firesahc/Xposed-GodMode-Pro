@@ -48,10 +48,9 @@ public final class RuleManager {
             return new Entry(rule, overrides.getOrDefault(rule.id(), true), previews.contains(rule.id()));
         }
 
-        void verify(List<String> snapshot, Map<String, Boolean> overrides) {
-            if (!ActiveRules.decodeSnapshot(rule.packageName(), snapshot).contains(rule)
-                    || enabled != overrides.getOrDefault(rule.id(), true))
-                throw new IllegalStateException("Rule has changed");
+        void verify(Rule current, Map<String, Boolean> overrides) {
+            if (!rule.equals(current) || enabled != overrides.getOrDefault(rule.id(), true))
+                throw new RuleImportPlanner.Stale();
         }
     }
 
@@ -72,8 +71,13 @@ public final class RuleManager {
         return RuleStorageService.store(context).preview(rule);
     }
 
-    public Preview exportPreview(Rule rule) {
-        return RuleStorageService.store(context).exportPreview(rule);
+    @FunctionalInterface
+    public interface PreviewSink {
+        void accept(Entry entry, Preview preview) throws IOException;
+    }
+
+    public void exportSnapshot(List<Entry> entries, PreviewSink sink) throws IOException {
+        RuleStorageService.store(context).exportSnapshot(entries, sink);
     }
 
     public int importRules(RuleImportPlanner.Plan plan) throws IOException {
@@ -117,31 +121,21 @@ public final class RuleManager {
         return sent == 0 ? Delivery.PENDING : Delivery.PARTIAL;
     }
 
-    public boolean setEnabled(Entry entry, boolean enabled) { return change(entry, enabled); }
-    public boolean delete(Entry entry) { return change(entry, null); }
+    public int setEnabled(List<Entry> entries, boolean enabled) { return change(entries, enabled, false); }
+    public int deleteRules(List<Entry> entries, boolean all) { return change(entries, null, all); }
 
-    // A false result means saved locally but notification of the running authority failed.
-    private boolean change(Entry entry, Boolean enabled) {
+    private int change(List<Entry> entries, Boolean enabled, boolean all) {
         String phase = enabled == null ? "DELETE" : enabled ? "ENABLE" : "DISABLE";
+        Entry single = entries.size() == 1 ? entries.get(0) : null;
+        int count;
         try {
-            RuleStorageService.store(context).change(entry, enabled);
+            count = RuleStorageService.store(context).change(entries, enabled, all);
         } catch (RuntimeException failure) {
-            report(entry, Code.MANAGER_CHANGE, phase, "FAILED", DiagnosticLevel.ERROR);
+            report(single, Code.MANAGER_CHANGE, phase, "FAILED", DiagnosticLevel.ERROR);
             throw failure;
         }
-        report(entry, Code.MANAGER_CHANGE, phase, "COMMITTED", DiagnosticLevel.INFO);
-        try {
-            Discovery.connect(context).refreshRules(entry.rule.packageName(), entry.rule.id());
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            report(entry, Code.REFRESH_REQUESTED, phase, "INTERRUPTED", DiagnosticLevel.WARN);
-            return false;
-        } catch (Exception unavailable) {
-            report(entry, Code.REFRESH_REQUESTED, phase, "UNAVAILABLE", DiagnosticLevel.WARN);
-            return false;
-        }
-        report(entry, Code.REFRESH_REQUESTED, phase, "SENT", DiagnosticLevel.INFO);
-        return true;
+        report(single, Code.MANAGER_CHANGE, phase, "COMMITTED", DiagnosticLevel.INFO);
+        return count;
     }
 
     private static void report(Entry entry, Code code, String phase, String outcome, DiagnosticLevel level) {

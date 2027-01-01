@@ -6,7 +6,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,13 +55,16 @@ import kotlin.reflect.KMutableProperty0
 /** A rotated Activity retains the request. A restarted process has lost its in-memory transfer. */
 @Composable
 internal fun <I> documentPicker(
-    contract: ActivityResultContract<I, Uri?>, pending: KMutableProperty0<Boolean>, receive: (Uri) -> Unit
+    contract: ActivityResultContract<I, Uri?>, pending: KMutableProperty0<Boolean>,
+    cancelled: () -> Unit = {}, receive: (Uri) -> Unit
 ): (I) -> Unit {
     val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(contract) { uri ->
         val belongs = pending.get()
         pending.set(false)
-        if (uri != null) {
+        if (uri == null) {
+            if (belongs) cancelled()
+        } else {
             if (belongs) receive(uri)
             else Toast.makeText(context, R.string.transfer_reselect, Toast.LENGTH_LONG).show()
         }
@@ -74,6 +76,7 @@ internal fun <I> documentPicker(
             picker.launch(input)
         } catch (failure: RuntimeException) {
             pending.set(false)
+            cancelled()
             if (failure !is ActivityNotFoundException && failure !is SecurityException) throw failure
             Toast.makeText(context, R.string.transfer_no_picker, Toast.LENGTH_LONG).show()
         }
@@ -82,19 +85,22 @@ internal fun <I> documentPicker(
 
 private fun Rule.key() = packageName() + "/" + id()
 
+internal fun exportFileName(pkg: String?): String {
+    val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
+    val prefix = pkg?.let { it.take(96) + "_" }.orEmpty()
+    return "GodModePro_$prefix$stamp.zip"
+}
+
 @Composable
-internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: () -> Unit) {
+internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: () -> Unit, save: (String) -> Unit) {
     val transfer = model.transfer
     val context = LocalContext.current
-    val save = documentPicker(ActivityResultContracts.CreateDocument("application/zip"), transfer::choosingExport) { uri ->
-        if (transfer.exportEntries.isNotEmpty() && !transfer.busy) transfer.export(uri)
-    }
     if (transfer.busy) {
         LinearProgressIndicator(Modifier.fillMaxWidth())
         Preference(stringResource(when {
+            !importing -> R.string.transfer_exporting
             transfer.committing -> R.string.transfer_writing
-            importing -> R.string.transfer_reading
-            else -> R.string.transfer_exporting
+            else -> R.string.transfer_reading
         }))
         return
     }
@@ -117,19 +123,12 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
     val exportIndex = remember(entries) { entries.associateBy { it.transferKey() } }
     val apps = remember(archive, entries) {
         archive?.apps() ?: entries.groupBy { it.rule().packageName() }.map { (pkg, rows) ->
-            RuleArchive.App(pkg, false, rows.map { RuleArchive.Row(it.rule(), it.enabled(), null) })
+            RuleArchive.App(pkg, rows.map { RuleArchive.Row(it.rule(), it.enabled(), null) })
         }
     }
     val keys = remember(apps) { apps.associate { a -> a.packageName() to a.rows().map { it.rule().key() } } }
     val selected = transfer.selected
-    val allowed = selected.isNotEmpty() && apps.all { app ->
-        val ids = keys.getValue(app.packageName())
-        ids.none { it in selected } || (app.full() && selected.containsAll(ids))
-    }
     fun select(ids: Collection<String>, check: Boolean) {
-        // Changing the scope requires a new, deliberate choice of destructive mode.
-        if (transfer.replace) transfer.replace = false
-        if (!check && transfer.adopt.isNotEmpty()) transfer.adopt = transfer.adopt - ids.toSet()
         transfer.selected = if (check) transfer.selected + ids else transfer.selected - ids.toSet()
     }
     val knownApps = remember(model.apps) { model.apps.orEmpty().associateBy { it.pkg } }
@@ -163,10 +162,10 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
         apps.firstOrNull { it.packageName() == expanded }?.rows()?.groupBy { it.rule().window() }.orEmpty()
     }
     val hints = remember(windows) { windowHints(windows.keys.toList()) }
-    var confirming by remember { mutableStateOf(false) }
-    val enabled = selected.isNotEmpty() && !model.saving && (!importing ||
-        (plan != null && plan.replace() == transfer.replace && plan.errors().isEmpty() &&
-            (!transfer.replace || allowed)))
+    val overwriting = plan?.items()?.any { it.applied() && it.kind() != Kind.ADD } == true
+    var confirming by remember(plan) { mutableStateOf(false) }
+    val enabled = selected.isNotEmpty() && !model.saving && !transfer.choosingExport && (!importing ||
+        (plan != null && plan.replace() == transfer.replace && plan.errors().isEmpty() && plan.changes() > 0))
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f)) {
             item {
@@ -177,12 +176,10 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
                     Preference(stringResource(R.string.transfer_archive, apps.size,
                         apps.sumOf { app -> app.rows().count { it.picture() != null } }),
                         if (missing > 0) stringResource(R.string.transfer_missing, missing) else null)
-                    ArchiveModes(transfer, allowed)
+                    ArchiveModes(transfer)
                     if (plan != null) PlanSummary(plan)
                 } else {
                     if (disabled > 0) Preference(stringResource(R.string.transfer_disabled, disabled))
-                    Toggle(stringResource(R.string.transfer_previews), transfer.pictures,
-                        summary = stringResource(R.string.transfer_previews_hint)) { transfer.pictures = it }
                 }
             }
             items(archive?.warnings().orEmpty().distinct()) { Warning(it) }
@@ -209,7 +206,6 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
                     val states = ids.count { decisions[it]?.kind() == Kind.STATE }
                     val info = listOfNotNull(
                         if (pkg in labels && label == null) stringResource(R.string.transfer_unavailable) else null,
-                        if (importing && !app.full()) stringResource(R.string.transfer_partial) else null,
                         if (added > 0) stringResource(R.string.transfer_app_added, added) else null,
                         if (conflicts > 0) stringResource(R.string.transfer_app_conflicts, conflicts) else null,
                         if (states > 0) stringResource(R.string.transfer_app_states, states) else null,
@@ -242,12 +238,12 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
                                         hints[window]?.let { Summary(it) }
                                     }
                                 }
-                                // Imports never borrow a local image. The export option affects ZIP contents only.
+                                // Imports never borrow a local image.
                                 val image = if (importing) row.picture()?.let { rememberArchiveThumbnail(it) }
                                     else exportIndex[key]?.let { rememberRuleThumbnail(it) }
                                 val caption = if (single) transferWindowCaption(row.rule(), heading, hints[window]) else null
-                                TransferRow(row, image, caption, key in selected, decisions[key], transfer,
-                                    row.rule() in overlaps, local[key]?.enabled()) { select(listOf(key), it) }
+                                TransferRow(row, image, caption, key in selected, decisions[key],
+                                    row.rule() in overlaps, decisions[key]?.original()?.let { local[it.key()]?.enabled() }) { select(listOf(key), it) }
                             }
                         }
                     }
@@ -261,36 +257,24 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
             Spacer(Modifier.width(12.dp))
             Button(enabled = enabled, onClick = {
                 if (!importing) {
-                    val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
-                    val pkg = selected.map { it.substringBefore('/') }.distinct().singleOrNull()
-                    val prefix = pkg?.let { it.take(96) + "_" }.orEmpty()
-                    save("GodModePro_$prefix$stamp.zip")
-                } else if (transfer.replace) confirming = true else transfer.commit()
+                    save(exportFileName(selected.map { it.substringBefore('/') }.distinct().singleOrNull()))
+                } else if (overwriting) confirming = true else transfer.commit()
             }) {
                 Text(stringResource(when {
                     !importing -> R.string.transfer_export
-                    transfer.replace -> R.string.transfer_review_replace
+                    overwriting -> R.string.transfer_review_replace
                     else -> R.string.transfer_confirm
                 }))
             }
         }
     }
     if (confirming && enabled && plan != null && transfer.replace) {
-        val deletions = plan.items().filter { it.kind() == Kind.DELETE }
         AlertDialog(onDismissRequest = { confirming = false },
             title = { Text(stringResource(R.string.transfer_overwrite_title)) },
             text = {
-                LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    item {
-                        PlanSummary(plan)
-                        Preference(stringResource(if (deletions.isEmpty()) R.string.transfer_overwrite_no_delete
-                            else R.string.transfer_overwrite_warning))
-                    }
-                    items(deletions) { item ->
-                        val rule = item.original()
-                        Preference(ruleTitle(rule), rule.packageName() + " · " +
-                            rule.window().shortHost() + " · " + ruleActionSummary(rule))
-                    }
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PlanSummary(plan)
+                    Preference(stringResource(R.string.transfer_overwrite_warning))
                 }
             },
             confirmButton = {
@@ -356,25 +340,19 @@ private fun AppSelectionHeader(
 }
 
 @Composable
-private fun ArchiveModes(transfer: RuleTransfer, allowed: Boolean) {
+private fun ArchiveModes(transfer: RuleTransfer) {
     Section(stringResource(R.string.transfer_mode))
-    Mode(!transfer.replace, true, R.string.transfer_merge, R.string.transfer_merge_hint) {
-        transfer.replace = false
-    }
-    Mode(transfer.replace, allowed, R.string.transfer_replace,
-        if (allowed) R.string.transfer_replace_hint else R.string.transfer_replace_disabled) {
-        transfer.replace = true
-    }
+    Mode(!transfer.replace, R.string.transfer_merge, R.string.transfer_merge_hint) { transfer.replace = false }
+    Mode(transfer.replace, R.string.transfer_replace, R.string.transfer_replace_hint) { transfer.replace = true }
 }
 
 @Composable
-private fun Mode(selected: Boolean, enabled: Boolean, title: Int, hint: Int, choose: () -> Unit) {
-    Row(Modifier.fillMaxWidth().selectable(selected, enabled, Role.RadioButton, onClick = choose)
+private fun Mode(selected: Boolean, title: Int, hint: Int, choose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = choose)
         .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(selected, onClick = null, enabled = enabled)
+        RadioButton(selected, onClick = null)
         Column(Modifier.padding(start = 12.dp)) {
-            Text(stringResource(title), color = MaterialTheme.colors.onSurface.copy(
-                alpha = if (enabled) 1f else ContentAlpha.disabled))
+            Text(stringResource(title))
             Summary(stringResource(hint))
         }
     }
@@ -385,8 +363,7 @@ private fun Warning(code: String) {
     val message = when (code.substringBefore(':')) {
         "SELECTION" -> R.string.transfer_none
         "INVALID_APP" -> R.string.transfer_bad_app
-        "INVALID_PREVIEW" -> R.string.transfer_bad_picture
-        "PARTIAL" -> R.string.transfer_replace_disabled
+        "LEGACY_PREVIEW" -> R.string.transfer_legacy_picture
         "DUPLICATE_BEHAVIOR" -> R.string.transfer_duplicate
         "SNAPSHOT_TOO_LONG" -> R.string.transfer_capacity
         else -> R.string.transfer_invalid
@@ -399,13 +376,14 @@ private fun Warning(code: String) {
 
 @Composable
 private fun PlanSummary(plan: Plan) {
-    val counts = plan.items().groupingBy { it.kind() }.eachCount()
-    val replaced = plan.items().count { it.kind() == Kind.CONFLICT && it.applied() }
-    val states = plan.items().count { it.kind() == Kind.STATE && it.applied() }
-    Preference(stringResource(R.string.transfer_changes, plan.changes(), plan.pictures()),
-        stringResource(R.string.transfer_stats, counts[Kind.ADD] ?: 0, replaced, states,
-            counts[Kind.DELETE] ?: 0, (counts[Kind.SAME] ?: 0) + (counts[Kind.DUPLICATE] ?: 0),
-            (counts[Kind.CONFLICT] ?: 0) - replaced, (counts[Kind.STATE] ?: 0) - states))
+    val added = plan.items().count { it.kind() == Kind.ADD }
+    val unchanged = plan.items().count { it.kind() == Kind.SAME || it.kind() == Kind.DUPLICATE }
+    val kept = plan.items().size - plan.changes() - unchanged
+    if (plan.errors().isEmpty()) {
+        Preference(if (plan.changes() == 0) stringResource(R.string.transfer_unchanged)
+            else stringResource(R.string.transfer_changes, plan.changes(), plan.pictures()),
+            stringResource(R.string.transfer_stats, added, plan.changes() - added, kept, unchanged))
+    }
 }
 
 private fun Item.summary(): Int = when (kind()) {
@@ -414,12 +392,11 @@ private fun Item.summary(): Int = when (kind()) {
     Kind.DUPLICATE -> R.string.transfer_same_behavior
     Kind.STATE -> if (applied()) R.string.transfer_change_state else R.string.transfer_keep_state
     Kind.CONFLICT -> if (applied()) R.string.transfer_change_definition else R.string.transfer_keep_definition
-    Kind.DELETE -> R.string.transfer_delete
 }
 
 @Composable
 private fun TransferRow(
-    row: RuleArchive.Row, image: ImageBitmap?, windowCaption: String?, selected: Boolean, item: Item?, transfer: RuleTransfer,
+    row: RuleArchive.Row, image: ImageBitmap?, windowCaption: String?, selected: Boolean, item: Item?,
     overlap: Boolean, localEnabled: Boolean?, select: (Boolean) -> Unit
 ) {
     val rule = row.rule()
@@ -455,12 +432,6 @@ private fun TransferRow(
                     stringResource(if (row.enabled()) R.string.transfer_enabled else R.string.rule_disabled))
             }
             RuleDefinition(rule)
-        }
-        if (conflict && !transfer.replace) {
-            Toggle(stringResource(R.string.transfer_adopt), key in transfer.adopt,
-                summary = stringResource(R.string.transfer_adopt_hint)) { use ->
-                transfer.adopt = if (use) transfer.adopt + key else transfer.adopt - key
-            }
         }
     }
 }
