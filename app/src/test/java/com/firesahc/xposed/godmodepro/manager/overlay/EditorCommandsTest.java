@@ -110,7 +110,7 @@ public class EditorCommandsTest {
         assertEquals("saved", commands.takeReceipt());
         assertNull(commands.takeReceipt());
         commands.received(original, "undo");
-        commands.invalidate();
+        assertEquals("undo", commands.invalidate());
         assertNull(commands.takeReceipt());
         commands.received(commands.session(), "new");
         commands.received(original, "late");

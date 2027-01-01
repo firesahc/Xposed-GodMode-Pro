@@ -130,7 +130,8 @@ public final class ControlClient implements AutoCloseable {
             if (!waiting || !current.getAsBoolean() || android.os.SystemClock.elapsedRealtime() >= until)
                 throw new IllegalStateException("编辑授权已失效");
             Thread.sleep(100);
-            if (!current.getAsBoolean()) throw new IllegalStateException("编辑会话已切换");
+            if (!current.getAsBoolean() || android.os.SystemClock.elapsedRealtime() >= until)
+                throw new IllegalStateException("编辑会话已切换或等待超时");
         }
     }
 
@@ -188,6 +189,7 @@ public final class ControlClient implements AutoCloseable {
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, "ERROR");
             canUndo = result.getBoolean("canUndo", canUndo);
             state = send(rule == null ? "status" : "cancelPreview");
+            state.putBoolean("commitConfirmed", false);
             state.putString("message", result.getString("error"));
         } else {
             String committed = result.getString("message", rule == null ? "已撤销" : "规则已保存");

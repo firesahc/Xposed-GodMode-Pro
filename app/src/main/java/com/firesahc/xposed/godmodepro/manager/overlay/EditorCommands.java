@@ -60,10 +60,10 @@ final class EditorCommands {
         return candidate("evidenceCondition", version, position) + ":" + options;
     }
 
-    synchronized void invalidate() {
-        receipt = null;
+    synchronized String invalidate() {
         session++;
         pending.clear();
+        return takeReceipt();
     }
 
     void offer(String action) {

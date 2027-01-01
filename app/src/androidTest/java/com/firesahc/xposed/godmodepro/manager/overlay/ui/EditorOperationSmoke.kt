@@ -229,6 +229,12 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
         }
         val (feedback, warning) = windowFeedback(activity, state, Recognition.EDIT)
         check(warning && feedback.startsWith("规则已保存"))
+        state.putBoolean("commitConfirmed", false)
+        state.putString("message", "操作结果未确认")
+        check(windowFeedback(activity, state, Recognition.EDIT).first.startsWith("操作结果未确认"))
+        state.remove("commitConfirmed")
+        check(!windowFeedback(activity, state, Recognition.EDIT).first.contains("操作结果未确认"))
+        state.remove("message")
         state.putBoolean("windowReady", true)
         render(Recognition.EDIT) { check(!enabled(R.string.whole) && !enabled(R.string.enter_elements)) }
         state.putBoolean("evidenceInvalid", false)

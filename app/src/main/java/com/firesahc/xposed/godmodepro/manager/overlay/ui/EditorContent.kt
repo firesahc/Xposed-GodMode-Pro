@@ -83,9 +83,9 @@ internal fun windowFeedback(context: Context, state: Bundle, mode: Recognition):
             !state.containsKey("windowReady") -> R.string.editor_window_reload
             else -> R.string.editor_window_pending
         }
-        // A successful command and a failed subsequent observation are both relevant.
-        val committed = state.getBoolean("commitConfirmed")
-        return (if (committed) message + " · " else "") + context.getString(hint) to true
+        // Preserve both a positive and a negative receipt alongside the new observation.
+        val hasReceipt = state.containsKey("commitConfirmed") && message.isNotEmpty()
+        return (if (hasReceipt) message + " · " else "") + context.getString(hint) to true
     }
     val feedback = when {
         message.isNotEmpty() -> message

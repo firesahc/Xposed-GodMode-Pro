@@ -404,8 +404,7 @@ public final class EditorService extends Service implements EditorWindow.Events 
                 return;
             }
             if (reply == null) {
-                showReceipt();
-                commands.invalidate();
+                showReceipt(commands.invalidate());
                 target = null;
                 manual = choosing = false;
                 window.noConnection();
@@ -440,21 +439,20 @@ public final class EditorService extends Service implements EditorWindow.Events 
             }
         }
         // A queued barrier can suppress the normal page.
-        if (session == commands.session()) showReceipt();
+        if (session == commands.session()) showReceipt(commands.takeReceipt());
         String next = commands.poll();
         if (next != null) dispatch(next);
     }
 
-    private void showReceipt() {
-        String message = commands.takeReceipt();
+    private void showReceipt(String message) {
         if (message != null) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
     @Override public void finish(int reason) {
         if (ending) return;
         ending = true;
-        if (reason != 0) showReceipt();
-        commands.invalidate();
+        String message = commands.invalidate();
+        if (reason != 0) showReceipt(message);
         if (reason != 0) Toast.makeText(this, reason, Toast.LENGTH_SHORT).show();
         stopSelf();
     }
