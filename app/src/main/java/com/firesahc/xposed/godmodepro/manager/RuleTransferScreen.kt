@@ -148,9 +148,7 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
     val plan = if (importing) transfer.plan else null
     val decisions = remember(plan) { plan?.items()?.associateBy { it.key() }.orEmpty() }
     val overlaps = remember(plan) {
-        plan?.batches()?.flatMapTo(mutableSetOf()) { batch ->
-            overlappingModifications(batch.after().filter { it.enabled() }.map { it.rule() })
-        }.orEmpty()
+        plan?.let(::overlappingImportKeys).orEmpty()
     }
     val local = remember(transfer.local) { transfer.local.associateBy { it.rule().key() } }
     val all = remember(keys) { keys.values.flatten() }
@@ -209,7 +207,7 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
                         if (added > 0) stringResource(R.string.transfer_app_added, added) else null,
                         if (conflicts > 0) stringResource(R.string.transfer_app_conflicts, conflicts) else null,
                         if (states > 0) stringResource(R.string.transfer_app_states, states) else null,
-                        if (app.rows().any { decisions[it.rule().key()]?.applied() == true && it.rule() in overlaps })
+                        if (app.rows().any { it.rule().key() in overlaps })
                             stringResource(R.string.transfer_overlap) else null)
                     AppSelectionHeader(pkg, label, knownApps[pkg]?.icon, scope, info.joinToString(" · "),
                         selectionState(ids, selected), expanded == pkg, { select(ids, it) }) {
@@ -243,7 +241,7 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
                                     else exportIndex[key]?.let { rememberRuleThumbnail(it) }
                                 val caption = if (single) transferWindowCaption(row.rule(), heading, hints[window]) else null
                                 TransferRow(row, image, caption, key in selected, decisions[key],
-                                    row.rule() in overlaps, decisions[key]?.original()?.let { local[it.key()]?.enabled() }) { select(listOf(key), it) }
+                                    key in overlaps, decisions[key]?.original()?.let { local[it.key()]?.enabled() }) { select(listOf(key), it) }
                             }
                         }
                     }

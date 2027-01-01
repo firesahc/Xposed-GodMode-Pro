@@ -3,6 +3,7 @@ package com.firesahc.xposed.godmodepro.manager
 import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.compositeOver
+import com.firesahc.xposed.godmodepro.backup.RuleImportPlanner
 import com.firesahc.xposed.godmodepro.rule.Rule
 
 @Composable
@@ -48,6 +49,16 @@ internal fun ruleActionSummary(rule: Rule): String {
 
 internal fun Rule.WindowSelector.shortHost() =
     host().substringAfter('/').removePrefix(host().substringBefore('/') + ".")
+
+/** Conflicts belong to applied rules, checkboxes belong to archive rows. */
+internal fun overlappingImportKeys(plan: RuleImportPlanner.Plan): Set<String> {
+    val overlaps = plan.batches().flatMapTo(mutableSetOf()) { batch ->
+        overlappingModifications(batch.after().filter { it.enabled() }.map { it.rule() })
+    }
+    return plan.items().mapNotNullTo(mutableSetOf()) {
+        if (it.applied() && it.appliedTarget() in overlaps) it.key() else null
+    }
+}
 
 /** Static warning only. Different selectors may still resolve to the same view at runtime. */
 internal fun overlappingModifications(enabled: List<Rule>): Set<Rule> {

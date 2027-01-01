@@ -327,7 +327,7 @@ public final class RuleStorageService extends Service {
                 for (var item : plan.items()) {
                     if (!item.applied()) continue;
                     Row row = item.incoming();
-                    Rule target = item.kind() == RuleImportPlanner.Kind.STATE ? item.original() : row.rule();
+                    Rule target = item.appliedTarget();
                     String key = target.packageName() + "/" + target.id();
                     if (expected.put(key, new Row(target, row.enabled(), row.picture())) != null)
                         throw new IllegalArgumentException();

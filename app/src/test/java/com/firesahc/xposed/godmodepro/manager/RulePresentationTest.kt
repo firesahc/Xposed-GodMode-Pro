@@ -1,6 +1,9 @@
 package com.firesahc.xposed.godmodepro.manager
 
 import com.firesahc.xposed.godmodepro.rule.Rule
+import com.firesahc.xposed.godmodepro.backup.RuleArchive
+import com.firesahc.xposed.godmodepro.backup.RuleImportPlanner
+import com.firesahc.xposed.godmodepro.storage.RuleManager
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.util.UUID
@@ -67,6 +70,26 @@ class RulePresentationTest {
         val rule = Rule.ElementRule(id, pkg, page(marker("广告")), null, selector, Rule.Target.ELEMENT)
         assertEquals("立即查看", ruleTitle(rule))
         assertEquals("移除元素", ruleActionSummary(rule))
+    }
+
+    @Test fun overwriteWarnsOnArchiveKeyWhenKeepingLocalIdentity() {
+        fun rule(width: Int) = Rule.ElementRule(UUID.randomUUID().toString(), pkg, page(), null,
+            anchor, Rule.Target.ELEMENT).withOperation(Rule.Modify(width, null, null, null, null, null))
+        val original = rule(100)
+        val other = rule(200)
+        val incoming = rule(100)
+        val keys = setOf("$pkg/${incoming.id()}")
+        fun plan(enable: Boolean, replace: Boolean) = RuleImportPlanner.plan(
+            listOf(RuleManager.Entry(original, !enable, false), RuleManager.Entry(other, true, false)),
+            RuleArchive(listOf(RuleArchive.App(pkg, listOf(RuleArchive.Row(incoming, enable, null)))), emptyList()),
+            keys, replace)
+        val overwrite = plan(true, true)
+        assertEquals(emptyList<String>(), overwrite.errors())
+        assertEquals(original, overwrite.items().single().appliedTarget())
+        assertEquals(keys, overlappingImportKeys(overwrite))
+        assertEquals(emptySet<String>(), overlappingImportKeys(plan(false, true)))
+        assertEquals(emptySet<String>(), overlappingImportKeys(plan(false, false)))
+        assertEquals(emptySet<String>(), overlappingImportKeys(plan(true, false)))
     }
 
     @Test fun overlapRequiresSameSelectorAndSharedModifiedField() {

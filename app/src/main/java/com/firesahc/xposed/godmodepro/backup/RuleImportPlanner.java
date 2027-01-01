@@ -17,7 +17,12 @@ public final class RuleImportPlanner {
         boolean hasPreview();
     }
     public enum Kind { ADD, SAME, STATE, CONFLICT, DUPLICATE }
-    public record Item(String key, Row incoming, Rule original, Kind kind, boolean applied) {}
+    public record Item(String key, Row incoming, Rule original, Kind kind, boolean applied) {
+        public Rule appliedTarget() {
+            if (!applied) throw new IllegalStateException("Skipped import");
+            return kind == Kind.STATE ? original : incoming.rule();
+        }
+    }
     public record Batch(String app, List<Row> before, List<Row> after, Set<String> previewIds) {}
     public record Plan(List<Batch> batches, List<Item> items, List<String> errors,
                        int changes, int pictures, boolean replace) {}
@@ -80,10 +85,11 @@ public final class RuleImportPlanner {
                     errors.add("LEGACY_PREVIEW:" + pkg);
                     apply = false;
                 }
-                items.add(new Item(key(incoming), row, original, kind, apply));
+                Item item = new Item(key(incoming), row, original, kind, apply);
+                items.add(item);
                 if (!apply) continue;
                 // An equivalent rule with a different UUID keeps its local identity and priority.
-                Rule target = kind == Kind.STATE ? original : incoming;
+                Rule target = item.appliedTarget();
                 result.put(target.id(), new Row(target, row.enabled(), row.picture()));
                 changes++;
                 if (row.picture() != null) pictures++;
