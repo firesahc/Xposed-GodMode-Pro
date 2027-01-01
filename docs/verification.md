@@ -1,5 +1,9 @@
 # GodMode Pro 验证记录
 
+[工程导航](README.md) · [项目级合同](architecture.md) · [架构符合性与待验证项](architecture-status.md)
+
+下列结果只适用于各条记录注明的版本与环境。测试源码编译、模拟器执行、真机注入和托管 CI 分别记录。
+
 ## A01 至 A07 架构审查修复（2027-01-01）
 
 基线 `daa8fea2`，代码与测试截至 `01c1a347`。本地 `python -B scripts/verify.py` 通过。50 套件 341 项 JVM 无失败、错误或跳过，13 项 Python 通过。管理端 lint 0 错误、14 警告，与基线相同。独立宿主 lint 无问题。管理端 Debug、未签名 Release、独立宿主 Debug 和两端 Debug AndroidTest 构建通过。
