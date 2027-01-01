@@ -1,5 +1,11 @@
 # GodMode Pro 验证记录
 
+## 规则管理与整条规则迁移（2027-01-01）
+
+基线 `16697d1f`，代码与测试截至 `130b184a`。本地 `python -B scripts/verify.py --smoke` 通过。49 套件 324 项 JVM 无失败、错误或跳过，13 项 Python 通过。管理端 lint 0 错误、14 警告。Debug、未签名 Release、独立宿主 Debug 和两端 Debug AndroidTest 构建通过。Android 15 AOSP 模拟器通过诊断、元素效果、规则迁移和独立宿主 2+1 项测试。
+
+使用两应用八条规则的样本核对相册与列表长按菜单、详情菜单、分组选择和全选标题“已选 3/3 条”。取消系统文件选择器保留选择。选两条导出得到两条规则和两张 WebP。停用两条并删除其中一条后，合并新增一条并保留一条，随后覆盖更新一条并保留一条，未选的本地规则保持原状。模拟器未加载 Xposed，未验证真机目标应用刷新。
+
 ## 管理端经典精修与 Compose 悬浮工具栏（2027-01-01）
 
 基线 `6c01f8f7`，代码截至 `a726eb46`。本地 `python -B scripts/verify.py --smoke` 通过。48 套件 312 项 JVM 无失败、错误或跳过，13 项 Python 通过。管理端 lint 0 错误、14 警告。管理端 Debug、未签名 Release、独立宿主 Debug 和两端 Debug AndroidTest 构建通过。
