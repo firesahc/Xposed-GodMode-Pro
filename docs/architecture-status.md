@@ -2,7 +2,7 @@
 
 [工程导航](README.md) · [项目级架构合同](architecture.md) · [分版本验证记录](verification.md)
 
-**核对基线为 `godmode-pro@6262a6c0`。** 本页记录生产源码与合同的差异。静态核对范围为入口、调用路径和显式依赖，不覆盖反射、全部设备时序或性能。下表中的设计目标不代表重构已交付。
+**核对基线为 `godmode-pro@934122ea`。** 本页记录生产源码与合同的差异。静态核对范围为入口、调用路径和显式依赖，不覆盖反射、全部设备时序或性能。下表中的设计目标不代表重构已交付。
 
 ## 已有基础与证据边界
 
@@ -16,14 +16,25 @@
 
 A01–A07 的对应版本、测试数量和未覆盖项见[验证记录](verification.md)。历史版本的真机结果不能替代新改动的回归。
 
-## A08 至 A12
+## A08 至 A12 复查与 V10
+
+| 范围 | 落点与决策 | 未覆盖的验收 |
+| --- | --- | --- |
+| R01、R04 `68c67b17` | 读取宿主原值后核对选区与失效状态，页面协议校验窗口、序列、位置和身份。复用精准失效判断，保留未定位草稿 | Android 上同步换绑、无关行刷新、空候选和错误类型的实际返回 |
+| R02 `934122ea` | [V10 授权替换](editor-protocol.md#申请与替换授权)限定同一授权版本和原登记。单看当前空闲会漏掉已建立又释放的授权。版本冲突不重放 | 真机服务快速重建、分屏手选、目标死亡与同键重新登记。版本比较不保证最新用户意图优先 |
+| R03 `934122ea` | [选图恢复](editor-protocol.md#外部选图)绑定原目标和单次票据，手动恢复只保留副本。错票不消耗其他书签 | 真实系统选图、主题重建、原进程退出和跨授权恢复 |
+| R05、R06 `da04da22` | 统一管理端拖动识别，测试队列屏障、失效与先到回执。保留六秒安全停止检查 | 阻塞测试只验证决策，不证明真实捕获、存储、压缩及 Binder 总耗时 |
+| R07 `ce576aa0` | 检查 Kotlin 模板表达式及预览包的显式项目依赖 | 词法检查不覆盖完整语言语义和动态调用 |
+| R08 `73907f2c` | 无预览字段与无效像素分别报告，沿用独立附图失败路径 | 共享内存传输、迟到回包和释放需运行 Android 测试 |
+
+## A08 至 A12 初次实施
 
 本轮 A09 指编辑通信协议。历史设计 **A09-2** 专指[信息流操作对象映射](unified-rule-model.md)，规则编码仍为 Schema 7。下表区分已实施的改动与仍需在设备上验证的行为。
 
 | 编号与提交 | 已实施的改动 | 待实测场景 |
 | --- | --- | --- |
 | A08 `4a5af267` | [RuleImportPlanner.Item](../app/src/main/java/com/firesahc/xposed/godmodepro/backup/RuleImportPlanner.java) 从已应用项推导写入目标，规划、事务和静态重叠提示共用。应用和单条提示按归档选择键展示 | 异 UUID 同行为启用、合并跳过、实际导入后的开关、顺序和附图 |
-| A09 `6262a6c0` | [V9 协议](editor-protocol.md) 同步切换发现与存储入口。命令绑定选区与原模式，表单绑定会话和页面，候选绑定序列与位置。目标独立复核权限。管理端检查页面身份、请求 UUID 与结构化回执 | 混合进程拒绝、输入法失焦、切换目标、旧输入、折叠期间回执、真实 Binder 断连 |
+| A09 `6262a6c0` | 当时的 V9 协议同步切换发现与存储入口。命令绑定选区与原模式，表单绑定会话和页面，候选绑定序列与位置。目标独立复核权限。管理端检查页面身份、请求 UUID 与结构化回执 | 混合进程拒绝、输入法失焦、切换目标、旧输入、折叠期间回执、真实 Binder 断连 |
 | A10 `c2cd1ce8`、`6262a6c0` | [TargetEditor](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/editor/TargetEditor.java) 保留导航、候选、观察和失效处理。[EditorPageReply](../app/src/main/java/com/firesahc/xposed/godmodepro/runtime/editor/EditorPageReply.java) 只映射已观察的值。EditSession 继续管理实例、条件、预览和草稿 | 拖动观察次数、父子候选取消、换绑及整卡双复验 |
 | A11 `029355b3`、`6262a6c0` | EditorSettings 管配置，EditorEntries 管系统入口。[EditorCommands.Flight](../app/src/main/java/com/firesahc/xposed/godmodepro/manager/overlay/EditorCommands.java) 固定单次请求的目标、模式、代次和计时起点。保留同一串行客户端及释放顺序 | 手选、选图返回、主题重建、捕获等待期间切换、阻塞销毁。未延长安全停止阈值，阶段等待叠加仍需测量 |
 | A12 `f12adadf`、`6262a6c0` | [ControlClient](../app/src/main/java/com/firesahc/xposed/godmodepro/manager/control/ControlClient.java) 和附图处理归管理端。公共 IPC 只提供传输与协议能力。捕获后及发现服务后复核会话。附图只在确认后执行 | 共享像素迟到及重复回包、附图失败、复位失败和授权撤销竞争 |
