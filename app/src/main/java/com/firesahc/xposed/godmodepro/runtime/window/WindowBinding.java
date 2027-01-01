@@ -178,7 +178,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private WindowTree inspect(boolean observeItems, boolean observeLists) {
         if (!registry.contains(session)) return null;
         try {
-            return new WindowTree(session, visibility, properties, observeItems ? itemType : null, observeLists);
+            return new WindowTree(session, visibility, properties, observeItems ? itemType : null, observeLists || observeItems);
         } catch (RuntimeException ignored) {
             diagnostics.failure(WindowDiagnostics.Failure.INSPECTION_FAILED);
             return null;

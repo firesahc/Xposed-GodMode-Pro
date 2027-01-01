@@ -40,6 +40,17 @@ public record WindowSnapshot(String packageName, Rule.Kind kind, String host, St
         }
     }
 
+    /** Structural boundaries only. A list may be empty or lack observable holders. */
+    public static boolean[] listContainers(List<Node> nodes) {
+        boolean[] lists = new boolean[nodes.size()];
+        for (int i = 0; i < nodes.size(); i++) {
+            Node node = nodes.get(i);
+            if (node.listContainer()) lists[i] = true;
+            if (i > 0 && node.itemRoot()) lists[node.parentIndex()] = true;
+        }
+        return lists;
+    }
+
     private static String observedText(String text) {
         return text == null || text.length() > 256 ? null : text.trim();
     }

@@ -497,4 +497,17 @@ public class RuleCaptureTest {
         assertEquals("BINDING_UNKNOWN", RuleCapture.feed(unknown, 3, 2).availability());
         assertNull(select(unknown, 3, -1, corresponding).selector());
     }
+
+    @Test public void listWithoutHoldersStopsFeedHintsEvenWhenItIsTheCardRoot() {
+        for (boolean dual : List.of(false, true)) {
+            var nodes = List.of(new Node(-1, -1, "Root", "", "", "", null, false),
+                    new Node(0, 0, "List", PKG + ":id/outer", "", "", null, false),
+                    new Node(1, 0, "Card", "", "", "", 0, true, dual),
+                    new Node(2, 0, "Box", "", "", "", null, false, !dual),
+                    new Node(3, 0, "Label", "", "Ad", "", null, false));
+            var page = new WindowSnapshot(PKG, Kind.ACTIVITY, PKG + "/.Main", null, "", "", nodes, true);
+            assertArrayEquals(new boolean[nodes.size()], checkFeedHints(page));
+            assertNotNull(select(page, 4, -1, null).selector());
+        }
+    }
 }

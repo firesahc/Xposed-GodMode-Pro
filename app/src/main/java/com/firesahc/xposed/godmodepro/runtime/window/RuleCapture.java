@@ -91,22 +91,12 @@ final class RuleCapture {
         if (!snapshot.complete()) return new Feed("INCOMPLETE", null);
         if (root == 0) return new Feed("NOT_IN_LIST", null);
         if (selected == root) return new Feed("ROOT_SELECTED", null);
-        var lists = listRoots(snapshot);
+        var lists = WindowSnapshot.listContainers(snapshot.nodes());
+        if (lists[root]) return new Feed("CONTAINER_AMBIGUOUS", null);
         for (int i = selected; i != root; i = snapshot.nodes().get(i).parentIndex()) {
             if (lists[i]) return new Feed("CONTAINER_AMBIGUOUS", null);
         }
         return cardFeed(snapshot, root, null);
-    }
-
-    /** Match the boundary in ReferenceMatcher.matchItems, even for a holder with an unknown type. */
-    private static boolean[] listRoots(WindowSnapshot snapshot) {
-        var nodes = snapshot.nodes();
-        boolean[] lists = new boolean[nodes.size()];
-        for (int i = 1; i < nodes.size(); i++) {
-            var node = nodes.get(i);
-            if (node.itemRoot()) lists[node.parentIndex()] = true;
-        }
-        return lists;
     }
 
     /** Parents precede children. A nested card starts its own scope even when its binding is unknown. */
@@ -114,13 +104,13 @@ final class RuleCapture {
         var nodes = snapshot.nodes();
         boolean[] hints = new boolean[nodes.size()];
         if (!snapshot.complete()) return hints;
-        boolean[] lists = listRoots(snapshot);
+        boolean[] lists = WindowSnapshot.listContainers(snapshot.nodes());
         boolean[] cards = new boolean[nodes.size()];
         var containers = new HashMap<Integer, Container>();
         for (int i = 1; i < nodes.size(); i++) {
             var node = nodes.get(i);
             if (node.itemRoot()) {
-                cards[i] = cardFeed(snapshot, i, containers).item() != null;
+                cards[i] = !lists[i] && cardFeed(snapshot, i, containers).item() != null;
             } else if (!lists[i]) {
                 int parent = node.parentIndex();
                 hints[i] = cards[parent] || hints[parent];

@@ -260,4 +260,28 @@ public class ReferenceMatcherTest {
         assertEquals(List.of(new Group(CARD, 2, NOT_MATCHED, 0, List.of())),
                 evaluate(items(new ItemScope(outer, "Card", 0), ITEM_ROOT), snapshot).groups());
     }
+
+    @Test public void explicitListsWithoutHoldersSeparateBothDirectionsButNotWindowSearch() {
+        var inner = new Node(2, 0, "ListView", "", "", "", null, false, true);
+        var snap = page(ROOT, feed(0, 0), item(1, 0, 0), inner, label(3, 0, "广告"));
+        var outer = new Node(0, 0, "ListView", "", "", "", null, false, true);
+        var nested = page(ROOT, outer, feed(1, 0), item(2, 0, 0), label(3, 0, "广告"));
+        var dual = page(ROOT, feed(0, 0), new Node(1, 0, "Card", "", "", "", 0, true, true),
+                label(2, 0, "广告"));
+        var scope = new ItemScope(FEED, "Card", 0);
+        for (var sample : List.of(snap, nested, dual)) {
+            assertEquals(List.of(sample.nodes().size() - 1), evaluate(hide(AD), sample).summary().targets());
+            for (var target : Target.values()) {
+                var rule = items(scope, target);
+                assertTrue(evaluate(rule, sample).summary().targets().isEmpty());
+                assertTrue(new IndexedMatcher(sample).evaluate(rule).summary().targets().isEmpty());
+            }
+        }
+        assertEquals(UNAVAILABLE, ReferenceMatcher.containerStatus(FEED, nested));
+        var mixed = page(ROOT, feed(0, 0), item(1, 0, 0), inner, label(3, 0, "广告"), label(2, 1, "广告"));
+        var card = evaluate(items(scope, ITEM_ROOT), mixed).summary();
+        assertEquals(List.of(2), card.targets());
+        assertEquals(List.of(5), card.mappedAnchors());
+        assertEquals(card.mappedAnchors(), evaluate(items(scope, ELEMENT), mixed).summary().targets());
+    }
 }

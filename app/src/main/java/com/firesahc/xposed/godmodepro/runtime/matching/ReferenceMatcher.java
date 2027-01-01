@@ -174,22 +174,12 @@ public final class ReferenceMatcher {
         return evidence == null ? status : and(status, evidence[index]);
     }
 
-    private static boolean[] listContainers(List<Node> nodes) {
-        boolean[] lists = new boolean[nodes.size()];
-        for (int i = 1; i < nodes.size(); i++) {
-            Node node = nodes.get(i);
-            if (node.listContainer()) lists[i] = true;
-            if (node.itemRoot()) lists[node.parentIndex()] = true;
-        }
-        return lists;
-    }
-
     /** Index zero is the entire window. Other roots must own their evidence locally. */
     public static boolean[] descendants(WindowSnapshot snapshot, int root) {
         var nodes = snapshot.nodes();
         boolean[] result = new boolean[nodes.size()];
         if (!snapshot.complete() || root < 0 || root >= nodes.size()) return result;
-        boolean[] lists = root == 0 ? null : listContainers(nodes);
+        boolean[] lists = root == 0 ? null : WindowSnapshot.listContainers(nodes);
         for (int i = root + 1; i < nodes.size(); i++) {
             int parent = nodes.get(i).parentIndex();
             result[i] = root == 0 || !lists[i] && !lists[parent] && (parent == root || result[parent]);
@@ -210,7 +200,7 @@ public final class ReferenceMatcher {
      * A relative path instead identifies a single possible owner, at most 64 edges away. */
     private static Status[] evidenceByRoot(List<Node> nodes, ElementSelector condition) {
         if (condition == null) return null;
-        boolean[] lists = listContainers(nodes);
+        boolean[] lists = WindowSnapshot.listContainers(nodes);
         Status[] evidence = new Status[nodes.size()];
         java.util.Arrays.fill(evidence, Status.NOT_MATCHED);
         for (int i = nodes.size() - 1; i > 0; i--) {
@@ -244,8 +234,13 @@ public final class ReferenceMatcher {
         if (match.status() != Status.MATCHED) return match;
         // A unique ID or window path can identify the same slot after an outer card is
         // rebound. A single ItemScope cannot identify the owner of a nested list.
-        for (int i = match.targets().get(0); i > 0; i = nodes.get(i).parentIndex()) {
-            if (nodes.get(i).itemRoot()) return new Group(Unit.CONTAINER, 0, Status.UNAVAILABLE, 0, List.of());
+        // The container itself may be a list, but not a holder. An inferred list
+        // on this path is already covered by its item root.
+        int container = match.targets().get(0);
+        for (int i = container; i >= 0; i = nodes.get(i).parentIndex()) {
+            Node node = nodes.get(i);
+            if (node.itemRoot() || (i != container && node.listContainer()))
+                return new Group(Unit.CONTAINER, 0, Status.UNAVAILABLE, 0, List.of());
         }
         return match;
     }
@@ -258,11 +253,7 @@ public final class ReferenceMatcher {
         int list = container.targets().get(0);
         List<Group> groups = new ArrayList<>();
         // A nested container and its descendants cannot supply evidence for an outer item.
-        boolean[] containerRoot = new boolean[nodes.size()];
-        for (int i = 1; i < nodes.size(); i++) {
-            Node node = nodes.get(i);
-            if (node.itemRoot()) containerRoot[node.parentIndex()] = true;
-        }
+        boolean[] containerRoot = WindowSnapshot.listContainers(nodes);
         int[] nearestItem = new int[nodes.size()];
         Candidates[] items = new Candidates[nodes.size()];
         for (int i = 1; i < nodes.size(); i++) {
@@ -271,7 +262,8 @@ public final class ReferenceMatcher {
                 Status eligible = and(same(scope.rootClass(), node.viewClass()),
                         same(scope.viewType(), node.viewType()));
                 items[i] = new Candidates();
-                if (eligible == Status.MATCHED) nearestItem[i] = i;
+                if (containerRoot[i]) items[i].excluded = Status.UNAVAILABLE;
+                else if (eligible == Status.MATCHED) nearestItem[i] = i;
                 else items[i].excluded = eligible;
                 // A card root is only an action target, never its own anchor.
                 continue;
