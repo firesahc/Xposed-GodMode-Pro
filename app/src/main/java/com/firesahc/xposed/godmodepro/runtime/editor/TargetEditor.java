@@ -541,173 +541,51 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         var selection = edit.selection();
         boolean whole = page == Page.WHOLE && !choosingEvidence();
         boolean editing = page == Page.ELEMENTS && !choosingEvidence() && !browsing;
-        Bundle out = new Bundle();
-        out.putString("page", choosingEvidence() ? "evidence" : page.name().toLowerCase(java.util.Locale.ROOT));
-        out.putLong("version", sequence == null ? 0 : sequence.version());
-        out.putInt("position", position);
-        out.putInt("total", sequence == null ? 0 : sequence.size());
-        out.putInt("windowIndex", windowIndex);
-        out.putLong("windowId", session == null ? 0L : session.id());
-        out.putInt("windowCount", windowCount);
-        out.putBoolean("canClose", session != null && session.canClose());
-        out.putString("windowKind", session == null ? "" : session.kind().name());
-        out.putString("evidenceLabel", edit.marker() == null ? "" : describe(edit.marker().self()));
-        out.putBoolean("browsing", browsing);
+        Bundle out = EditorPageReply.cursor(page.name().toLowerCase(java.util.Locale.ROOT),
+                sequence == null ? 0 : sequence.version(), position, sequence == null ? 0 : sequence.size(),
+                browsing, role == null ? null : role.name(), choosingDescendant());
+        EditorPageReply.window(out, windowIndex, session == null ? 0L : session.id(), windowCount,
+                session != null && session.canClose(), session == null ? "" : session.kind().name(), edit.marker(),
+                session != null && !browsing ? session.host() : null);
         var entry = sequence == null ? null : sequence.at(position);
-        out.putBoolean("choosingDescendant", choosingDescendant());
         boolean candidate = choosingEvidence() && !browsing && entry != null && evidenceOptions != null;
         var condition = candidate ? candidateCondition() : null;
-        if (role != null) out.putString("evidenceRole", role.name());
         if (candidate && role == EvidenceRole.WINDOW_ELEMENT) {
-            out.putBoolean("canChooseDescendant", current() instanceof android.view.ViewGroup);
-            out.putBoolean("descendant", pendingChild != null);
-            out.putBoolean("descendantInvalid", invalidChild());
-            if (pendingCondition != null) out.putString("descendantLabel", describe(pendingCondition));
+            EditorPageReply.descendant(out, current() instanceof android.view.ViewGroup, pendingChild != null,
+                    invalidChild(), pendingCondition);
         }
-        out.putBoolean("canConfirmEvidence", condition != null);
-        if (session != null && !browsing) out.putString("host", session.host());
         var rule = editing ? edit.selector() : null;
-        Rule.WindowSelector selector = rule == null ? null : rule.window();
+        EditSession.WindowInfo info = null;
         if (session != null && !choosingEvidence() && (whole || page == Page.WINDOWS)) {
-            var info = whole && edit.draft() != null ? EditSession.WindowInfo.from(edit.draft().window()) : edit.windowInfo();
+            info = whole && edit.draft() != null ? EditSession.WindowInfo.from(edit.draft().window()) : edit.windowInfo();
             if (whole && edit.evidenceInvalid()) return windowPage(message);
-            selector = info.selector();
-            out.putString("titleState", info.titleState().name());
-            out.putString("owner", info.owner());
-            if (edit.evidence() != null) {
-                putEvidence(out, "evidence", edit.marker().self());
-                if (edit.marker().descendant() != null) {
-                    putEvidence(out, "evidenceDescendant", edit.marker().descendant());
-                    out.putString("evidenceDescendantLabel", describe(edit.marker().descendant()));
-                }
-            }
-            out.putBoolean("windowReady", selector != null);
-            out.putBoolean("evidenceInvalid", edit.evidenceInvalid());
-            out.putString("windowTitle", selector == null || selector.title() == null ? "" : selector.title().value());
-        } else if (selector != null) {
-            out.putString("owner", selector.owner());
         }
-        if (selector != null && selector.title() != null) out.putString("matchedTitle", selector.title().value());
-        if (sequence != null && !sequence.complete()) message = "窗口结构过大或正在变化，无法完整读取元素";
-        // A rule may ignore a field or match just a substring. Always show the actual cursor node.
+        EditorPageReply.scope(out, info, rule == null ? null : rule.window(),
+                edit.evidence() == null ? null : edit.marker(), edit.evidenceInvalid());
         ElementInfo observed = ElementInfo.from(entry == null ? null : entry.node());
-        out.putString("elementClass", observed.viewClass());
-        out.putString("elementResource", observed.resource());
-        out.putString("elementText", observed.text());
-        out.putString("elementDescription", observed.description());
-        out.putString("element", whole ? "整个弹窗" : observed.summary());
-        if (candidate) {
-            out.putBoolean("editable", true);
-            out.putBoolean("located", condition != null);
-            out.putBoolean("parent", evidenceOptions.parent());
-            out.putBoolean("path", evidenceOptions.path());
-            putCondition(out, "text", observed.text(), evidenceOptions.text());
-            putCondition(out, "description", observed.description(), evidenceOptions.description());
-            if (condition == null) {
-                out.putString("ruleClass", observed.viewClass());
-                out.putString("ruleResource", observed.resource());
-            }
-        }
-        var filters = rule != null ? rule.conditions().self() : condition;
-        if (filters != null) {
-            out.putString("ruleClass", filters.viewClass());
-            out.putString("ruleResource", filters.resource());
-            out.putString("ruleParent", filters.parentClass());
-            if (filters.path() != null) out.putString("rulePath", filters.path().toString());
-        }
-        if (rule != null && rule.item() != null) out.putString("ruleList", listConditions(rule.item()));
-        out.putBoolean("evidence", edit.evidence() != null);
+        EditorPageReply.element(out, observed, whole, rule, candidate ? evidenceOptions : null, condition);
         if (editing && selection != null) {
-            out.putBoolean("editable", true);
-            out.putBoolean("located", edit.located());
-            out.putBoolean("canChooseDescendant", edit.selected() instanceof android.view.ViewGroup);
-            out.putBoolean("descendantInvalid", edit.descendantInvalid());
-            out.putBoolean("descendant", edit.descendant() != null);
-            if (edit.descendantMarker() != null) out.putString("descendantLabel", describe(edit.descendantMarker()));
+            boolean located = edit.located();
+            EditorPageReply.descendant(out, edit.selected() instanceof android.view.ViewGroup,
+                    edit.descendant() != null, edit.descendantInvalid(), edit.descendantMarker());
             putOriginals(out);
-            out.putString("selectionId", edit.selectionId());
-            if (edit.operation() != null) out.putString("operation", OperationCommand.encode(edit.operation()));
-            out.putBoolean("parent", options.parent());
-            out.putBoolean("path", options.path());
-            out.putString("selectionMode", options.mode().name());
-            out.putString("feedAvailability", selection.availability());
-            var item = selection.item();
-            if (item != null) {
-                out.putString("containerClass", item.container().viewClass());
-                out.putString("containerResource", item.container().resource());
-                out.putString("itemRootClass", item.rootClass());
-                out.putInt("viewType", item.viewType());
-            }
-            out.putInt("attachedItemCount", selection.attached());
-            out.putInt("eligibleItemCount", selection.eligible());
-            out.putInt("incompleteGroups", selection.incomplete());
-            putCondition(out, "text", observed.text(), options.text());
-            putCondition(out, "description", observed.description(), options.description());
-            out.putInt("candidateCount", selection.count());
-            out.putInt("targetCount", selection.targetCount());
-            out.putInt("ambiguousGroups", selection.ambiguousGroups());
+            EditorPageReply.selection(out, observed, selection, options, located, edit.selectionId(), edit.operation());
         }
-        out.putString("message", message);
-        out.putBoolean("whole", whole);
-        out.putBoolean("previewing", edit.previewing());
-        out.putBoolean("needsPreview", editing && edit.needsPreview());
-        out.putBoolean("canPreview", editing && edit.draft() != null && selection != null);
-        out.putBoolean("canSave", (whole || editing) && edit.draft() != null && (!edit.needsPreview() || edit.previewing()));
+        EditorPageReply.actions(out, message, sequence == null || sequence.complete(), whole, editing,
+                selection, edit.previewing(), edit.needsPreview(), edit.draft());
         return out;
     }
 
     private void putOriginals(Bundle out) {
         View target = edit.target();
         if (target == null || edit.stale() || edit.previewing()) return;
-        out.putInt("originalWidth", target.getWidth());
-        out.putInt("originalHeight", target.getHeight());
-        float alpha = target.getAlpha();
-        if (Float.isFinite(alpha)) out.putFloat("originalAlpha", alpha);
-        out.putBoolean("imageCapable", edit.imageCapable());
+        EditorPageReply.originals(out, target.getWidth(), target.getHeight(), target.getAlpha(), edit.imageCapable());
         if (!edit.textCapable()) return;
         var label = (android.widget.TextView) target;
-        out.putBoolean("textCapable", true);
         float size = label.getTextSize();
-        if (Float.isFinite(size)) out.putFloat("originalTextSize", size);
         CharSequence text = label.getText();
-        if (text != null && text.length() <= 512 && !(text instanceof android.text.Editable))
-            out.putString("originalText", text.toString());
-    }
-
-    private static String listConditions(Rule.ItemScope item) {
-        Rule.ElementSelector container = item.container();
-        String details = "列表 · " + container.viewClass();
-        if (container.resource() != null) details += " · " + container.resource();
-        if (container.path() != null) details += " · 路径 " + container.path();
-        if (item.rootClass() != null) details += "\n项根 · " + item.rootClass();
-        if (item.viewType() != null) details += " · 类型 " + item.viewType();
-        return details;
-    }
-
-    private static void putEvidence(Bundle out, String prefix, Rule.ElementSelector marker) {
-        if (marker.viewClass() != null) out.putString(prefix + "Class", marker.viewClass());
-        if (marker.resource() != null) out.putString(prefix + "Resource", marker.resource());
-        if (marker.text() != null) putCondition(out, prefix + "Text", marker.text().value(), marker.text());
-        if (marker.description() != null)
-            putCondition(out, prefix + "Description", marker.description().value(), marker.description());
-        out.putString(prefix + "Parent", marker.parentClass());
-        if (marker.path() != null) out.putString(prefix + "Path", marker.path().toString());
-    }
-
-    private static String describe(Rule.ElementSelector marker) {
-        String result = marker.viewClass();
-        if (marker.resource() != null) result += " · " + marker.resource();
-        if (marker.text() != null) result += " · 文字「" + marker.text().value() + "」";
-        if (marker.description() != null) result += " · 描述「" + marker.description().value() + "」";
-        return result;
-    }
-
-    private static void putCondition(Bundle out, String key, String observed, Rule.TextCondition condition) {
-        out.putString(key, observed);
-        if (condition != null) {
-            out.putString(key + "Mode", condition.mode().name());
-            out.putString(key + "Value", condition.value());
-        }
+        EditorPageReply.originalText(out, size, text != null && text.length() <= 512
+                && !(text instanceof android.text.Editable) ? text.toString() : null);
     }
 
     private void highlight() {
