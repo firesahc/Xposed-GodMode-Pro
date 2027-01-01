@@ -1,6 +1,8 @@
 package com.firesahc.xposed.godmodepro.manager.overlay;
 
 import android.os.Bundle;
+import com.firesahc.xposed.godmodepro.ipc.CommitReceipt;
+import com.firesahc.xposed.godmodepro.ipc.CommitReceipt.Status;
 
 /** The toolbar reports matching results. Only the target decides whether an action is valid. */
 final class EditorFeedback {
@@ -8,28 +10,33 @@ final class EditorFeedback {
 
     static String summary(Bundle state) {
         String message = state.getString("message", "");
-        if (!message.isEmpty() && !previewSummary(state, message)) return message;
+        if (!message.isEmpty() && !previewSummary(state)) return message;
         if (!state.containsKey("candidateCount")) return "";
         return result(state).summary(state.getString("operation"));
     }
 
     static boolean warning(Bundle state) {
         String message = state.getString("message", "");
-        if (!message.isEmpty() && !previewSummary(state, message)) return isWarningMessage(message);
+        if (!message.isEmpty() && !previewSummary(state))
+            return isWarningMessage(state.getString(CommitReceipt.STATUS), state.getString("messageKind"));
         if (state.getBoolean("whole")) return !state.getBoolean("canSave");
         return state.getBoolean("editable") && (!state.getBoolean("located")
                 || state.getInt("ambiguousGroups") > 0 || state.getInt("incompleteGroups") > 0);
     }
 
-    private static boolean previewSummary(Bundle state, String message) {
-        return state.containsKey("candidateCount") && state.getBoolean("previewing") && message.startsWith("预览中");
+    private static boolean previewSummary(Bundle state) {
+        return !state.containsKey(CommitReceipt.STATUS) && "PREVIEW".equals(state.getString("messageKind"))
+                && state.containsKey("candidateCount") && state.getBoolean("previewing");
     }
 
-    // Existing target and storage replies contain free-form messages without a severity field.
-    static boolean isWarningMessage(String message) {
-        return !message.startsWith("预览中") && !"已取消预览".equals(message)
-                && !"规则已保存".equals(message) && !"已撤销".equals(message)
-                && !"确认后将关闭匹配的弹窗".equals(message);
+    static boolean hasReceipt(String status) {
+        return Status.CONFIRMED.name().equals(status) || Status.REJECTED.name().equals(status)
+                || Status.UNKNOWN.name().equals(status);
+    }
+
+    static boolean isWarningMessage(String status, String kind) {
+        if (status != null && !Status.CONFIRMED.name().equals(status)) return true;
+        return !"INFO".equals(kind) && !"PREVIEW".equals(kind);
     }
 
     private static Result result(Bundle state) {

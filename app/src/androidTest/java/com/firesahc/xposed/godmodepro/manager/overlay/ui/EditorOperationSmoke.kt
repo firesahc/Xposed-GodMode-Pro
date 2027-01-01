@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.semantics.SemanticsProperties as Props
 import androidx.compose.ui.state.ToggleableState
 import com.firesahc.xposed.godmodepro.R
+import com.firesahc.xposed.godmodepro.ipc.CommitReceipt
 import com.firesahc.xposed.godmodepro.manager.GodModeTheme
 import com.firesahc.xposed.godmodepro.manager.overlay.EditorPages.Recognition
 
@@ -150,7 +151,8 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
         state.apply {
             putString("selectionMode", "FEED_ELEMENT")
             putBoolean("previewing", true)
-            putString("message", "预览中 · 2 个控件")
+            putString("message", "Preview in progress")
+            putString("messageKind", "PREVIEW")
             putString("operation", "op:gone")
             putInt("ambiguousGroups", 1)
             putInt("targetCount", 2)
@@ -163,6 +165,17 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
     }
 
     private fun verifyWindowPages() {
+        val request = java.util.UUID.randomUUID().toString()
+        for (reason in CommitReceipt.Reason.values()) {
+            val receipt = CommitReceipt(reason, false)
+            val reply = receipt.encode(request)
+            check(CommitReceipt.decode(request, reply) == receipt)
+            reply.putString("error", "conflicting response")
+            check(runCatching { CommitReceipt.decode(request, reply) }.exceptionOrNull() is IllegalArgumentException)
+            reply.remove("error")
+            reply.remove(CommitReceipt.STATUS)
+            check(runCatching { CommitReceipt.decode(request, reply) }.exceptionOrNull() is IllegalArgumentException)
+        }
         val state = Bundle().apply {
             putString("windowKind", "POPUP")
             putString("owner", "android.widget.PopupWindow")
@@ -179,7 +192,8 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
             putString("evidenceTextMode", "CONTAINS")
             putString("evidenceParent", "android.widget.LinearLayout")
             putString("evidencePath", "[0, 2]")
-            putBoolean("commitConfirmed", true)
+            putString(CommitReceipt.STATUS, "CONFIRMED")
+            putString("messageKind", "INFO")
             putString("message", "规则已保存")
         }
         val commands = mutableListOf<String>()
@@ -229,12 +243,17 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
         }
         val (feedback, warning) = windowFeedback(activity, state, Recognition.EDIT)
         check(warning && feedback.startsWith("规则已保存"))
-        state.putBoolean("commitConfirmed", false)
+        state.putString(CommitReceipt.STATUS, "REJECTED")
+        state.putString("messageKind", "WARNING")
+        state.putString("message", "操作被拒绝")
+        check(windowFeedback(activity, state, Recognition.EDIT).first.startsWith("操作被拒绝"))
+        state.putString(CommitReceipt.STATUS, "UNKNOWN")
         state.putString("message", "操作结果未确认")
         check(windowFeedback(activity, state, Recognition.EDIT).first.startsWith("操作结果未确认"))
-        state.remove("commitConfirmed")
+        state.remove(CommitReceipt.STATUS)
         check(!windowFeedback(activity, state, Recognition.EDIT).first.contains("操作结果未确认"))
         state.remove("message")
+        state.remove("messageKind")
         state.putBoolean("windowReady", true)
         render(Recognition.EDIT) { check(!enabled(R.string.whole) && !enabled(R.string.enter_elements)) }
         state.putBoolean("evidenceInvalid", false)

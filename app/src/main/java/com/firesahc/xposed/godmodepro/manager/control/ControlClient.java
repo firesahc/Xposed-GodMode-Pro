@@ -9,7 +9,10 @@ import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
 import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
+import com.firesahc.xposed.godmodepro.ipc.CommitReceipt;
+import com.firesahc.xposed.godmodepro.ipc.CommitReceipt.Status;
 import com.firesahc.xposed.godmodepro.ipc.Discovery;
+import com.firesahc.xposed.godmodepro.ipc.EditorPage;
 import com.firesahc.xposed.godmodepro.ipc.IAuthority;
 import com.firesahc.xposed.godmodepro.ipc.IResult;
 import com.firesahc.xposed.godmodepro.ipc.ITarget;
@@ -50,14 +53,9 @@ public final class ControlClient implements AutoCloseable {
         return connect().visibleTargets();
     }
 
-    /** Null means no unique candidate, including when connected to a manual-only authority. */
+    /** A missing candidate is distinct from a failed V9 transaction. */
     public String foreground() throws Exception {
-        IAuthority current = connect();
-        try { return current.foreground(); }
-        catch (android.os.RemoteException unavailable) {
-            if (!current.asBinder().isBinderAlive()) throw unavailable;
-            return null;
-        }
+        return connect().foreground();
     }
 
     /** Repeated polls preserve the current editor, preview, and undo history. */
@@ -126,7 +124,18 @@ public final class ControlClient implements AutoCloseable {
             Answer reply = new Answer();
             peer.command(token, action, reply);
             Bundle data = reply.await();
-            if (!data.containsKey("error")) return data;
+            if (!data.containsKey("error")) {
+                // A target can supply an observation or notice, never a storage receipt.
+                try {
+                    data.remove(CommitReceipt.STATUS);
+                    if (!"capture".equals(action) && !PreviewPixels.CAPTURE.equals(action))
+                        EditorPage.requireValid(data);
+                    return data;
+                } catch (RuntimeException malformed) {
+                    PreviewPixels.close(data);
+                    throw malformed;
+                }
+            }
             boolean waiting = "reset".equals(action) && following != null && data.getBoolean("resetAwaitingFocus");
             PreviewPixels.close(data);
             if (!waiting || !current.getAsBoolean() || android.os.SystemClock.elapsedRealtime() >= until)
@@ -167,6 +176,7 @@ public final class ControlClient implements AutoCloseable {
             rule = capture.getString("rule");
             if (rule == null) {
                 state = send("cancelPreview");
+                state.putString("messageKind", "WARNING");
                 state.putString("message", capture.getBoolean("needsOperation") ? "请先选择移除或修改" : "目标已改变，请重新选择");
                 return state;
             }
@@ -178,12 +188,14 @@ public final class ControlClient implements AutoCloseable {
         // Discovery can block. A local refusal before dispatch is not an uncertain receipt.
         if (!current.getAsBoolean()) throw new IllegalStateException("编辑会话已切换");
         edit.report(Code.EDIT_COMMAND, DiagnosticLevel.INFO, "REQUESTED");
-        Bundle result;
+        CommitReceipt result;
         try {
             service.change(token, request, rule, reply);
-            result = reply.await();
+            result = CommitReceipt.decode(request, reply.await());
+            if (rule != null && result.reason() == CommitReceipt.Reason.NO_UNDO)
+                throw new IllegalArgumentException("Undo receipt for save");
         } catch (Exception failure) {
-            receipt.accept("操作结果未确认，请检查规则列表");
+            receipt.accept(message(CommitReceipt.Reason.UNCONFIRMED, rule == null));
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, "UNCONFIRMED");
             if (rule != null) {
                 try { send("cancelPreview"); }
@@ -191,29 +203,39 @@ public final class ControlClient implements AutoCloseable {
             }
             throw failure;
         }
-        if (result.containsKey("error")) {
-            receipt.accept(result.getString("error"));
-            edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, "ERROR");
-            canUndo = result.getBoolean("canUndo", canUndo);
+        Status status = result.reason().status;
+        String text = message(result.reason(), rule == null);
+        receipt.accept(text);
+        canUndo = result.canUndo();
+        if (status != Status.CONFIRMED) {
+            edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, status == Status.UNKNOWN ? "UNCONFIRMED" : "ERROR");
             state = send(rule == null ? "status" : "cancelPreview");
-            state.putBoolean("commitConfirmed", false);
-            state.putString("message", result.getString("error"));
+            state.putString("messageKind", "WARNING");
+            state.putString("message", text);
         } else {
-            String committed = result.getString("message", rule == null ? "已撤销" : "规则已保存");
-            receipt.accept(committed);
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.INFO, "CONFIRMED");
-            canUndo = result.getBoolean("canUndo");
             if (rule != null && supportsPreviews && RuleManager.previewsEnabled(context)) {
                 String outcome = PreviewAttachment.store(context, capture, rule, request);
                 edit.report(Code.PREVIEW_RESULT, "ATTACHED".equals(outcome) ? DiagnosticLevel.INFO
                         : DiagnosticLevel.WARN, outcome);
             }
             state = send("reset", current);
-            state.putBoolean("commitConfirmed", true);
             String notice = state.getString("message", "");
-            state.putString("message", notice.isEmpty() ? committed : committed + " · " + notice);
+            if (notice.isEmpty()) state.putString("messageKind", "INFO");
+            state.putString("message", notice.isEmpty() ? text : text + " · " + notice);
         }
+        state.putString(CommitReceipt.STATUS, status.name());
         return state;
+    }
+
+    private static String message(CommitReceipt.Reason reason, boolean undo) {
+        return switch (reason) {
+            case APPLIED -> undo ? "已撤销" : "规则已保存";
+            case CONFLICT -> "操作被拒绝，请检查规则是否重复或已变化";
+            case NO_UNDO -> "没有可撤销的规则";
+            case UNAVAILABLE -> "操作未完成，请检查编辑授权或连接";
+            case UNCONFIRMED -> "操作结果未确认，请检查规则列表";
+        };
     }
 
     private record EditRef(String request, String phase, String app, String id) {

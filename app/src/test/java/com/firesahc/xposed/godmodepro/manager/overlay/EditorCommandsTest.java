@@ -15,11 +15,11 @@ public class EditorCommandsTest {
     @Test public void evidenceConditionsBindToTheExactCandidateEvenWhenTextContainsColons() {
         String options = "text:PREFIX:10:20";
         assertEquals("evidenceCondition:701:3:text:PREFIX:10:20",
-                EditorCommands.condition("evidence", 701, 3, options));
-        assertEquals("evidenceCondition:701:3:parent", EditorCommands.condition("evidence", 701, 3, "parent"));
-        assertEquals("condition:path", EditorCommands.condition("elements", 701, 3, "path"));
-        assertNull(EditorCommands.condition("evidence", 701, -1, options));
-        assertNull(EditorCommands.condition("windows", 701, 3, options));
+                EditorCommands.condition("evidence", 701, 3, null, null, options));
+        assertEquals("evidenceCondition:701:3:parent", EditorCommands.condition("evidence", 701, 3, null, null, "parent"));
+        assertEquals("condition:sample:UNIQUE:path", EditorCommands.condition("elements", 701, 3, "sample", "UNIQUE", "path"));
+        assertNull(EditorCommands.condition("evidence", 701, -1, null, null, options));
+        assertNull(EditorCommands.condition("windows", 701, 3, null, null, options));
     }
 
     private final EditorCommands commands = new EditorCommands();
@@ -78,14 +78,14 @@ public class EditorCommandsTest {
 
     @Test public void scopeCommandsSetAnExplicitModeForTheAcknowledgedSelection() {
         String feed = EditorRange.command("id", "UNIQUE", "FEED_ELEMENT", "AVAILABLE");
-        assertEquals("scope:set:id:FEED_ELEMENT", feed);
+        assertEquals("scope:set:id:UNIQUE:FEED_ELEMENT", feed);
         String card = EditorRange.command("id", "FEED_ELEMENT", "FEED_ROOT", "AVAILABLE");
-        assertEquals("scope:set:id:FEED_ROOT", card);
+        assertEquals("scope:set:id:FEED_ELEMENT:FEED_ROOT", card);
         assertNull(EditorRange.command("id", "FEED_ROOT", "FEED_ROOT", "AVAILABLE"));
         assertNull(EditorRange.command(null, "UNIQUE", "FEED_ROOT", "AVAILABLE"));
         assertNull(EditorRange.command("id", "UNIQUE", "FEED_ROOT", "UNSUPPORTED"));
         assertNull(EditorRange.command("id", "UNIQUE", "FEED_ELEMENT", "ROOT_SELECTED"));
-        assertEquals("scope:set:id:UNIQUE", EditorRange.command("id", "FEED_ROOT", "UNIQUE", "STALE"));
+        assertEquals("scope:set:id:FEED_ROOT:UNIQUE", EditorRange.command("id", "FEED_ROOT", "UNIQUE", "STALE"));
         commands.offer(feed);
         commands.offer(card);
         assertTrue(commands.hasBarrier());

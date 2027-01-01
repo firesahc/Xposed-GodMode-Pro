@@ -8,6 +8,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.Process;
 import android.os.RemoteException;
+import com.firesahc.xposed.godmodepro.ipc.EditorCommand;
 import com.firesahc.xposed.godmodepro.ipc.Discovery;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
@@ -185,11 +186,8 @@ final class TargetEntry extends ITarget.Stub {
                 }
                 // The toolbar's text field can transiently own focus even after Apply. Only
                 // draft configuration and status are safe during this handoff.
-                if (automatic && !state.focused() && !"status".equals(action)
-                        && (action == null || !action.startsWith("condition:") && !action.startsWith("scope:")
-                        && !action.startsWith("evidenceCondition:")
-                        && !action.startsWith("op:")
-                        && !action.equals("cancelPreview"))) {
+                EditorCommand command = EditorCommand.parse(action);
+                if (automatic && !state.focused() && !command.allowedWithoutFocus()) {
                     // Only this pre-dispatch refusal proves that reset had no side effects.
                     if ("reset".equals(action)) answer.putBoolean("resetAwaitingFocus", true);
                     throw new SecurityException();
@@ -197,9 +195,9 @@ final class TargetEntry extends ITarget.Stub {
                 main.removeCallbacks(expire);
                 main.postDelayed(expire, 8000);
                 if (editor == null) editor = new TargetEditor(runtime);
-                if (action != null && action.startsWith("op:pick:")) {
+                if (command.action().equals("op:pick")) {
                     answer = editor.command("status");
-                    if (action.equals("op:pick:" + answer.getString("selectionId"))
+                    if (command.matches(answer.getString("selectionId"), answer.getString("selectionMode"))
                             && answer.getBoolean("imageCapable")) {
                         main.removeCallbacks(forgetPick);
                         pick = editor.preparePick();
@@ -208,11 +206,11 @@ final class TargetEntry extends ITarget.Stub {
                             main.postDelayed(forgetPick, 180_000);
                         }
                     }
-                } else if (action != null && action.startsWith("resumePick:")) {
+                } else if (command.action().equals("resumePick")) {
                     TargetEditor.Pick pending = pick;
                     pick = null;
                     main.removeCallbacks(forgetPick);
-                    if (pending != null && action.equals("resumePick:" + pending.ticket())) {
+                    if (pending != null && command.value().equals(pending.ticket())) {
                         answer = editor.resumePick(pending);
                     } else answer = editor.command("status");
                 } else if ("capture".equals(action) || PreviewPixels.CAPTURE.equals(action)) {
@@ -223,7 +221,7 @@ final class TargetEntry extends ITarget.Stub {
                         PreviewPixels.put(answer, editor.takePreview());
                 } else if (PreviewPixels.PREVIEW.equals(action)) {
                     answer = editor.command("preview", true);
-                } else answer = editor.command(action);
+                } else answer = editor.execute(command, false);
                 if ("status".equals(action)) answer.putBoolean(PreviewPixels.SUPPORTED, true);
             } catch (RuntimeException invalid) {
                 answer.putBoolean("error", true);

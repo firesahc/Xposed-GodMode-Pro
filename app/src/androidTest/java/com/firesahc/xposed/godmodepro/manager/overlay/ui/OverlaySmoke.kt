@@ -24,7 +24,7 @@ object OverlaySmoke {
             override fun follow() = error("unexpected follow")
             override fun choose(id: String?) = error("unexpected choice")
             override fun runCommand(action: String) = error("unexpected command")
-            override fun pickImage(selectionId: String?) = error("unexpected picker")
+            override fun session() = 1L
         }
         fun <T> main(action: () -> T): T {
             val task = FutureTask { action() }
@@ -102,7 +102,12 @@ object OverlaySmoke {
             await("restored draft") {
                 hasWindowFocus() && input()?.getOrNull(SemanticsProperties.EditableText)?.text == "draft"
             }
-            main { window.back() }
+            main {
+                val next = Bundle(state).apply { putString("selectionId", "other") }
+                window.render(app.packageName + ":123", next)
+                check(!window.editing())
+                window.apply("text:EXACT:draft") // No command may escape the previous input.
+            }
             await("released focus") {
                 (layoutParams as LayoutParams).flags and LayoutParams.FLAG_NOT_FOCUSABLE != 0 && has(R.string.element_text)
             }

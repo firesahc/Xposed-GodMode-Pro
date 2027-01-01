@@ -1,5 +1,6 @@
 package com.firesahc.xposed.godmodepro.manager.overlay;
 
+import com.firesahc.xposed.godmodepro.ipc.EditorCommand;
 import java.util.ArrayDeque;
 
 /** Main-thread queue. Only the current command is submitted to the IPC worker. */
@@ -87,11 +88,15 @@ final class EditorCommands {
     long session() { return session; }
 
     static String candidate(String action, long version, int position) {
-        return action + ":" + version + ":" + position;
+        return EditorCommand.coordinate(action, version, position);
     }
 
-    static String condition(String page, long version, int position, String options) {
-        if ("elements".equals(page)) return "condition:" + options;
+    record Input(long session, String target, long window, String page, String selection,
+                 String mode, String role, long version, int position) {}
+
+    static String condition(String page, long version, int position, String id, String mode, String options) {
+        if ("elements".equals(page))
+            return id == null || mode == null ? null : EditorCommand.selected("condition", id, mode, options);
         if (!"evidence".equals(page) || position < 0) return null;
         return candidate("evidenceCondition", version, position) + ":" + options;
     }

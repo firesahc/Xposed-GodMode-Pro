@@ -83,7 +83,15 @@ final class WindowEditorSmoke {
         var parent = editor.command("prev");
         check(LinearLayout.class.getName().equals(parent.getString("elementClass")), "anonymous parent");
         String id = parent.getString("selectionId");
-        editor.command("op:set:" + id + ":op:gone");
+        String mode = parent.getString("selectionMode");
+        boolean path = parent.getBoolean("path");
+        String other = java.util.UUID.randomUUID().toString();
+        check(editor.command("condition:" + other + ":" + mode + ":path").getBoolean("path") == path,
+                "stale selection cannot toggle current path");
+        check(!editor.command("op:set:" + id + ":FEED_ROOT:op:gone").getBoolean("opAccepted"),
+                "same anchor with obsolete scope cannot configure operation");
+        check(editor.command("op:set:" + id + ":" + mode + ":op:gone").getBoolean("opAccepted"),
+                "current scope accepts operation");
         var candidate = editor.command("beginDescendant:" + coordinate(parent));
         check(candidate.getBoolean("choosingDescendant") && candidate.getInt("total") == 3
                 && "ELEMENT_DESCENDANT".equals(candidate.getString("evidenceRole")), "child scope");
@@ -188,7 +196,7 @@ final class WindowEditorSmoke {
     private static Rule capture(TargetEditor editor, Bundle initial, String text) {
         var selected = find(editor, initial, text);
         check(editor.command("clearEvidence").getBoolean("evidence"), "reject element-level clear");
-        var result = editor.command("op:set:" + selected.getString("selectionId") + ":op:gone");
+        var result = editor.command("op:set:" + selected.getString("selectionId") + ":" + selected.getString("selectionMode") + ":op:gone");
         check(result.getBoolean("canSave"), "select removal");
         return RuleCodec.decode(editor.capture());
     }

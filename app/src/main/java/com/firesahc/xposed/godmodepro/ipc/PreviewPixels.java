@@ -24,12 +24,10 @@ public final class PreviewPixels {
     private PreviewPixels() {}
 
     private static PreviewRegion region(Bundle reply) {
-        // Older injected processes only sent a local bitmap.
         return decodeRegion(reply.getString(KIND), reply.getFloatArray(BOUNDS));
     }
 
     static PreviewRegion decodeRegion(String kind, float[] bounds) {
-        if (kind == null && bounds == null) return PreviewRegion.TARGET;
         if (kind == null || bounds == null || bounds.length != 4)
             throw new IllegalArgumentException("Incomplete preview");
         return new PreviewRegion(PreviewRegion.Kind.valueOf(kind),

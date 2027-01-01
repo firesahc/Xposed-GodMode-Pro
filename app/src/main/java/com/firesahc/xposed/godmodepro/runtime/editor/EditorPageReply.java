@@ -7,7 +7,7 @@ import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.runtime.window.EditSession;
 import com.firesahc.xposed.godmodepro.runtime.window.ElementSelectionOptions;
 
-/** Writes V8 page fields from observed values. No navigation, live views or session access. */
+/** Writes V9 page fields from observed values. No navigation, live views or session access. */
 final class EditorPageReply {
     private EditorPageReply() {}
 

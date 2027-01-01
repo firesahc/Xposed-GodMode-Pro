@@ -1,5 +1,7 @@
 package com.firesahc.xposed.godmodepro.manager.overlay
 
+import com.firesahc.xposed.godmodepro.ipc.EditorCommand
+
 import android.content.res.ColorStateList
 import android.os.Bundle
 import android.os.Handler
@@ -68,7 +70,7 @@ internal class NavigationGesture(
         val next = position.coerceAtLeast(0) + direction
         if (next !in 0 until total) return finish()
         move(next)
-        command("seek:$version:$position")
+        command(EditorCommand.coordinate("seek", version, position))
         if (tracking) pending = schedule(125, Runnable(::step))
     }
 
@@ -77,11 +79,11 @@ internal class NavigationGesture(
         move(index)
         if (!tracking) {
             // Accessibility and keyboard changes have no touch lifecycle.
-            command("finish:$version:$position")
+            command(EditorCommand.coordinate("finish", version, position))
         } else if (pending == null) {
             pending = schedule(48, Runnable {
                 pending = null
-                command("seek:$version:$position")
+                command(EditorCommand.coordinate("seek", version, position))
             })
         }
     }
@@ -89,7 +91,7 @@ internal class NavigationGesture(
     fun finish() {
         if (!tracking) return
         cancel()
-        command("finish:$version:${position.coerceAtLeast(0)}")
+        command(EditorCommand.coordinate("finish", version, position.coerceAtLeast(0)))
     }
 
     fun cancel() {

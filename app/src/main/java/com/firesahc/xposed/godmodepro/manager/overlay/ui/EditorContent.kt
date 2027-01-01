@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.firesahc.xposed.godmodepro.R
+import com.firesahc.xposed.godmodepro.ipc.CommitReceipt
 import com.firesahc.xposed.godmodepro.manager.overlay.EditorPages.Recognition
 
 @Composable
@@ -83,8 +84,8 @@ internal fun windowFeedback(context: Context, state: Bundle, mode: Recognition):
             !state.containsKey("windowReady") -> R.string.editor_window_reload
             else -> R.string.editor_window_pending
         }
-        // Preserve both a positive and a negative receipt alongside the new observation.
-        val hasReceipt = state.containsKey("commitConfirmed") && message.isNotEmpty()
+        // Keep confirmed, rejected and unknown receipts alongside the new observation.
+        val hasReceipt = EditorFeedback.hasReceipt(state.getString(CommitReceipt.STATUS)) && message.isNotEmpty()
         return (if (hasReceipt) message + " · " else "") + context.getString(hint) to true
     }
     val feedback = when {

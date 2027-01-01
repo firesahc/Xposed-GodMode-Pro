@@ -9,6 +9,8 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Process;
 import android.os.RemoteException;
+import com.firesahc.xposed.godmodepro.ipc.CommitReceipt;
+import com.firesahc.xposed.godmodepro.ipc.CommitReceipt.Reason;
 import com.firesahc.xposed.godmodepro.ipc.Discovery;
 import com.firesahc.xposed.godmodepro.ipc.IAuthority;
 import com.firesahc.xposed.godmodepro.ipc.IResult;
@@ -391,7 +393,7 @@ public final class Authority extends IAuthority.Stub {
     }
 
     private void commit(Grant grant, String request, String rule, IResult result) {
-        Bundle reply = new Bundle();
+        Reason reason;
         EditHistory history = grant.history;
         EditHistory.Attempt attempt = null;
         try {
@@ -409,17 +411,17 @@ public final class Authority extends IAuthority.Stub {
                 write(grant, expected, attempt);
             }
             record(DiagnosticCodes.Code.COMMIT_CONFIRMED, app, request, -1);
-            reply.putString("message", rule == null ? "已撤销" : "规则已保存");
+            reason = Reason.APPLIED;
         } catch (Exception failure) {
             record(DiagnosticCodes.Code.COMMIT_UNCONFIRMED, grant.target.app, request, -1);
-            String error = attempt != null && attempt.uncertain() ? "操作结果未确认，请检查规则列表"
-                    : failure instanceof StoreConnection.Rejected ? "操作被拒绝，请检查规则是否重复或已变化"
-                    : rule == null && !history.canUndo() ? "没有可撤销的规则" : "操作未完成，请检查编辑授权或连接";
-            reply.putString("error", error);
+            reason = attempt != null && attempt.uncertain() ? Reason.UNCONFIRMED
+                    : failure instanceof StoreConnection.Rejected ? Reason.CONFLICT
+                    : rule == null && !history.canUndo() ? Reason.NO_UNDO : Reason.UNAVAILABLE;
         }
+        CommitReceipt receipt;
         synchronized (this) {
-            reply.putBoolean("canUndo", ownsGrant(grant) && history.canUndo());
+            receipt = new CommitReceipt(reason, ownsGrant(grant) && history.canUndo());
         }
-        try { result.complete(reply); } catch (RemoteException | RuntimeException ignored) { }
+        try { result.complete(receipt.encode(request)); } catch (RemoteException | RuntimeException ignored) { }
     }
 }

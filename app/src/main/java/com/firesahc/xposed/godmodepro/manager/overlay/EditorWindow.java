@@ -20,6 +20,7 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 
+import com.firesahc.xposed.godmodepro.ipc.EditorCommand;
 import com.firesahc.xposed.godmodepro.R;
 
 import java.util.List;
@@ -34,7 +35,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         void finish(int reason);
         void choose(String id);
         void follow();
-        void pickImage(String selectionId);
+        long session();
         void runCommand(String action);
     }
 
@@ -59,6 +60,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     private final float fontScale;
     private boolean closed;
     private String editing;
+    private EditorCommands.Input input;
     private boolean returningFocus, picking;
     private EditorOperation.Input recoverable;
     private Bundle latest;
@@ -97,14 +99,33 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (!closed && !picking && !busy && !folded && latest != null) events.runCommand(action);
     }
 
+    private EditorCommands.Input owner(String id, Bundle state) {
+        String current = state.getString("page");
+        boolean evidence = "evidence".equals(current);
+        return new EditorCommands.Input(events.session(), id, state.getLong("windowId"), current,
+                state.getString("selectionId"), state.getString("selectionMode"), state.getString("evidenceRole"),
+                evidence ? state.getLong("version") : 0, evidence ? state.getInt("position", -1) : -1);
+    }
+
+    boolean sameInput(String id, Bundle state) {
+        return input != null && input.equals(owner(id, state));
+    }
+
+    private boolean validInput() {
+        if (closed || busy || latest == null || !editing()) return false;
+        if (sameInput(target, latest)) return true;
+        cancelInput();
+        return false;
+    }
+
     void submit(String action) {
-        if (!busy && latest != null && OPERATION.equals(editing))
-            command("op:set:" + latest.getString("selectionId") + ":" + action);
+        if (OPERATION.equals(editing) && validInput())
+            command(EditorCommand.selected("op:set", input.selection(), input.mode(), action));
     }
 
     void pickImage() {
-        if (!closed && !busy && latest != null && OPERATION.equals(editing))
-            events.pickImage(latest.getString("selectionId"));
+        if (OPERATION.equals(editing) && validInput())
+            command(EditorCommand.selected("op:pick", input.selection(), input.mode(), null));
     }
 
     void choose(String id) {
@@ -147,7 +168,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     }
 
     private void condition(String options) {
-        String action = EditorCommands.condition(page, latest.getLong("version"), latest.getInt("position", -1), options);
+        String action = EditorCommands.condition(page, latest.getLong("version"), latest.getInt("position", -1),
+                latest.getString("selectionId"), latest.getString("selectionMode"), options);
         if (action != null) command(action);
     }
 
@@ -195,6 +217,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         }
         pages.rememberScroll(ui.savedScroll());
         recoverable = null;
+        input = owner(target, latest);
         editing = OPERATION;
         drawPage();
         ui.restoreScroll(0);
@@ -229,6 +252,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     void openInput(String key) {
         if (closed || busy || latest == null || pages.panel() != Panel.CONDITIONS || editing != null) return;
         pages.rememberScroll(ui.savedScroll());
+        input = owner(target, latest);
         editing = key;
         ui.getInput().load(key, latest);
         focusInput();
@@ -254,6 +278,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (editing == null) return;
         if (OPERATION.equals(editing)) operation.clearSensitiveInput();
         editing = null;
+        input = null;
         returningFocus = false;
         releaseInputFocus();
         ui.getInput().clear();
@@ -266,9 +291,11 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     }
 
     void apply(String options) {
-        if (closed || busy || latest == null || !editing() || OPERATION.equals(editing)) return;
+        if (OPERATION.equals(editing) || !validInput()) return;
+        String action = EditorCommands.condition(input.page(), input.version(), input.position(),
+                input.selection(), input.mode(), options);
         cancelInput();
-        condition(options);
+        if (action != null) command(action);
     }
 
     void show() {
@@ -428,10 +455,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
             changed = latest.getLong("windowId") != state.getLong("windowId")
                     || pages.panel() == Panel.WINDOW_DETAILS && (state.getInt("windowCount") == 0 || lostMarker);
         }
-        if (OPERATION.equals(editing) && latest != null
-                && !java.util.Objects.equals(latest.getString("selectionId"), state.getString("selectionId"))) {
-            closeInput();
-        }
+        if (editing != null && !sameInput(id, state)) closeInput();
         if (reconnected || whole || (!picking && "elements".equals(page) && windows)) recoverable = null;
         options = null;
         int scroll = 0;
@@ -479,6 +503,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
             pages = old.pages;
             recoverable = old.recoverable;
             editing = old.editing;
+            input = old.input;
+            if (editing != null && !sameInput(target, latest)) closeInput();
             picking = old.picking;
             if (picking) ui.getRoot().setVisibility(View.GONE);
         } else {

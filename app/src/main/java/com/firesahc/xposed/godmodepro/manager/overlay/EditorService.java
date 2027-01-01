@@ -158,9 +158,7 @@ public final class EditorService extends Service implements EditorWindow.Events 
         enqueue(action);
     }
 
-    @Override public void pickImage(String selectionId) {
-        if (selectionId != null) runCommand("op:pick:" + selectionId);
-    }
+    @Override public long session() { return commands.session(); }
 
     private void launchPicker(String ticket) {
         picking = new EditorCommands.ImageRequest(ticket, commands.session());
@@ -257,8 +255,6 @@ public final class EditorService extends Service implements EditorWindow.Events 
         } else if ("select".equals(action)) state = client.select(id);
         else state = client.command(action, message -> commands.received(work.session(), message),
                 () -> current(work));
-        if (state == null || !state.containsKey("page"))
-            throw new IllegalStateException("Unsupported editor protocol");
         return new Reply(id, state, null);
     }
 
@@ -312,7 +308,7 @@ public final class EditorService extends Service implements EditorWindow.Events 
                 boolean heartbeat = "status".equals(action) || "follow".equals(action);
                 if (target == null) window.waiting();
                 else if (!commands.hasBarrier() && (changed || !heartbeat
-                        || (!window.draggingSlider() && !window.editing()))) {
+                        || (!window.draggingSlider() && (!window.editing() || !window.sameInput(target, reply.state))))) {
                     if (action.startsWith("op:pick:")) {
                         String ticket = reply.state.getString("pickTicket");
                         if (ticket != null) {
@@ -322,7 +318,8 @@ public final class EditorService extends Service implements EditorWindow.Events 
                         Toast.makeText(this, R.string.op_target_lost, Toast.LENGTH_SHORT).show();
                     } else if (action.startsWith("op:")) window.operationReply(reply.state);
                     window.render(target, reply.state);
-                    commands.takeReceipt(); // The normal page carries the message.
+                    // A folded toolbar has no feedback surface. Leave its receipt for the toast below.
+                    if (!window.collapsed()) commands.takeReceipt();
                 }
             }
         }

@@ -5,8 +5,9 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PreviewPixelsTest {
-    @Test public void supportsLegacyAndWindowPlacement() {
-        assertEquals(PreviewRegion.TARGET, PreviewPixels.decodeRegion(null, null));
+    @Test public void requiresExplicitPlacement() {
+        assertThrows(IllegalArgumentException.class, () -> PreviewPixels.decodeRegion(null, null));
+        assertEquals(PreviewRegion.TARGET, PreviewPixels.decodeRegion("TARGET", new float[]{0,0,1,1}));
         assertEquals(PreviewRegion.WINDOW, PreviewPixels.decodeRegion("WINDOW", new float[]{0,0,1,1}));
         assertEquals(new PreviewRegion(PreviewRegion.Kind.CONTEXT, .1f, 0, .7f, 1),
                 PreviewPixels.decodeRegion("CONTEXT", new float[]{.1f, 0, .7f, 1}));

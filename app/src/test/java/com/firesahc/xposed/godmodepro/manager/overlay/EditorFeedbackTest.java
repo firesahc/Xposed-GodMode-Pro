@@ -41,11 +41,24 @@ public class EditorFeedbackTest {
         assertEquals("预览中 · 已隐藏 2 个元素", preview.summary("op:invisible"));
     }
 
-    @Test public void successfulOperationsAreNotWarnings() {
-        assertFalse(EditorFeedback.isWarningMessage("规则已保存"));
-        assertFalse(EditorFeedback.isWarningMessage("已撤销"));
-        assertFalse(EditorFeedback.isWarningMessage("预览中 · 1 个控件"));
-        assertTrue(EditorFeedback.isWarningMessage("预览失败"));
-        assertTrue(EditorFeedback.isWarningMessage("目标已改变，请重新选择"));
+    @Test public void receiptPresenceIsSeparateFromSeverity() {
+        assertTrue(EditorFeedback.hasReceipt("CONFIRMED"));
+        assertTrue(EditorFeedback.hasReceipt("REJECTED"));
+        assertTrue(EditorFeedback.hasReceipt("UNKNOWN"));
+        assertFalse(EditorFeedback.hasReceipt(null));
+        assertFalse(EditorFeedback.hasReceipt("invalid"));
+        assertFalse(EditorFeedback.isWarningMessage("CONFIRMED", "INFO"));
+        assertTrue(EditorFeedback.isWarningMessage("CONFIRMED", "WARNING"));
+        assertTrue(EditorFeedback.isWarningMessage("REJECTED", "INFO"));
+        assertTrue(EditorFeedback.isWarningMessage("UNKNOWN", "INFO"));
+        assertTrue(EditorFeedback.isWarningMessage("invalid", "INFO"));
+    }
+
+    @Test public void ordinaryMessagesUseStructuredKindsAndUnknownKindsWarn() {
+        assertFalse(EditorFeedback.isWarningMessage(null, "INFO"));
+        assertFalse(EditorFeedback.isWarningMessage(null, "PREVIEW"));
+        assertTrue(EditorFeedback.isWarningMessage(null, "WARNING"));
+        assertTrue(EditorFeedback.isWarningMessage(null, null));
+        assertTrue(EditorFeedback.isWarningMessage(null, "other"));
     }
 }

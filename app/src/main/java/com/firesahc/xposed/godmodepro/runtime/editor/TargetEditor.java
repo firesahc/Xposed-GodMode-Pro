@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.view.Display;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import com.firesahc.xposed.godmodepro.ipc.EditorCommand;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
@@ -115,7 +116,15 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
 
     public Bundle command(String action, boolean captureImage) {
         try {
-            return perform(action, captureImage);
+            return execute(EditorCommand.parse(action), captureImage);
+        } catch (IllegalArgumentException invalid) {
+            return state("指令格式错误");
+        }
+    }
+
+    public Bundle execute(EditorCommand command, boolean captureImage) {
+        try {
+            return perform(command, captureImage);
         } catch (RuntimeException error) {
             report(Edit.COMMAND_FAILED);
             reset();
@@ -123,11 +132,12 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         }
     }
 
-    private Bundle perform(String action, boolean captureImage) {
+    private Bundle perform(EditorCommand command, boolean captureImage) {
+        String action = command.action();
         // A drag uses only its frozen coordinates. No registry scan, matching or preview capture per tick.
         if ("cancelPreview".equals(action)) edit.cancelPreview();
         if (edit.stale()) return stale("列表项或窗口证据已改变，请重新选择");
-        if (action.startsWith("seek:")) return seek(action, false);
+        if (action.equals("seek")) return seek(command, false);
         List<WindowSession> windows = runtime.windows();
         windows.removeIf(w -> w.root().getDisplay() == null || w.root().getDisplay().getDisplayId() != Display.DEFAULT_DISPLAY
                 || !w.root().isShown() || w.root().getWindowVisibility() != View.VISIBLE
@@ -165,7 +175,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             return state("");
         }
         if ("cancelPreview".equals(action)) return state("");
-        if (action.startsWith("finish:")) return seek(action, true);
+        if (action.equals("finish")) return seek(command, true);
         if ("back".equals(action)) {
             return windowPage("");
         }
@@ -188,24 +198,23 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             if (page == Page.WHOLE && edit.draft() == null) return prepareClose();
             return state("");
         }
-        if (action.startsWith("cancelEvidence:"))
-            return coordinates(action, "cancelEvidence") ? closeEvidence(false) : state("识别特征已变化，请重新确认");
+        if (action.equals("cancelEvidence"))
+            return coordinates(command) ? closeEvidence(false) : state("识别特征已变化，请重新确认");
         if (browsing) return state("请先结束快速浏览");
-        if (action.startsWith("confirmEvidence:")) {
-            if (!choosingEvidence() || !coordinates(action, "confirmEvidence"))
+        if (action.equals("confirmEvidence")) {
+            if (!choosingEvidence() || !coordinates(command))
                 return state("识别特征已变化，请重新确认");
             return closeEvidence(true);
         }
-        if (action.startsWith("evidenceCondition:")) {
+        if (action.equals("evidenceCondition")) {
             if (!choosingEvidence() || sequence == null || evidenceOptions == null)
                 return state("请先选择识别特征");
-            String prefix = "evidenceCondition:" + sequence.version() + ":" + position + ":";
-            if (!action.startsWith(prefix)) return state("识别特征已变化，请重新确认");
-            return configure(action.substring(prefix.length()));
+            if (!coordinates(command)) return state("识别特征已变化，请重新确认");
+            return configure(command.value());
         }
-        if (action.startsWith("beginDescendant:") || action.startsWith("clearDescendant:")) {
-            boolean clear = action.startsWith("clearDescendant:");
-            if (!coordinates(action, clear ? "clearDescendant" : "beginDescendant") || current() == null
+        if (action.equals("beginDescendant") || action.equals("clearDescendant")) {
+            boolean clear = action.equals("clearDescendant");
+            if (!coordinates(command) || current() == null
                     || choosingDescendant() || edit.previewing()) return state("选区已变化，请重新选择");
             if (role == EvidenceRole.WINDOW_ELEMENT) {
                 if (sequence.bindingRevision() != session.bindingRevision()) return stale("窗口特征已变化，请重新选择");
@@ -260,13 +269,14 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             return move(next);
         }
         if (page != Page.ELEMENTS) return state("请先进入控件浏览");
-        if (action.startsWith("op:")) {
+        if (command.selectionId() != null && (page != Page.ELEMENTS || edit.selection() == null
+                || !command.matches(edit.selectionId(), edit.options().mode().name())))
+            return state("选区或范围已变化，请重新选择控件");
+        if (action.equals("op:set")) {
             if (edit.selection() == null || edit.previewing()) return state("请先选择控件并取消预览");
             try {
                 if (edit.located() && !edit.valid()) return stale("内容或作用范围已变化，请重新选择");
-                String prefix = "op:set:" + edit.selectionId() + ":";
-                if (!action.startsWith(prefix)) return state("选区已变化，请重新选择控件");
-                String value = action.substring(prefix.length());
+                String value = command.value();
                 edit.configure("op:clear".equals(value) ? null : OperationCommand.decode(value));
                 Bundle accepted = state("");
                 accepted.putBoolean("opAccepted", true);
@@ -275,13 +285,12 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 return state("操作参数无效或超出规则限制");
             }
         }
-        if (action.startsWith("scope:set:")) {
-            String prefix = "scope:set:" + edit.selectionId() + ":";
-            if (edit.selection() == null || edit.previewing() || !action.startsWith(prefix))
+        if (action.equals("scope:set")) {
+            if (edit.selection() == null || edit.previewing())
                 return state("选区已变化，请重新选择控件");
             ElementSelectionOptions.Mode mode;
             try {
-                mode = ElementSelectionOptions.Mode.valueOf(action.substring(prefix.length()));
+                mode = ElementSelectionOptions.Mode.valueOf(command.value());
             } catch (IllegalArgumentException invalid) {
                 return state("未知匹配范围");
             }
@@ -292,15 +301,15 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             if (!edit.changeMode(mode)) return stale("卡片或窗口已变化，请重新选择");
             return state(reset ? "作用范围已更改，请重新选择移除或修改" : "");
         }
-        if (action.startsWith("condition:")) {
+        if (action.equals("condition")) {
             if (edit.selection() == null || edit.previewing()) return state("请先选择可编辑的控件");
-            return configure(action.substring(10));
+            return configure(command.value());
         }
         if ("preview".equals(action)) {
             if (edit.previewing()) {
                 edit.cancelPreview();
                 report(Edit.PREVIEW_CANCELLED);
-                return state("已取消预览");
+                return state("已取消预览", "INFO");
             }
             if (edit.operation() == null) return state("请先选择移除或修改");
             if (!edit.located()) return state("请先调整匹配条件");
@@ -310,7 +319,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             report(applied ? Edit.PREVIEW_APPLIED : Edit.PREVIEW_FAILED);
             return state(applied ? (edit.operation() instanceof Rule.Modify ? "预览中 · 已修改 " : "预览中 · 已隐藏 ")
                     + edit.selection().targetCount()
-                    + (edit.options().itemRoot() ? " 张卡片" : " 个控件") : "预览失败，请检查目标是否支持该操作");
+                    + (edit.options().itemRoot() ? " 张卡片" : " 个控件") : "预览失败，请检查目标是否支持该操作", applied ? "PREVIEW" : "WARNING");
         }
         return state("未知指令");
     }
@@ -358,11 +367,10 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         return state(message);
     }
 
-    private Bundle seek(String action, boolean finish) {
+    private Bundle seek(EditorCommand command, boolean finish) {
         if (!navigating() || sequence == null || session == null || edit.previewing()) return state("请重新浏览");
-        String[] parts = action.split(":", 3);
-        long version = Long.parseLong(parts[1]);
-        int target = Integer.parseInt(parts[2]);
+        long version = command.version();
+        int target = command.position();
         if (version != sequence.version()) return state("控件序列已变化，请重新浏览");
         if (finish) refreshSequence();
         var entry = sequence.at(target);
@@ -399,8 +407,8 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         return update(view, view == edit.selected() ? edit.options() : null);
     }
 
-    private boolean coordinates(String action, String command) {
-        return sequence != null && action.equals(command + ":" + sequence.version() + ":" + position);
+    private boolean coordinates(EditorCommand command) {
+        return sequence != null && command.version() == sequence.version() && command.position() == position;
     }
 
     private boolean choosingDescendant() {
@@ -467,7 +475,8 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     private Bundle prepareClose() {
-        return state(!edit.captureWindow() ? "缺少可靠标题，请返回窗口页添加识别特征" : "确认后将关闭匹配的弹窗");
+        return edit.captureWindow() ? state("确认后将关闭匹配的弹窗", "INFO")
+                : state("缺少可靠标题，请返回窗口页添加识别特征");
     }
 
     private void attach(WindowSession next) {
@@ -482,15 +491,12 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
 
     private Bundle configure(String command) {
         var options = choosingEvidence() ? evidenceOptions : edit.options();
-        if ("parent".equals(command) || "path".equals(command))
-            return applyOptions(options.structure("path".equals(command)));
-        String[] parts = command.split(":", 3);
-        if (parts.length != 3 || !("text".equals(parts[0]) || "description".equals(parts[0])))
-            return state("未知条件");
         try {
-            Rule.TextCondition condition = "IGNORE".equals(parts[1]) ? null
-                    : new Rule.TextCondition(Rule.Mode.valueOf(parts[1]), parts[2]);
-            return applyOptions(options.condition("text".equals(parts[0]), condition));
+            var change = EditorCommand.Condition.parse(command);
+            return switch (change.field()) {
+                case "path", "parent" -> applyOptions(options.structure("path".equals(change.field())));
+                default -> applyOptions(options.condition("text".equals(change.field()), change.text()));
+            };
         } catch (IllegalArgumentException invalid) {
             return state("条件格式错误");
         }
@@ -535,6 +541,10 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     private Bundle state(String message) {
+        return state(message, "WARNING");
+    }
+
+    private Bundle state(String message, String kind) {
         if (edit.evidenceInvalid() && page != Page.WINDOWS) return windowPage(message);
         highlight();
         var options = edit.options();
@@ -571,7 +581,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             putOriginals(out);
             EditorPageReply.selection(out, observed, selection, options, located, edit.selectionId(), edit.operation());
         }
-        EditorPageReply.actions(out, message, sequence == null || sequence.complete(), whole, editing,
+        boolean complete = sequence == null || sequence.complete();
+        if (!complete || !message.isEmpty()) out.putString("messageKind", complete ? kind : "WARNING");
+        EditorPageReply.actions(out, message, complete, whole, editing,
                 selection, edit.previewing(), edit.needsPreview(), edit.draft());
         return out;
     }
