@@ -15,6 +15,6 @@ python scripts/verify.py
 
 应用的 versionCode 取 HEAD 可达提交数。工作树干净且精确匹配仓内版本标签时使用纯版本号，标签与基线冲突会停止构建。其他情况沿用开发版时间戳命名。
 
-[工程设计与验收](docs/README.md) · [反馈问题](https://github.com/firesahc/Xposed-GodMode-Pro/issues) · [许可](LICENSE)
+[使用指南](docs/usage.md) · [项目架构](docs/architecture.md) · [设计与验收导航](docs/README.md) · [反馈问题](https://github.com/firesahc/Xposed-GodMode-Pro/issues) · [许可](LICENSE)
 
 继承 Xposed-GodMode 的提交历史及贡献记录。[支持作者](https://www.ifdian.net/a/firesahc)
