@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import com.firesahc.xposed.godmodepro.manager.overlay.EditorService
+import com.firesahc.xposed.godmodepro.manager.overlay.EditorSettings
 import com.firesahc.xposed.godmodepro.R
 import com.firesahc.xposed.godmodepro.manager.control.ControlClient
 import com.firesahc.xposed.godmodepro.storage.RuleManager
@@ -110,7 +110,7 @@ fun SettingsContent(
 
 @Composable
 private fun ToolbarTransparency(activity: MainActivity) {
-    val percent = remember(activity) { mutableIntStateOf(EditorService.toolbarTransparency(activity)) }
+    val percent = remember(activity) { mutableIntStateOf(EditorSettings.toolbarTransparency(activity)) }
     val title = stringResource(R.string.toolbar_transparency)
     val value = stringResource(R.string.toolbar_percent, percent.intValue)
     Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -126,11 +126,11 @@ private fun ToolbarTransparency(activity: MainActivity) {
             val next = raw.roundToInt()
             if (next != percent.intValue) {
                 percent.intValue = next
-                EditorService.setToolbarTransparency(activity, next)
+                EditorSettings.setToolbarTransparency(activity, next)
             }
         },
-        valueRange = 0f..EditorService.MAX_TRANSPARENCY.toFloat(),
-        steps = EditorService.MAX_TRANSPARENCY / 5 - 1,
+        valueRange = 0f..EditorSettings.MAX_TRANSPARENCY.toFloat(),
+        steps = EditorSettings.MAX_TRANSPARENCY / 5 - 1,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).semantics {
             contentDescription = title
             stateDescription = value

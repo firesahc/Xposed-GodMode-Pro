@@ -26,10 +26,46 @@ final class EditorCommands {
         String image() { return image; }
     }
 
+    // Freeze UI-owned intent before leaving the main thread. Only the worker reads
+    // current() off-thread. Never use a mutable target or mode after a Binder wait.
+    record Flight(String action, String target, boolean manual, long session, long generation, long started) {
+        // Split-screen manual selection may remain visible without holding focus.
+        boolean canResumePick(String foreground, boolean visible) {
+            return target != null && (manual ? visible : target.equals(foreground));
+        }
+    }
+
+    private static final long STALL_MS = 6_000;
+    private volatile Flight inFlight;
+
+    Flight begin(String action, String target, boolean manual, long generation, long now) {
+        if (busy()) throw new IllegalStateException("Concurrent editor request");
+        return inFlight = new Flight(action, target, manual, session, generation, now);
+    }
+
+    boolean busy() { return inFlight != null; }
+
+    boolean stalled(long now) {
+        Flight work = inFlight;
+        return work != null && now - work.started > STALL_MS;
+    }
+
+    boolean current(Flight work, EditorAccess access) {
+        return access.current(work.generation) && inFlight == work && session == work.session;
+    }
+
+    // A switch invalidates the reply, but the original worker still owns its slot
+    // until it returns. A duplicate callback cannot release a subsequent request.
+    boolean retire(Flight work) {
+        if (inFlight != work) return false;
+        inFlight = null;
+        return true;
+    }
+
     private final ArrayDeque<String> pending = new ArrayDeque<>();
     private volatile long session;
     // One command is in flight. The worker records its receipt before optional image I/O
-    // and page reset. Only this hand-off and session invalidation cross threads.
+    // and page reset. Receipt hand-off and invalidation share the same monitor.
     private String receipt;
 
     synchronized void received(long owner, String message) {

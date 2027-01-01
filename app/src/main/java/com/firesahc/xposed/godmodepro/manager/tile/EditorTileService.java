@@ -10,7 +10,8 @@ import android.service.quicksettings.TileService;
 
 import com.firesahc.xposed.godmodepro.R;
 import com.firesahc.xposed.godmodepro.manager.MainActivity;
-import com.firesahc.xposed.godmodepro.manager.overlay.EditorService;
+import com.firesahc.xposed.godmodepro.manager.overlay.EditorEntries;
+import com.firesahc.xposed.godmodepro.manager.overlay.EditorSettings;
 
 public final class EditorTileService extends TileService {
     @Override public void onTileAdded() {
@@ -27,8 +28,8 @@ public final class EditorTileService extends TileService {
         Tile tile = getQsTile();
         if (tile == null) return;
         tile.setLabel(getString(R.string.app_name));
-        int state = !EditorService.enabled(this) ? Tile.STATE_UNAVAILABLE
-                : EditorService.active() ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE;
+        int state = !EditorSettings.enabled(this) ? Tile.STATE_UNAVAILABLE
+                : EditorEntries.active() ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE;
         tile.setIcon(Icon.createWithResource(this, state == Tile.STATE_ACTIVE
                 ? R.drawable.ic_angel_normal : R.drawable.ic_angel_disable));
         tile.setState(state);
@@ -37,22 +38,22 @@ public final class EditorTileService extends TileService {
 
     @Override public void onClick() {
         super.onClick();
-        if (!EditorService.enabled(this)) {
+        if (!EditorSettings.enabled(this)) {
             update();
             return;
         }
-        long generation = EditorService.generation(this);
+        long generation = EditorSettings.generation(this);
         if (isLocked()) unlockAndRun(() -> toggle(generation));
         else toggle(generation);
     }
 
     @SuppressWarnings("deprecation")
     private void toggle(long generation) {
-        if (!EditorService.enabled(this) || generation != EditorService.generation(this)) {
+        if (!EditorSettings.enabled(this) || generation != EditorSettings.generation(this)) {
             update();
             return;
         }
-        if (EditorService.toggle(this, generation)) {
+        if (EditorEntries.toggle(this, generation)) {
             update();
             return;
         }

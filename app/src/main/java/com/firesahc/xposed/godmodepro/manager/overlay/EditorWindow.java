@@ -283,16 +283,16 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         ui.getRoot().addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
             if (r - l != oldR - oldL || b - t != oldB - oldT) v.post(this::reposition);
         });
-        params.alpha = EditorService.toolbarAlpha(EditorService.toolbarTransparency(context));
+        params.alpha = EditorSettings.toolbarAlpha(EditorSettings.toolbarTransparency(context));
         wm.addView(ui.getRoot(), params);
         ui.start();
-        EditorService.preferences(context).registerOnSharedPreferenceChangeListener(this);
+        EditorSettings.preferences(context).registerOnSharedPreferenceChangeListener(this);
         displays.registerDisplayListener(this, null);
     }
 
     @Override public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
-        if (closed || (key != null && !EditorService.TRANSPARENCY.equals(key))) return;
-        params.alpha = EditorService.toolbarAlpha(EditorService.toolbarTransparency(context));
+        if (closed || (key != null && !EditorSettings.TRANSPARENCY.equals(key))) return;
+        params.alpha = EditorSettings.toolbarAlpha(EditorSettings.toolbarTransparency(context));
         reposition();
     }
 
@@ -501,7 +501,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (closed) return;
         navigator.cancel();
         closed = true;
-        EditorService.preferences(context).unregisterOnSharedPreferenceChangeListener(this);
+        EditorSettings.preferences(context).unregisterOnSharedPreferenceChangeListener(this);
         displays.unregisterDisplayListener(this);
         try {
             wm.removeViewImmediate(ui.getRoot());

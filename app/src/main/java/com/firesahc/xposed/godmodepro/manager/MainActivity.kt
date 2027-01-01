@@ -16,7 +16,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.*
 import com.firesahc.xposed.godmodepro.R
-import com.firesahc.xposed.godmodepro.manager.overlay.EditorService
+import com.firesahc.xposed.godmodepro.manager.overlay.EditorEntries
+import com.firesahc.xposed.godmodepro.manager.overlay.EditorSettings
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<ManagerModel>()
@@ -30,7 +31,7 @@ class MainActivity : ComponentActivity() {
         private set
 
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        EditorService.refreshEntries(this)
+        EditorEntries.refreshEntries(this)
         refresh()
     }
 
@@ -44,25 +45,25 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
-        EditorService.refreshEntries(this)
+        EditorEntries.refreshEntries(this)
         model.reload()
     }
 
     private fun refresh() {
         overlay = Settings.canDrawOverlays(this)
         notificationsAllowed = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-        shortcut = EditorService.shortcutEnabled(this)
-        editingEnabled = EditorService.enabled(this)
+        shortcut = EditorSettings.shortcutEnabled(this)
+        editingEnabled = EditorSettings.enabled(this)
     }
 
     fun updateEditorPermission(enabled: Boolean) {
-        EditorService.setEnabled(this, enabled)
+        EditorEntries.setEnabled(this, enabled)
         refresh()
         if (enabled && !overlay) overlaySettings()
     }
 
     fun updateShortcut(enabled: Boolean) {
-        EditorService.shortcut(this, enabled)
+        EditorEntries.shortcut(this, enabled)
         refresh()
     }
 
