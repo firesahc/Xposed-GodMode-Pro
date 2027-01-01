@@ -2,6 +2,10 @@ package com.firesahc.xposed.godmodepro.manager.overlay;
 
 import org.junit.Test;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
 import static org.junit.Assert.*;
 
 public class EditorFlightTest {
@@ -54,6 +58,49 @@ public class EditorFlightTest {
         assertNull(commands.takeReceipt());
         assertTrue(commands.retire(work));
         assertFalse(commands.stalled(6_002));
+    }
+
+    @Test public void stopDuringBlockedSaveKeepsOnlyReceiptsAlreadyObserved() throws Exception {
+        for (boolean confirmed : new boolean[]{false, true}) {
+            var work = commands.begin("save", "A", false, 7, 100);
+            var waiting = new CountDownLatch(1);
+            var resume = new CountDownLatch(1);
+            var worker = new FutureTask<>(() -> {
+                if (confirmed) commands.received(work.session(), "saved");
+                waiting.countDown(); // blocked during capture or after confirmation, before reset
+                assertTrue(resume.await(5, TimeUnit.SECONDS));
+                assertFalse(commands.current(work, allowed));
+                commands.received(work.session(), "late");
+                return null;
+            });
+            new Thread(worker).start();
+            try {
+                assertTrue(waiting.await(5, TimeUnit.SECONDS));
+                assertTrue(commands.stalled(6101));
+                assertEquals(confirmed ? "saved" : null, commands.invalidate());
+            } finally {
+                resume.countDown();
+            }
+            worker.get(5, TimeUnit.SECONDS);
+            assertTrue(commands.retire(work));
+            assertNull(commands.takeReceipt());
+        }
+    }
+
+    @Test public void queuedGestureCannotSuppressReceiptOrCrossASelectionChange() {
+        var save = commands.begin("save", "A", true, 7, 1);
+        commands.offer("seek:1:1");
+        commands.offer("finish:1:2");
+        commands.offer("next");
+        commands.offer("seek:2:3");
+        commands.offer("seek:2:4");
+        commands.received(save.session(), "confirmed");
+        assertEquals("finish:1:2", commands.poll());
+        assertEquals("next", commands.poll());
+        assertEquals("confirmed", commands.invalidate());
+        assertNull(commands.poll());
+        assertTrue(commands.retire(save));
+        assertNull(commands.takeReceipt());
     }
 
     @Test public void pickerRecoveryUsesTheOriginalModeAndTarget() {

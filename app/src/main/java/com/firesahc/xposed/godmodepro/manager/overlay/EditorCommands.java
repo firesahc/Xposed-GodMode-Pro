@@ -107,12 +107,15 @@ final class EditorCommands {
         return takeReceipt();
     }
 
+    static boolean isSeek(String action) {
+        return action != null && action.startsWith("seek:");
+    }
+
     void offer(String action) {
         // A finger can cross hundreds of positions during one round trip. Do not
         // discard a release, a discrete step, or any command between gestures.
         String last = pending.peekLast();
-        if (last != null && last.startsWith("seek:")
-                && (action.startsWith("seek:") || action.startsWith("finish:"))) {
+        if (isSeek(last) && (isSeek(action) || action.startsWith("finish:"))) {
             pending.removeLast();
         }
         pending.addLast(action);
@@ -120,7 +123,7 @@ final class EditorCommands {
 
     boolean hasBarrier() {
         String last = pending.peekLast();
-        return last != null && !last.startsWith("seek:");
+        return last != null && !isSeek(last);
     }
 
     String poll() { return pending.pollFirst(); }

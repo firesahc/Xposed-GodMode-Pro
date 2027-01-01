@@ -154,7 +154,7 @@ public final class EditorService extends Service implements EditorWindow.Events 
 
     @Override public void runCommand(String action) {
         if (ending || picking != null || target == null || choosing) return;
-        if (!action.startsWith("seek:")) window.busy();
+        if (!EditorCommands.isSeek(action)) window.busy();
         enqueue(action);
     }
 
