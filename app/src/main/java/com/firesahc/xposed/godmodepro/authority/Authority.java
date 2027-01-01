@@ -47,7 +47,7 @@ public final class Authority extends IAuthority.Stub {
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
             r -> new Thread(r, "GodModePro-storage"));
     private final ForegroundTargets foreground = new ForegroundTargets();
-    private Grant active;
+    private final GrantSlot<Grant> grants = new GrantSlot<>();
     private long revision;
     private long epoch;
 
@@ -116,6 +116,7 @@ public final class Authority extends IAuthority.Stub {
         diagnostics.remove(key);
         record(DiagnosticCodes.Code.LINK_LOST, target.app, null, -1);
         foreground.report(key, false, false);
+        Grant active = grants.current();
         if (active != null && active.target == target) revoke();
         if (targets.values().stream().noneMatch(t -> t.app.equals(target.app)))
             snapshots.remove(target.app);
@@ -216,6 +217,7 @@ public final class Authority extends IAuthority.Stub {
         foreground.report(key, visible, focused);
         // A focusable input overlay can take focus while the same activity remains resumed.
         // Keep its draft but block all writes until focus returns. Never carry it to another app.
+        Grant active = grants.current();
         if (active != null && (active.target == sender ? !visible : active.automatic && visible && focused))
             revoke();
     }
@@ -229,27 +231,39 @@ public final class Authority extends IAuthority.Stub {
         }
     }
 
-    @Override public ITarget follow(String key, IBinder token) throws RemoteException {
-        return grant(key, token, true);
+    @Override public long grantRevision() {
+        requireOwner(Discovery.APP);
+        synchronized (this) { return grants.revision(); }
     }
 
-    @Override public ITarget select(String key, IBinder token) throws RemoteException {
-        return grant(key, token, false);
+    @Override public ITarget follow(String key, IBinder token, long expected, IBinder original) throws RemoteException {
+        return grant(key, token, true, expected, original);
     }
 
-    private ITarget grant(String key, IBinder token, boolean automatic) throws RemoteException {
+    @Override public ITarget select(String key, IBinder token, long expected, IBinder original) throws RemoteException {
+        return grant(key, token, false, expected, original);
+    }
+
+    private ITarget grant(String key, IBinder token, boolean automatic, long expected, IBinder original)
+            throws RemoteException {
         requireOwner(Discovery.APP);
         int uid = Binder.getCallingUid();
+        Target selected;
+        synchronized (this) {
+            grants.require(expected);
+            selected = targets.get(key);
+            if (selected == null || token == null || original != null && selected.remote.asBinder() != original)
+                throw new IllegalStateException("目标已退出或已更换");
+        }
         var running = processes();
         synchronized (this) {
-            Target selected = targets.get(key);
-            if (selected == null || token == null) throw new IllegalStateException("目标已退出");
-            if (!eligible(selected, running, automatic) || !foreground.visible(key)
+            grants.require(expected);
+            if (targets.get(key) != selected || !eligible(selected, running, automatic) || !foreground.visible(key)
                     || automatic && !foreground.accepts(key)) throw new IllegalStateException("前台目标已改变");
-            revoke();
             IBinder.DeathRecipient death = () -> lost(token);
             token.linkToDeath(death, 0);
-            active = new Grant(selected, token, death, new EditHistory(), automatic);
+            Grant next = new Grant(selected, token, death, new EditHistory(), automatic);
+            retire(grants.replace(expected, next));
             record(DiagnosticCodes.Code.GRANT_OPEN, selected.app, null, -1);
             try {
                 if (automatic) selected.remote.authorizeForeground(token, uid);
@@ -263,6 +277,7 @@ public final class Authority extends IAuthority.Stub {
     }
 
     @Override public synchronized void expireGrant(IBinder token) {
+        Grant active = grants.current();
         if (active != null && active.target.uid == Binder.getCallingUid()
                 && active.target.pid == Binder.getCallingPid()) lost(token);
     }
@@ -273,12 +288,15 @@ public final class Authority extends IAuthority.Stub {
     }
 
     private synchronized void lost(IBinder token) {
+        Grant active = grants.current();
         if (active != null && active.token == token) revoke();
     }
 
     private void revoke() {
-        Grant old = active;
-        active = null;
+        retire(grants.clear());
+    }
+
+    private void retire(Grant old) {
         if (old == null) return;
         record(DiagnosticCodes.Code.GRANT_REVOKE, old.target.app, null, -1);
         try { old.token.unlinkToDeath(old.death, 0); } catch (RuntimeException ignored) { }
@@ -323,6 +341,7 @@ public final class Authority extends IAuthority.Stub {
             SnapshotLoads.Load job;
             synchronized (this) {
                 if (expected != epoch || targets.values().stream().noneMatch(t -> t.app.equals(app))) return;
+                Grant active = grants.current();
                 if (active != null && active.target.app.equals(app)) active.history.forget(changedRuleIds);
                 // Keep the last validated snapshot until storage confirms its replacement.
                 job = snapshots.refresh(app);
@@ -332,7 +351,7 @@ public final class Authority extends IAuthority.Stub {
     }
 
     private boolean ownsGrant(Grant grant) {
-        return grant != null && grant == active && grant.token.isBinderAlive()
+        return grant != null && grant == grants.current() && grant.token.isBinderAlive()
                 && targets.get(grant.target.key) == grant.target;
     }
 
@@ -346,7 +365,7 @@ public final class Authority extends IAuthority.Stub {
         if (request == null || result == null || !UUID.fromString(request).toString().equals(request))
             throw new IllegalArgumentException();
         synchronized (this) {
-            Grant grant = active;
+            Grant grant = grants.current();
             if (!current(grant) || token != grant.token) throw new SecurityException();
             if (rule != null && !grant.target.app.equals(ActiveRules.decode(rule).packageName()))
                 throw new SecurityException();

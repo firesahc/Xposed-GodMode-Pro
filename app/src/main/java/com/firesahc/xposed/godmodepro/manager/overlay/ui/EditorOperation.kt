@@ -115,6 +115,8 @@ internal class EditorOperation(
         height = fields.height.copy(composition = null), opacity = fields.opacity.copy(composition = null),
         size = fields.size.copy(composition = null), replacement = fields.replacement.copy(composition = null))
 
+    fun inputWithPickedImage(image: String?) = input().copy(image = image ?: fields.image)
+
     fun restoreInput(input: Input) {
         fields = input
         setImage(input.image)

@@ -8,9 +8,9 @@ public class EditorCommandTest {
     private final String id = UUID.randomUUID().toString();
 
     @Test public void discoveryAndStorageRejectPreviousGeneration() {
-        assertEquals(9, Discovery.VERSION);
-        assertEquals(Discovery.APP + ".DISCOVER_V9", Discovery.ACTION);
-        assertEquals(Discovery.APP + ".STORAGE_V9", Discovery.STORAGE_ACTION);
+        assertEquals(10, Discovery.VERSION);
+        assertEquals(Discovery.APP + ".DISCOVER_V10", Discovery.ACTION);
+        assertEquals(Discovery.APP + ".STORAGE_V10", Discovery.STORAGE_ACTION);
     }
 
     @Test public void selectedCommandsBindBothAnchorAndScope() {

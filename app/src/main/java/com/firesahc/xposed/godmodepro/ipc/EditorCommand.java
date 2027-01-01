@@ -3,7 +3,7 @@ package com.firesahc.xposed.godmodepro.ipc;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import java.util.UUID;
 
-/** V9 target wire format. Parsed identity is evidence, never authorization. */
+/** V10 target wire format. Parsed identity is evidence, never authorization. */
 public record EditorCommand(String action, long version, int position, String selectionId,
                             String mode, String value) {
     public static String coordinate(String action, long version, int position) {

@@ -191,8 +191,7 @@ public final class EditorService extends Service implements EditorWindow.Events 
             manual = choosing = false;
             window.noConnection();
         } else {
-            boolean restored = request.ticket.equals(reply.state.getString("restoredPick"));
-            window.picked(request.image(), !restored && reply.state.getBoolean("reselectPick"));
+            boolean restored = window.picked(request, target, reply.state);
             window.render(target, reply.state);
             if (restored) {
                 window.picking(false);
@@ -234,7 +233,7 @@ public final class EditorService extends Service implements EditorWindow.Events 
             if (!current(work)) return null;
             if (candidate == null) return new Reply(null, null, null);
             id = candidate;
-            state = client.follow(id);
+            state = client.follow(id, () -> current(work));
         } else if (action.startsWith("resumePick:")) {
             // The picker can return a result before the original Activity resumes. Only poll
             // eligibility here. Never replay an edit, and never follow a different application.
@@ -243,6 +242,7 @@ public final class EditorService extends Service implements EditorWindow.Events 
                 if (!current(work)) return null;
                 if (SystemClock.elapsedRealtime() >= until) throw new IllegalStateException();
                 String foreground = client.foreground();
+                if (!current(work)) return null;
                 boolean visible = work.manual() && client.visibleTargets().contains(id);
                 long remaining = until - SystemClock.elapsedRealtime();
                 if (remaining <= 0) throw new IllegalStateException();
@@ -251,8 +251,8 @@ public final class EditorService extends Service implements EditorWindow.Events 
                 Thread.sleep(Math.min(100, remaining));
             }
             if (!current(work)) return null;
-            state = client.resumePick(id, work.manual(), action);
-        } else if ("select".equals(action)) state = client.select(id);
+            state = client.resumePick(id, work.manual(), action, () -> current(work));
+        } else if ("select".equals(action)) state = client.select(id, () -> current(work));
         else state = client.command(action, message -> commands.received(work.session(), message),
                 () -> current(work));
         return new Reply(id, state, null);
@@ -290,8 +290,11 @@ public final class EditorService extends Service implements EditorWindow.Events 
             if (reply == null) {
                 showReceipt(commands.invalidate());
                 target = null;
-                manual = choosing = false;
-                window.noConnection();
+                manual = false;
+                // A failed manual acquisition must not silently switch to automatic follow.
+                choosing = choosing || "select".equals(action);
+                if ("select".equals(action)) window.selectionFailed();
+                else window.noConnection();
             } else if (reply.options != null) {
                 window.showTargets(reply.options);
             } else if (reply.id == null && target != null && window.keepInputOnMissingTarget()) {

@@ -10,6 +10,7 @@ final class EditorCommands {
         final String ticket;
         private final long session;
         private boolean consumed;
+        private boolean replied;
         private String image;
 
         ImageRequest(String ticket, long session) {
@@ -25,6 +26,16 @@ final class EditorCommands {
         }
 
         String image() { return image; }
+
+        enum Recovery { RESTORE, RESELECT, IGNORE }
+
+        Recovery reply(long current, String restoredTicket, String reselectTicket) {
+            if (!consumed || replied || session != current) return Recovery.IGNORE;
+            replied = true;
+            if (restoredTicket != null)
+                return reselectTicket == null && ticket.equals(restoredTicket) ? Recovery.RESTORE : Recovery.IGNORE;
+            return ticket.equals(reselectTicket) ? Recovery.RESELECT : Recovery.IGNORE;
+        }
     }
 
     // Freeze UI-owned intent before leaving the main thread. Only the worker reads

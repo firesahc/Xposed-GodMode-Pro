@@ -88,7 +88,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         }
         reset();
         Bundle lost = stale("原控件已失效，请重新选择目标");
-        lost.putBoolean("reselectPick", true);
+        lost.putString("reselectTicket", pick.ticket());
         return lost;
     }
 

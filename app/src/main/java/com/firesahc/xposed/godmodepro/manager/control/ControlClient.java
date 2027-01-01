@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.os.RemoteException;
 
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
@@ -53,38 +54,50 @@ public final class ControlClient implements AutoCloseable {
         return connect().visibleTargets();
     }
 
-    /** A missing candidate is distinct from a failed V9 transaction. */
+    /** A missing candidate is distinct from a failed V10 transaction. */
     public String foreground() throws Exception {
         return connect().foreground();
     }
 
     /** Repeated polls preserve the current editor, preview, and undo history. */
-    public Bundle follow(String id) throws Exception {
+    public Bundle follow(String id, BooleanSupplier current) throws Exception {
         if (id == null) throw new IllegalArgumentException();
-        if (id.equals(following) && peer != null) return command("status");
-        return acquire(id, true);
+        if (id.equals(following) && peer != null) return command("status", current);
+        return acquire(id, true, null, current);
     }
 
-    public Bundle select(String id) throws Exception { return acquire(id, false); }
+    public Bundle select(String id, BooleanSupplier current) throws Exception {
+        return acquire(id, false, null, current);
+    }
 
-    /** Reacquire only the same registered target after the picker took foreground. */
-    public Bundle resumePick(String id, boolean manual, String action) throws Exception {
+    /** Only a pre-dispatch refusal of the old token permits reacquiring the original target. */
+    public Bundle resumePick(String id, boolean manual, String action, BooleanSupplier current) throws Exception {
         IBinder original = peer.asBinder();
         try {
-            command("status");
-        } catch (IllegalStateException expired) {
-            acquire(id, !manual);
+            command("status", current);
+        } catch (ExpiredGrant expired) {
+            acquire(id, !manual, original, current);
         }
         if (peer.asBinder() != original) throw new IllegalStateException("目标进程已变化");
-        return command(action);
+        return command(action, current);
     }
 
-    private Bundle acquire(String id, boolean automatic) throws Exception {
+    private static final class ExpiredGrant extends Exception {}
+
+    private static void checkCurrent(BooleanSupplier current) {
+        if (!current.getAsBoolean()) throw new IllegalStateException("编辑会话已切换");
+    }
+
+    private Bundle acquire(String id, boolean automatic, IBinder original, BooleanSupplier current) throws Exception {
+        checkCurrent(current);
         release();
+        checkCurrent(current);
+        IAuthority service = connect();
         token = new Binder();
         try {
-            peer = automatic ? connect().follow(id, token) : connect().select(id, token);
-            Bundle state = command("status");
+            peer = requestGrant(service, id, automatic, token, original, current);
+            Bundle state = command("status", current);
+            checkCurrent(current);
             following = automatic ? id : null;
             supportsPreviews = state.getBoolean(PreviewPixels.SUPPORTED);
             return state;
@@ -92,6 +105,16 @@ public final class ControlClient implements AutoCloseable {
             try { release(); } catch (Exception ignored) { }
             throw failure;
         }
+    }
+
+    // Observe and use a revision on the same Authority. Never retry a conflicting intent.
+    static ITarget requestGrant(IAuthority service, String id, boolean automatic, IBinder token,
+                                IBinder original, BooleanSupplier current) throws RemoteException {
+        checkCurrent(current);
+        long expected = service.grantRevision();
+        checkCurrent(current);
+        return automatic ? service.follow(id, token, expected, original)
+                : service.select(id, token, expected, original);
     }
 
     private static final class Answer extends IResult.Stub {
@@ -111,10 +134,6 @@ public final class ControlClient implements AutoCloseable {
         }
     }
 
-    private Bundle send(String action) throws Exception {
-        return send(action, () -> false);
-    }
-
     private Bundle send(String action, BooleanSupplier current) throws Exception {
         if (peer == null) throw new IllegalStateException("未选择目标");
         // The serial worker retains the original peer/token. Never retry a dispatched
@@ -122,6 +141,7 @@ public final class ControlClient implements AutoCloseable {
         long until = android.os.SystemClock.elapsedRealtime() + 1000;
         while (true) {
             Answer reply = new Answer();
+            checkCurrent(current);
             peer.command(token, action, reply);
             Bundle data = reply.await();
             if (!data.containsKey("error")) {
@@ -136,8 +156,10 @@ public final class ControlClient implements AutoCloseable {
                     throw malformed;
                 }
             }
+            boolean expired = "status".equals(action) && data.getBoolean("expiredGrant");
             boolean waiting = "reset".equals(action) && following != null && data.getBoolean("resetAwaitingFocus");
             PreviewPixels.close(data);
+            if (expired) throw new ExpiredGrant();
             if (!waiting || !current.getAsBoolean() || android.os.SystemClock.elapsedRealtime() >= until)
                 throw new IllegalStateException("编辑授权已失效");
             Thread.sleep(100);
@@ -146,8 +168,8 @@ public final class ControlClient implements AutoCloseable {
         }
     }
 
-    private Bundle command(String action) throws Exception {
-        return command(action, message -> {}, () -> false);
+    private Bundle command(String action, BooleanSupplier current) throws Exception {
+        return command(action, message -> {}, current);
     }
 
     public Bundle command(String action, Consumer<String> receipt, BooleanSupplier current) throws Exception {
@@ -155,13 +177,13 @@ public final class ControlClient implements AutoCloseable {
         boolean withImage = supportsPreviews && ("save".equals(action) || "preview".equals(action))
                 && RuleManager.previewsEnabled(context);
         if ("save".equals(action) || "undo".equals(action)) {
-            Bundle capture = "save".equals(action) ? send(withImage ? PreviewPixels.CAPTURE : "capture") : null;
+            Bundle capture = "save".equals(action) ? send(withImage ? PreviewPixels.CAPTURE : "capture", current) : null;
             try {
                 state = commit(capture, receipt, current);
             } finally {
                 PreviewPixels.close(capture);
             }
-        } else state = send(withImage ? PreviewPixels.PREVIEW : action);
+        } else state = send(withImage ? PreviewPixels.PREVIEW : action, current);
         state.putBoolean("canUndo", canUndo);
         return state;
     }
@@ -169,13 +191,13 @@ public final class ControlClient implements AutoCloseable {
     private Bundle commit(Bundle capture, Consumer<String> receipt,
                           BooleanSupplier current) throws Exception {
         // Capture may outlive the session. Never follow a stale capture with another command.
-        if (!current.getAsBoolean()) throw new IllegalStateException("编辑会话已切换");
+        checkCurrent(current);
         String rule = null;
         Bundle state;
         if (capture != null) {
             rule = capture.getString("rule");
             if (rule == null) {
-                state = send("cancelPreview");
+                state = send("cancelPreview", current);
                 state.putString("messageKind", "WARNING");
                 state.putString("message", capture.getBoolean("needsOperation") ? "请先选择移除或修改" : "目标已改变，请重新选择");
                 return state;
@@ -186,7 +208,7 @@ public final class ControlClient implements AutoCloseable {
         EditRef edit = EditRef.of(request, rule);
         IAuthority service = connect();
         // Discovery can block. A local refusal before dispatch is not an uncertain receipt.
-        if (!current.getAsBoolean()) throw new IllegalStateException("编辑会话已切换");
+        checkCurrent(current);
         edit.report(Code.EDIT_COMMAND, DiagnosticLevel.INFO, "REQUESTED");
         CommitReceipt result;
         try {
@@ -198,7 +220,7 @@ public final class ControlClient implements AutoCloseable {
             receipt.accept(message(CommitReceipt.Reason.UNCONFIRMED, rule == null));
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, "UNCONFIRMED");
             if (rule != null) {
-                try { send("cancelPreview"); }
+                try { send("cancelPreview", current); }
                 catch (Exception cleanup) { failure.addSuppressed(cleanup); }
             }
             throw failure;
@@ -209,7 +231,7 @@ public final class ControlClient implements AutoCloseable {
         canUndo = result.canUndo();
         if (status != Status.CONFIRMED) {
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, status == Status.UNKNOWN ? "UNCONFIRMED" : "ERROR");
-            state = send(rule == null ? "status" : "cancelPreview");
+            state = send(rule == null ? "status" : "cancelPreview", current);
             state.putString("messageKind", "WARNING");
             state.putString("message", text);
         } else {

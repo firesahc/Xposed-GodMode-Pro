@@ -3,7 +3,7 @@ package com.firesahc.xposed.godmodepro.ipc;
 import android.os.Bundle;
 import java.util.UUID;
 
-/** V9 change replies are bound to a single request. Target pages cannot confirm writes. */
+/** V10 change replies are bound to a single request. Target pages cannot confirm writes. */
 public record CommitReceipt(Reason reason, boolean canUndo) {
     public static final String STATUS = "commitStatus";
     private static final String REQUEST = "commitRequest";

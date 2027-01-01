@@ -119,6 +119,43 @@ object OverlaySmoke {
             main { window.picking(true) }
             main { check(!roots().single().isShown); window.picking(false) }
             await("visible again") { has(R.string.op_apply) }
+            main {
+                val id = app.packageName + ":123"
+                val original = Bundle(state).apply {
+                    putLong("windowId", 1)
+                    putBoolean("imageCapable", true)
+                }
+                window.render(id, original)
+                window.openOperation(false)
+                window.picking(true)
+                fun request() = EditorCommands.ImageRequest("ticket", events.session()).apply {
+                    check(accept("ticket", events.session(), null))
+                }
+                val restored = Bundle(original).apply { putString("restoredPick", "ticket") }
+                check(!window.picked(request(), id, original))
+                check(!window.picked(request(), "other", restored))
+                check(!window.picked(request(), id, Bundle(restored).apply { putLong("windowId", 2) }))
+                check(!window.picked(request(), id, Bundle(restored).apply { putString("selectionId", "other") }))
+                check(!window.picked(request(), id, Bundle(restored).apply { putString("selectionMode", "FEED_ROOT") }))
+                check(!window.picked(request(), id, Bundle(restored).apply { putBoolean("imageCapable", false) }))
+                check(!window.picked(request(), id, Bundle(restored).apply { putBoolean("editable", false) }))
+                check(window.picked(request(), id, restored))
+                window.render(id, restored)
+                window.picking(false)
+                check(window.editing())
+                window.picking(true)
+                val lost = Bundle().apply {
+                    putString("page", "windows")
+                    putString("reselectTicket", "ticket")
+                }
+                check(!window.picked(request(), id, lost))
+                window.render(id, lost)
+                window.picking(false)
+                window.render(id, Bundle(original).apply { putString("selectionId", "new") })
+                check(!window.editing())
+                window.resumeInput()
+                check(window.editing())
+            }
         } finally {
             main { window.close(); window.close(); check(roots().isEmpty()) }
         }

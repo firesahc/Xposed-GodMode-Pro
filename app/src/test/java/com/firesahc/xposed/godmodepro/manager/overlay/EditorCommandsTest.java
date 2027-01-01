@@ -1,6 +1,7 @@
 package com.firesahc.xposed.godmodepro.manager.overlay;
 
 import org.junit.Test;
+import com.firesahc.xposed.godmodepro.manager.overlay.EditorCommands.ImageRequest.Recovery;
 
 import static org.junit.Assert.*;
 
@@ -50,6 +51,35 @@ public class EditorCommandsTest {
         assertTrue(pending.accept("ticket", commands.session(), null));
         assertFalse(pending.accept("ticket", commands.session(), "late"));
         assertNull(pending.image());
+        assertEquals(Recovery.RESTORE, pending.reply(commands.session(), "ticket", null));
+    }
+
+    private EditorCommands.ImageRequest picked() {
+        var request = new EditorCommands.ImageRequest("ticket", commands.session());
+        assertTrue(request.accept("ticket", commands.session(), "new image"));
+        return request;
+    }
+
+    @Test public void onlyOneReplyToAnAcceptedPickerCanRestoreTheOriginalSession() {
+        long session = commands.session();
+        var pending = new EditorCommands.ImageRequest("ticket", session);
+        assertEquals(Recovery.IGNORE, pending.reply(session, "ticket", null));
+        var current = picked();
+        assertEquals(Recovery.RESTORE, current.reply(session, "ticket", null));
+        assertEquals(Recovery.IGNORE, current.reply(session, null, "ticket"));
+        var stale = picked();
+        commands.invalidate();
+        assertEquals(Recovery.IGNORE, stale.reply(commands.session(), "ticket", null));
+    }
+
+    @Test public void statusWrongTicketAndAmbiguousRepliesCannotRecoverAnImage() {
+        long session = commands.session();
+        assertEquals(Recovery.IGNORE, picked().reply(session, null, null));
+        assertEquals(Recovery.IGNORE, picked().reply(session, "other", null));
+        assertEquals(Recovery.IGNORE, picked().reply(session, "ticket", "ticket"));
+        assertEquals(Recovery.IGNORE, picked().reply(session, "ticket", "other"));
+        assertEquals(Recovery.IGNORE, picked().reply(session, null, "other"));
+        assertEquals(Recovery.RESELECT, picked().reply(session, null, "ticket"));
     }
 
     @Test public void rapidDragKeepsOnlyLastPosition() {

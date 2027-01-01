@@ -178,7 +178,10 @@ final class TargetEntry extends ITarget.Stub {
             Bundle answer = new Bundle();
             try {
                 if (grant == null || token != authorized || token != grant || caller != controller
-                        || !grant.isBinderAlive()) throw new SecurityException();
+                        || !grant.isBinderAlive()) {
+                    if ("status".equals(action)) answer.putBoolean("expiredGrant", true);
+                    throw new SecurityException();
+                }
                 ForegroundMonitor.State state = foreground.current();
                 if (!state.visible()) {
                     expire.run();
@@ -208,9 +211,9 @@ final class TargetEntry extends ITarget.Stub {
                     }
                 } else if (command.action().equals("resumePick")) {
                     TargetEditor.Pick pending = pick;
-                    pick = null;
-                    main.removeCallbacks(forgetPick);
                     if (pending != null && command.value().equals(pending.ticket())) {
+                        pick = null;
+                        main.removeCallbacks(forgetPick);
                         answer = editor.resumePick(pending);
                     } else answer = editor.command("status");
                 } else if ("capture".equals(action) || PreviewPixels.CAPTURE.equals(action)) {

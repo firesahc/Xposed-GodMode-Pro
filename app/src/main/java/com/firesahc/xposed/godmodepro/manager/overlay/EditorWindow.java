@@ -232,10 +232,19 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         if (!active && editing()) focusInput();
     }
 
-    void picked(String image, boolean reselect) {
-        if (!OPERATION.equals(editing) || operation.removing()) return;
-        if (image != null) operation.setImage(image);
-        if (reselect) recoverable = operation.input();
+    boolean picked(EditorCommands.ImageRequest request, String id, Bundle state) {
+        if (closed || !picking || !OPERATION.equals(editing) || operation.removing()
+                || !operation.getImageCapable() || latest == null || !sameInput(id, latest)) return false;
+        var recovery = request.reply(events.session(), state.getString("restoredPick"),
+                state.getString("reselectTicket"));
+        if (recovery == EditorCommands.ImageRequest.Recovery.RESELECT && "windows".equals(state.getString("page"))) {
+            recoverable = operation.inputWithPickedImage(request.image());
+            return false;
+        }
+        if (recovery != EditorCommands.ImageRequest.Recovery.RESTORE || !sameInput(id, state)
+                || !state.getBoolean("editable") || !state.getBoolean("imageCapable")) return false;
+        if (request.image() != null) operation.setImage(request.image());
+        return true;
     }
 
     void operationReply(Bundle state) {
@@ -401,6 +410,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
     }
 
     void noConnection() { disconnected(R.string.disconnected_hint, false); }
+
+    void selectionFailed() { disconnected(R.string.selection_failed, false); }
 
     void waiting() { disconnected(R.string.waiting_hint, false); }
 
