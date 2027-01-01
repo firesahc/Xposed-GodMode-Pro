@@ -51,7 +51,7 @@ internal class LogReader(root: File, private val filter: LogFilter, private val 
     }
     private val paging = Scan()
 
-    private fun checkCurrent() { if (generation != current()) throw IOException("Stale view") }
+    internal fun checkCurrent() { if (generation != current()) throw IOException("Stale view") }
 
     private fun decode(text: String, domain: String): JSONObject? {
         val row = JSONObject(text)

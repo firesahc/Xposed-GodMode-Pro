@@ -20,10 +20,33 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.firesahc.xposed.godmodepro.diagnostics.store.*
 import kotlinx.coroutines.*
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.*
 
-private class IncompleteExport : java.io.IOException()
+internal class IncompleteExport(cause: Exception) : java.io.IOException(cause)
+
+internal suspend fun writeDiagnosticExport(
+    validate: () -> Unit,
+    open: () -> OutputStream?,
+    delete: () -> Boolean,
+    write: suspend (OutputStream) -> Unit
+) {
+    validate()
+    currentCoroutineContext().ensureActive()
+    // A returned URI alone does not establish that we started writing the document.
+    val stream = checkNotNull(open())
+    try {
+        stream.use {
+            currentCoroutineContext().ensureActive()
+            write(it)
+        }
+    } catch (failure: Exception) {
+        val removed = runCatching(delete).getOrDefault(false)
+        if (!removed && failure !is CancellationException) throw IncompleteExport(failure)
+        throw failure
+    }
+}
 
 @Composable private fun Choice(options: List<String>, selected: Int, pick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -77,14 +100,15 @@ private class IncompleteExport : java.io.IOException()
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         val request = frozen
         frozen = null
-        if (uri != null) action("诊断包已导出") {
-            try {
-                val snapshot = checkNotNull(request)
-                checkNotNull(resolver.openOutputStream(uri, "wt")).use { snapshot.export(it) }
-            } catch (failure: Exception) {
-                if (runCatching { resolver.delete(uri, null, null) }.getOrDefault(0) == 0 && failure !is CancellationException)
-                    throw IncompleteExport()
-                throw failure
+        if (uri != null) {
+            if (request == null) notice = "导出请求已失效，请重新选择导出"
+            else action("诊断包已导出") {
+                writeDiagnosticExport(
+                    validate = request::checkCurrent,
+                    open = { resolver.openOutputStream(uri, "wt") },
+                    delete = { resolver.delete(uri, null, null) > 0 },
+                    write = request::export
+                )
             }
         }
     }
