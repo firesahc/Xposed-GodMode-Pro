@@ -26,16 +26,18 @@ import androidx.compose.ui.unit.sp
 import com.firesahc.xposed.godmodepro.R
 import com.firesahc.xposed.godmodepro.storage.RuleManager.Entry
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AppRulesHeading(count: Int?) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-        .semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.app_rules), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-        if (count != null) Summary(stringResource(R.string.rule_app_count, count))
+internal fun HomeHeading(title: String, summary: String? = null) {
+    FlowRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 6.dp)
+        .semantics(mergeDescendants = true) { heading() }, horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(title, Modifier.alignByBaseline().padding(end = 8.dp), color = MaterialTheme.colors.primary,
+            style = MaterialTheme.typography.subtitle2)
+        if (summary != null) Text(summary, Modifier.alignByBaseline(), style = MaterialTheme.typography.body2,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f))
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AppRuleAlbum(
     group: AppRules,
@@ -47,10 +49,10 @@ internal fun AppRuleAlbum(
     val enabled = group.entries.count { it.enabled() }
     val total = group.entries.size
     val secondary = MaterialTheme.colors.onSurface.copy(alpha = 0.65f)
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onOpenApp).heightIn(min = 48.dp)
             .padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.padding(end = 10.dp).size(28.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.padding(end = 8.dp).size(24.dp), contentAlignment = Alignment.Center) {
                 val icon = group.icon
                 if (icon != null) Image(icon, null, Modifier.fillMaxSize())
                 else Box(Modifier.fillMaxSize().background(MaterialTheme.colors.primary.copy(alpha = .1f), RoundedCornerShape(8.dp)),
@@ -59,16 +61,14 @@ internal fun AppRuleAlbum(
                         fontWeight = FontWeight.Medium, color = MaterialTheme.colors.primary)
                 }
             }
-            FlowRow(Modifier.weight(1f).padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(group.label, Modifier.alignByBaseline(), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(if (enabled == total) stringResource(R.string.rule_count, total)
-                    else stringResource(R.string.rule_enabled_count, enabled, total),
-                    Modifier.alignByBaseline(), fontSize = 13.sp, color = secondary)
-            }
+            Text(group.label, Modifier.weight(1f), fontSize = 14.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(if (enabled == total) stringResource(R.string.rule_count, total)
+                else stringResource(R.string.rule_enabled_count, enabled, total),
+                Modifier.padding(start = 8.dp), fontSize = 12.sp, color = secondary)
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = secondary)
         }
-        LazyRow(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 8.dp),
+        LazyRow(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(group.entries, key = { it.rule().id() }) { entry ->
                 AlbumCard(entry,
@@ -76,7 +76,6 @@ internal fun AppRuleAlbum(
                     onLongClick = { if (!model.saving) deleting = entry.rule().id() })
             }
         }
-        GroupDivider()
     }
     deleting?.let { id ->
         group.entries.find { it.rule().id() == id }?.let { entry ->

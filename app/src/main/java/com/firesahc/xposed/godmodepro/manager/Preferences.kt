@@ -1,18 +1,14 @@
 package com.firesahc.xposed.godmodepro.manager
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -48,34 +44,15 @@ internal fun NavigationPreference(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EditorPermission(enabled: Boolean, overlay: Boolean, shortcut: Boolean, onChange: (Boolean) -> Unit) {
-    val colors = MaterialTheme.colors
-    val surface = animateColorAsState(when {
-        !enabled -> colors.onSurface.copy(alpha = 0.06f)
-        !overlay -> colors.error.copy(alpha = 0.08f)
-        else -> colors.secondary.copy(alpha = 0.14f)
-    }, label = "Editor permission")
     val summary = when {
         !enabled -> R.string.master_off
         !overlay -> R.string.master_overlay
         shortcut -> R.string.master_shortcut
         else -> R.string.master_tile
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-        .clip(RoundedCornerShape(12.dp)).background(surface.value)
-        .toggleable(enabled, role = Role.Switch, onValueChange = onChange)
-        .heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        FlowRow(Modifier.weight(1f).padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(R.string.master), Modifier.alignByBaseline(), fontWeight = FontWeight.SemiBold)
-            Text(stringResource(summary), Modifier.alignByBaseline(), fontSize = 13.sp,
-                color = colors.onSurface.copy(alpha = 0.72f))
-        }
-        Switch(enabled, onCheckedChange = null)
-    }
+    Toggle(stringResource(R.string.master), enabled, summary = stringResource(summary), onChange = onChange)
 }
 
 @Composable

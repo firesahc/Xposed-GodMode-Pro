@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -51,6 +52,7 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
     val transferring = page == Page.IMPORT || page == Page.EXPORT
     val albumScrolls = rememberSaveableStateHolder()
     val homeScroll = rememberLazyListState()
+    val settingsScroll = rememberScrollState()
     val ruleScroll = rememberLazyListState()
     val app = model.apps?.find { it.pkg == pkg }
     val entry = app?.entries?.find { it.rule().id() == id }
@@ -61,7 +63,7 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                 page = transferOrigin
             }
             page == Page.DETAILS -> page = detailOrigin
-            page == Page.LOGS -> page = Page.SETTINGS
+            page == Page.LOGS || page == Page.ABOUT -> page = Page.SETTINGS
             page != Page.HOME -> page = Page.HOME
             else -> query = null
         }
@@ -117,16 +119,22 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                             field()
                         })
                     LaunchedEffect(Unit) { focus.requestFocus() }
-                } else Text(if (page == Page.RULES && app != null) app.label else stringResource(page.title),
-                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            },
-            navigationIcon = {
-                if (home && !search) Icon(painterResource(R.drawable.ic_angel_small), null,
-                    Modifier.padding(start = 12.dp).size(30.dp), tint = MaterialTheme.colors.primary)
-                else IconButton(onClick = ::back, enabled = !transferring || !transfer.committing) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                } else Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (home) {
+                        Icon(painterResource(R.drawable.ic_angel_small), null,
+                            Modifier.size(26.dp), tint = MaterialTheme.colors.primary)
+                        Spacer(Modifier.width(14.dp))
+                    }
+                    Text(if (page == Page.RULES && app != null) app.label else stringResource(page.title),
+                        fontWeight = if (home) FontWeight.Medium else FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             },
+            navigationIcon = if (home && !search) null else ({
+                IconButton(onClick = ::back, enabled = !transferring || !transfer.committing) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                }
+            }),
             actions = {
                 if (home && !search) {
                     IconButton(onClick = { query = "" }) {
@@ -162,7 +170,7 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                 }
             },
             backgroundColor = MaterialTheme.colors.surface, contentColor = MaterialTheme.colors.onSurface,
-            elevation = 0.dp
+            elevation = if (home) 2.dp else 0.dp
         )
         if (home || page == Page.RULES || page == Page.DETAILS) {
             if (model.failed) Preference(stringResource(R.string.rule_read_error), onClick = model::reload)
@@ -170,6 +178,8 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
         }
         when (page) {
             Page.SETTINGS -> SettingsContent(activity, activity.shortcut, activity.overlay, activity.notificationsAllowed,
+                scroll = settingsScroll,
+                about = { page = Page.ABOUT },
                 logs = { page = Page.LOGS },
                 importRules = { picker(arrayOf("*/*")) },
                 exportRules = { export(model.apps.orEmpty().flatMap { it.entries }) })
@@ -180,16 +190,11 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
             Page.HOME -> LazyColumn(state = homeScroll, contentPadding = PaddingValues(bottom = 16.dp)) {
                 if (!search) {
                     item {
+                        HomeHeading(stringResource(R.string.general))
                         EditorPermission(activity.editingEnabled, activity.overlay,
                             activity.notificationsAllowed && activity.shortcut, activity::updateEditorPermission)
-                        Row(Modifier.padding(horizontal = 12.dp)) {
-                            TextButton({ page = Page.GUIDE }, Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                Text(stringResource(R.string.guide))
-                            }
-                            TextButton({ page = Page.ABOUT }, Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                Text(stringResource(R.string.about))
-                            }
-                        }
+                        Preference(stringResource(R.string.guide)) { page = Page.GUIDE }
+                        Divider()
                     }
                 }
                 val results = model.apps?.takeUnless { model.failed }?.let { apps ->
@@ -198,7 +203,11 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
                         it.label.contains(filter, true) || it.pkg.contains(filter, true)
                     }
                 }
-                item { AppRulesHeading(results?.size) }
+                item {
+                    HomeHeading(stringResource(R.string.app_rules), results?.let { groups ->
+                        stringResource(R.string.rule_app_count, groups.size, groups.sumOf { it.entries.size })
+                    })
+                }
                 if (results != null) {
                     if (results.isEmpty()) item {
                         if (search) Preference(stringResource(R.string.no_match))

@@ -1,5 +1,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:locale="zh">
-    <string name="rule_app_count">%1$d 个应用</string>
+    <string name="general">通用</string>
+    <string name="rule_app_count">%1$d 个应用 · %2$d 条规则</string>
     <string name="master">启用编辑</string>
     <string name="master_off">关闭编辑不影响已有规则</string>
     <string name="master_overlay">请在设置中允许显示悬浮窗</string>

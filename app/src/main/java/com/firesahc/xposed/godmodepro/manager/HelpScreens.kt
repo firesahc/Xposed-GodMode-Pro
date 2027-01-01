@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.core.net.toUri
 import android.widget.Toast
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,6 +43,8 @@ fun SettingsContent(
     shortcut: Boolean,
     overlay: Boolean,
     notifications: Boolean,
+    scroll: ScrollState,
+    about: () -> Unit,
     logs: () -> Unit,
     importRules: () -> Unit,
     exportRules: () -> Unit
@@ -53,7 +56,7 @@ fun SettingsContent(
             } catch (_: Exception) { -1 }
         }
     }.value
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 16.dp)) {
         Section(stringResource(R.string.status_label))
         when {
             online == null -> Preference(stringResource(R.string.checking_status), stringResource(R.string.checking_hint))
@@ -100,6 +103,8 @@ fun SettingsContent(
         }
         NavigationPreference(stringResource(R.string.transfer_import), onClick = importRules)
         NavigationPreference(stringResource(R.string.transfer_export), onClick = exportRules)
+        GroupDivider()
+        NavigationPreference(stringResource(R.string.about), onClick = about)
     }
 }
 
