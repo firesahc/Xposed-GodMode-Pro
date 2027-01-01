@@ -99,6 +99,7 @@ public final class ElementEffectsSmoke {
             var attached = new FutureTask<Void>(() -> {
                 EditorOperationSmoke.verify(activity, icon);
                 WindowEditorSmoke.verify(activity, runtime);
+                EditorPageReplySmoke.verifyReentry(activity, runtime);
                 verifyModifications(activity, runtime, icon);
                 verifyRebinding(activity, runtime);
                 for (Scenario scenario : Scenario.values()) verifyWindow(activity, runtime, scenario);

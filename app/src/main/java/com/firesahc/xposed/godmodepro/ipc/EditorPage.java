@@ -2,22 +2,49 @@ package com.firesahc.xposed.godmodepro.ipc;
 
 import android.os.Bundle;
 
-/** V9 page identity. Optional observation fields such as windowReady are not defaulted here. */
+/** Editor page identity. Optional observation fields such as windowReady are not defaulted here. */
 public final class EditorPage {
     private EditorPage() {}
 
     public static void requireValid(Bundle page) {
-        if (page == null || !page.containsKey("windowId") || !page.containsKey("version")
-                || !page.containsKey("position"))
-            throw new IllegalArgumentException("Missing editor cursor");
-        validate(page.getString("page"), page.getBoolean("editable"), page.getString("selectionId"),
-                page.getString("selectionMode"), page.getString("evidenceRole"),
-                page.getLong("version", -1), page.getInt("position", -2));
+        if (page == null) throw new IllegalArgumentException("Missing editor page");
+        String name = page.getString("page");
+        long version = page.getLong("version", -1);
+        int position = page.getInt("position", -2);
+        validateCursor(name, page.getLong("windowId", -1), version, position, page.getInt("total", -1));
+        validate(name, Boolean.TRUE.equals(optional(page, "editable", Boolean.class)),
+                optional(page, "selectionId", String.class), optional(page, "selectionMode", String.class),
+                optional(page, "evidenceRole", String.class), version, position);
+        // The picker owner checks ticket correspondence. Do not hide conflicting replies
+        // by treating a field of the wrong type as absent.
+        optional(page, "pickTicket", String.class);
+        optional(page, "restoredPick", String.class);
+        optional(page, "reselectTicket", String.class);
+        optional(page, "imageCapable", Boolean.class);
+    }
+
+    // Typed Bundle getters silently treat a wrong type as an absent optional field.
+    @SuppressWarnings("deprecation")
+    private static <T> T optional(Bundle page, String key, Class<T> type) {
+        if (!page.containsKey(key)) return null;
+        Object value = page.get(key);
+        if (!type.isInstance(value)) throw new IllegalArgumentException("Invalid editor field " + key);
+        return type.cast(value);
+    }
+
+    static void validateCursor(String page, long window, long version, int position, int total) {
+        if (window < 0 || window == 0 && !"windows".equals(page))
+            throw new IllegalArgumentException("Invalid editor window");
+        if (total < 0 || (total == 0 ? position != -1 : position < 0 || position >= total))
+            throw new IllegalArgumentException("Invalid editor position");
+        boolean sequence = "elements".equals(page) || "evidence".equals(page);
+        if (sequence ? version <= 0 : version != 0 || total != 0)
+            throw new IllegalArgumentException("Inconsistent editor cursor");
     }
 
     static void validate(String page, boolean editable, String selection, String mode,
                          String role, long version, int position) {
-        if (version < 0 || position < -1 || page == null) throw new IllegalArgumentException("Invalid page");
+        if (page == null || editable && (version <= 0 || position < 0)) throw new IllegalArgumentException("Invalid page");
         switch (page) {
             case "elements" -> {
                 if (role != null) break;
@@ -28,7 +55,7 @@ public final class EditorPage {
                 }
             }
             case "evidence" -> {
-                if (selection == null && mode == null && (!editable || position >= 0)
+                if (selection == null && mode == null
                         && ("WINDOW_ELEMENT".equals(role) || "WINDOW_DESCENDANT".equals(role)
                         || "ELEMENT_DESCENDANT".equals(role))) return;
             }

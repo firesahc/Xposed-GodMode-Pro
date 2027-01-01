@@ -279,7 +279,8 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 String value = command.value();
                 edit.configure("op:clear".equals(value) ? null : OperationCommand.decode(value));
                 Bundle accepted = state("");
-                accepted.putBoolean("opAccepted", true);
+                if (command.matches(accepted.getString("selectionId"), accepted.getString("selectionMode")))
+                    accepted.putBoolean("opAccepted", true);
                 return accepted;
             } catch (IllegalArgumentException invalid) {
                 return state("操作参数无效或超出规则限制");
@@ -546,9 +547,10 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
 
     private Bundle state(String message, String kind) {
         if (edit.evidenceInvalid() && page != Page.WINDOWS) return windowPage(message);
-        highlight();
+        WindowSession owner = session;
         var options = edit.options();
         var selection = edit.selection();
+        highlight();
         boolean whole = page == Page.WHOLE && !choosingEvidence();
         boolean editing = page == Page.ELEMENTS && !choosingEvidence() && !browsing;
         Bundle out = EditorPageReply.cursor(page.name().toLowerCase(java.util.Locale.ROOT),
@@ -579,6 +581,10 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             EditorPageReply.descendant(out, edit.selected() instanceof android.view.ViewGroup,
                     edit.descendant() != null, edit.descendantInvalid(), edit.descendantMarker());
             putOriginals(out);
+            // Host getters can synchronously detach the selection or rebind its row.
+            // An unrelated row's rebind does not invalidate these editing objects.
+            if (session != owner || edit.stale() || selection != edit.selection() || options != edit.options())
+                return stale("控件已变化，请重新选择");
             EditorPageReply.selection(out, observed, selection, options, located, edit.selectionId(), edit.operation());
         }
         boolean complete = sequence == null || sequence.complete();
