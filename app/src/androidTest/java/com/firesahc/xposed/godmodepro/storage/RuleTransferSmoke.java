@@ -18,7 +18,9 @@ import com.firesahc.xposed.godmodepro.storage.RuleStorageService.Store;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -50,6 +52,8 @@ public final class RuleTransferSmoke {
         }
         isolated(context, RuleTransferSmoke::verifyUndoReplay);
         isolated(context, RuleTransferSmoke::verifyPendingUnion);
+        isolated(context, RuleTransferSmoke::verifyBatch);
+        isolated(context, RuleTransferSmoke::verifyExportSnapshot);
         isolated(context, store -> verifyPictures(context, store));
         isolated(context, store -> verifyCaptureRace(context, store, true));
         isolated(context, store -> verifyCaptureRace(context, store, false));
@@ -84,10 +88,10 @@ public final class RuleTransferSmoke {
     private static void verifyImport(Store store, Rule existing) throws Exception {
         Rule a = rule(A, id(), "Imported dialog");
         Rule b = rule(B, id(), "Disabled dialog");
-        RuleArchive archive = new RuleArchive(List.of(app(a, true), app(b, false)), false, List.of());
+        RuleArchive archive = new RuleArchive(List.of(app(a, true), app(b, false)), List.of());
         List<Entry> baseline = store.list();
         Set<String> selected = Set.of(A + "/" + a.id(), B + "/" + b.id());
-        var plan = RuleImportPlanner.plan(baseline, archive, selected, true, Set.of());
+        var plan = RuleImportPlanner.plan(baseline, archive, selected, true);
         SQLiteDatabase db = store.getWritableDatabase();
         db.execSQL("CREATE TRIGGER reject_second BEFORE INSERT ON pending_refresh " +
                 "WHEN EXISTS (SELECT 1 FROM pending_refresh) BEGIN SELECT RAISE(ABORT,'second package'); END");
@@ -113,7 +117,7 @@ public final class RuleTransferSmoke {
         } catch (RuleImportPlanner.Stale expected) {
             check(store.list().contains(new Entry(old, true)) && store.pending().isEmpty(), "stale plan mutated data");
         }
-        store.importRules(RuleImportPlanner.plan(store.list(), archive, selected, true, Set.of()));
+        store.importRules(RuleImportPlanner.plan(store.list(), archive, selected, true));
         List<Entry> imported = List.of(new Entry(a, true), new Entry(b, false), new Entry(existing, false));
         check(store.list().equals(imported), "replace or scope mismatch");
         check(store.pending().size() == 2, "missing package refresh");
@@ -133,8 +137,8 @@ public final class RuleTransferSmoke {
 
         // Restoring the original definition must not restore its old capture permission.
         var previous = store.pending().stream().filter(job -> job.app().equals(A)).findFirst().orElseThrow();
-        RuleArchive restore = new RuleArchive(List.of(app(old, true)), false, List.of());
-        store.importRules(RuleImportPlanner.plan(store.list(), restore, Set.of(A + "/" + old.id()), true, Set.of()));
+        RuleArchive restore = new RuleArchive(List.of(app(old, true)), List.of());
+        store.importRules(RuleImportPlanner.plan(store.list(), restore, Set.of(A + "/" + old.id()), true));
         store.acknowledge(previous);
         check(store.pending().stream().anyMatch(job -> job.app().equals(A) && !job.token().equals(previous.token())),
                 "old acknowledgement dropped newer refresh");
@@ -178,6 +182,127 @@ public final class RuleTransferSmoke {
         check(store.pending().isEmpty(), "current acknowledgement left older changes");
     }
 
+    private static void verifyBatch(Store store) {
+        Rule first = rule(A, id(), "First");
+        Rule second = rule(A, id(), "Second");
+        Rule other = rule(B, first.id(), "Unrelated");
+        Request save = new Request(A, id(), RuleCodec.encode(first), null);
+        store.transact(save);
+        check(store.attachPreview(first, webp(0xff0000ff), PreviewRegion.WINDOW, save.id()), "fixture preview");
+        store.transact(new Request(A, id(), RuleCodec.encode(second), null));
+        List<Entry> album = store.list();
+        store.transact(new Request(B, id(), RuleCodec.encode(other), null));
+        List<Entry> before = store.list();
+        SQLiteDatabase db = store.getWritableDatabase();
+
+        // Failure after modifying multiple rules must also roll back pictures, capture tokens and refreshes.
+        db.execSQL("CREATE TRIGGER reject_batch BEFORE INSERT ON pending_refresh " +
+                "BEGIN SELECT RAISE(ABORT,'batch refresh'); END");
+        try {
+            store.change(album, null, true);
+            throw new AssertionError("batch failure ignored");
+        } catch (SQLiteException expected) {
+            check(expected.getMessage().contains("batch refresh"), "unexpected batch failure");
+        } finally {
+            db.execSQL("DROP TRIGGER reject_batch");
+        }
+        check(before.equals(store.list()) && store.pending().isEmpty(), "partial batch after rollback");
+        check(DatabaseUtils.queryNumEntries(db, "capture_tokens") == 2, "batch rollback lost capture");
+
+        check(store.change(album, false, true) == 2, "wrong disable count");
+        check(store.list().equals(List.of(new Entry(first, false, true), new Entry(second, false),
+                new Entry(other, true))), "disable changed unrelated rule, image or order");
+        var disabled = store.pending();
+        check(disabled.size() == 1 && A.equals(disabled.get(0).app())
+                && new HashSet<>(disabled.get(0).ids()).equals(Set.of(first.id(), second.id())), "wrong batch refresh");
+        store.acknowledge(disabled.get(0));
+
+        var off = List.of(new Entry(first, false, true), new Entry(second, false));
+        check(store.change(off, false, true) == 0 && store.pending().isEmpty(), "no-op queued a refresh");
+        try {
+            store.change(List.of(off.get(0), new Entry(other, true)), null, false);
+            throw new AssertionError("cross-package change accepted");
+        } catch (IllegalArgumentException expected) {
+            check(store.list().size() == 3 && store.pending().isEmpty(), "cross-package deletion changed data");
+        }
+        check(store.change(List.of(off.get(1)), true, false) == 1, "wrong enable count");
+        var current = store.list();
+        try {
+            store.change(off, null, false);
+            throw new AssertionError("stale partial selection accepted");
+        } catch (RuleImportPlanner.Stale expected) {
+            check(current.equals(store.list()), "stale selection removed valid sibling");
+        }
+        Rule added = rule(A, id(), "New after select all");
+        store.transact(new Request(A, id(), RuleCodec.encode(added), null));
+        try {
+            store.change(current.subList(0, 2), null, true);
+            throw new AssertionError("stale select all accepted");
+        } catch (RuleImportPlanner.Stale expected) {
+            check(store.list().size() == 4, "changed album partially deleted");
+        }
+        check(store.change(current.subList(0, 2), null, false) == 2, "wrong partial delete count");
+        check(store.list().equals(List.of(new Entry(added, true), new Entry(other, true))),
+                "partial delete affected new or unrelated rule");
+        check(DatabaseUtils.queryNumEntries(db, "previews") == 0, "deleted rule leaked preview");
+        store.change(List.of(new Entry(added, true)), null, true);
+        check(store.list().equals(List.of(new Entry(other, true))), "delete all crossed package boundary");
+    }
+
+    private static void verifyExportSnapshot(Store store) throws Exception {
+        Rule a = rule(A, id(), "First");
+        Rule b = rule(A, id(), "Second");
+        Rule ignored = rule(A, id(), "Not selected");
+        Rule c = rule(B, a.id(), "Same UUID in another package");
+        var save = new Request(A, id(), RuleCodec.encode(a), null);
+        store.transact(save);
+        for (Rule rule : List.of(b, ignored, c))
+            store.transact(new Request(rule.packageName(), id(), RuleCodec.encode(rule), null));
+        byte[] pixels = webp(0xffabcdef);
+        var noPicture = new Entry(a, true);
+        check(store.attachPreview(a, pixels, PreviewRegion.WINDOW, save.id()), "export preview fixture");
+        expectStaleExport(store, noPicture);
+        var enabled = new Entry(a, true, true);
+        store.change(List.of(enabled), false, false);
+        expectStaleExport(store, enabled);
+        var disabled = new Entry(a, false, true);
+        var second = new Entry(b, true);
+        var other = new Entry(c, true);
+        var selection = List.of(second, disabled, other);
+        List<Entry> exported = new ArrayList<>();
+        store.exportSnapshot(selection, (entry, image) -> {
+            exported.add(entry);
+            if (entry.equals(disabled)) {
+                check(image != null && PreviewRegion.WINDOW.equals(image.region()) && Arrays.equals(pixels, image.webp()),
+                        "export lost preview or region");
+            } else check(image == null, "preview crossed package or UUID");
+        });
+        check(exported.equals(List.of(disabled, second, other)), "export changed scope, states or album order");
+        try {
+            store.exportSnapshot(selection, (entry, image) -> { throw new IOException("sink failure"); });
+            throw new AssertionError("export sink failure ignored");
+        } catch (IOException expected) {
+            check("sink failure".equals(expected.getMessage()) && !store.getReadableDatabase().inTransaction(),
+                    "failed export retained transaction");
+        }
+        Rule changed = rule(A, b.id(), "New definition");
+        store.importRules(plan(store, true, row(changed, null)));
+        expectStaleExport(store, second);
+        store.change(List.of(disabled), null, false);
+        expectStaleExport(store, disabled);
+    }
+
+    private static void expectStaleExport(Store store, Entry old) throws IOException {
+        try {
+            store.exportSnapshot(List.of(old), (entry, image) -> {
+                throw new AssertionError("stale export delivered a mismatched row");
+            });
+            throw new AssertionError("stale export accepted");
+        } catch (RuleImportPlanner.Stale expected) {
+            check(!store.getReadableDatabase().inTransaction(), "stale export retained transaction");
+        }
+    }
+
     private static void verifyPictures(Context context, Store store) throws Exception {
         Rule a = rule(A, id(), "First dialog");
         Rule b = rule(A, id(), "Second dialog");
@@ -189,11 +314,11 @@ public final class RuleTransferSmoke {
             File zip = File.createTempFile("archive-", ".zip", context.getCacheDir());
             File dir = Files.createTempDirectory(context.getCacheDir().toPath(), "archive-").toFile();
             try {
-                var app = new RuleArchive.App(A, true, List.of(row(a, file), row(b, file)));
-                RuleArchiveCodec.write(zip, new RuleArchive(List.of(app), true, List.of()));
+                var app = new RuleArchive.App(A, List.of(row(a, file), row(b, file)));
+                RuleArchiveCodec.write(zip, new RuleArchive(List.of(app), List.of()));
                 var archive = RuleArchiveCodec.read(zip, dir);
                 store.importRules(RuleImportPlanner.plan(store.list(), archive,
-                        Set.of(A + "/" + a.id(), A + "/" + b.id()), false, Set.of()));
+                        Set.of(A + "/" + a.id(), A + "/" + b.id()), false));
             } finally {
                 Files.deleteIfExists(zip.toPath());
                 File[] files = dir.listFiles();
@@ -211,17 +336,31 @@ public final class RuleTransferSmoke {
             byte[] second = webp(0xffff0000);
             Files.write(file.toPath(), second);
             var pictures = plan(store, true, row(a, file), row(b, null));
-            check(pictures.changes() == 0 && pictures.pictures() == 1, "expected picture-only plan");
+            check(pictures.changes() == 0 && pictures.pictures() == 0, "image-only change scheduled");
             store.importRules(pictures);
+            assertImage(store, a, first);
+            assertImage(store, b, first);
+            check(store.pending().isEmpty(), "picture-only import refreshed runtime");
+
+            Rule alias = rule(A, id(), "First dialog");
+            var toggle = new RuleArchive.Row(alias, false, row(alias, file).picture());
+            check(store.importRules(plan(store, true, toggle)) == 1, "state change did not carry image");
+            check(store.list().equals(List.of(new Entry(a, false, true), new Entry(b, true, true))),
+                    "state change lost local identity or sibling");
             assertImage(store, a, second);
             assertImage(store, b, first);
-            check(store.pending().isEmpty(), "picture update refreshed runtime");
+            var job = store.pending().get(0);
+            check(job.ids().equals(List.of(a.id())), "refresh used archive identity");
+            store.acknowledge(job);
+            store.importRules(plan(store, true, row(a, null)));
+            check(store.preview(a) == null, "state change retained stale image");
+            assertImage(store, b, first);
 
-            Rule changed = rule(A, a.id(), "Different definition");
+            Rule changed = rule(A, b.id(), "Different definition");
             store.importRules(plan(store, true, row(changed, null)));
-            check(store.list().equals(List.of(new Entry(changed, true)))
+            check(store.list().equals(List.of(new Entry(a, true), new Entry(changed, true)))
                     && DatabaseUtils.queryNumEntries(store.getReadableDatabase(), "previews") == 0,
-                    "definition replacement or removal left stale images");
+                    "overwriting a definition lost a sibling or retained a stale image");
         } finally {
             Files.deleteIfExists(file.toPath());
         }
@@ -237,15 +376,25 @@ public final class RuleTransferSmoke {
         try {
             Files.write(file.toPath(), imported);
             var merge = plan(store, false, row(a, file));
+            check(merge.changes() == 0 && merge.pictures() == 0, "preview should not be backfilled");
+            store.importRules(merge);
+            check(store.preview(a) == null && store.pending().isEmpty(), "backfill changed the database");
+
+            var toggle = plan(store, true, new RuleArchive.Row(a, false, row(a, file).picture()));
             if (editorFirst) {
                 check(store.attachPreview(a, editor, PreviewRegion.WINDOW, save.id()), "editor capture rejected");
-                store.importRules(merge);
+                try {
+                    store.importRules(toggle);
+                    throw new AssertionError("overwrite ignored a new local preview");
+                } catch (RuleImportPlanner.Stale expected) {
+                    check(store.pending().isEmpty() && store.list().get(0).enabled(), "stale overwrite changed state");
+                }
             } else {
-                store.importRules(merge);
+                store.importRules(toggle);
                 check(!store.attachPreview(a, editor, PreviewRegion.WINDOW, save.id()), "late capture replaced import");
+                check(!store.list().get(0).enabled() && store.pending().size() == 1, "missing state change");
             }
             assertImage(store, a, editorFirst ? editor : imported);
-            check(store.pending().isEmpty(), "capture race refreshed runtime");
         } finally {
             Files.deleteIfExists(file.toPath());
         }
@@ -257,15 +406,15 @@ public final class RuleTransferSmoke {
     }
 
     private static RuleImportPlanner.Plan plan(Store store, boolean replace, RuleArchive.Row... rows) {
-        var app = new RuleArchive.App(A, true, List.of(rows));
+        var app = new RuleArchive.App(A, List.of(rows));
         var keys = new HashSet<String>();
         for (var row : rows) keys.add(A + "/" + row.rule().id());
-        return RuleImportPlanner.plan(store.list(), new RuleArchive(List.of(app), true, List.of()),
-                keys, replace, Set.of());
+        return RuleImportPlanner.plan(store.list(), new RuleArchive(List.of(app), List.of()),
+                keys, replace);
     }
 
     private static void assertImage(Store store, Rule rule, byte[] expected) {
-        var image = store.exportPreview(rule);
+        var image = store.preview(rule);
         check(image != null && PreviewRegion.WINDOW.equals(image.region()) && Arrays.equals(image.webp(), expected),
                 "wrong preview or region");
     }
@@ -283,7 +432,7 @@ public final class RuleTransferSmoke {
     }
 
     private static RuleArchive.App app(Rule rule, boolean enabled) {
-        return new RuleArchive.App(rule.packageName(), true, List.of(new RuleArchive.Row(rule, enabled, null)));
+        return new RuleArchive.App(rule.packageName(), List.of(new RuleArchive.Row(rule, enabled, null)));
     }
 
     private static Rule rule(String app, String id, String title) {
