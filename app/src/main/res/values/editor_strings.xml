@@ -127,7 +127,7 @@
     <string name="remove_element">移除元素</string>
     <string name="remove_gone">收起空间</string>
     <string name="remove_keep">保留占位</string>
-    <string name="remove_gone_hint">隐藏元素，释放原有布局空间</string>
+    <string name="remove_gone_hint">隐藏元素并尝试收起空间。为避免滚动页面跳动，有时会保留原位置。</string>
     <string name="remove_keep_hint">隐藏元素，保留原有布局空间</string>
     <string name="op_clear_selection">清除选择</string>
     <string name="op_text_section">文字</string>

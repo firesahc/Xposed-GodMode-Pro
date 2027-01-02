@@ -312,6 +312,26 @@ public class RemovalEffectsTest {
         row.check(0, -1, -2, 1f);
     }
 
+    @Test public void savedScrollPreviewKeepsCollapseOnlyOnTheOriginalBinding() {
+        row.scrolling = other.scrolling = true;
+        assertTrue(apply(Map.of(), GONE));
+        row.check(8, 0, 0, 0f);
+
+        var saved = plan(Map.of("preview", GONE));
+        effects.clear();
+        effects.reconcile(saved, i -> row, null, v -> true, 0);
+        row.check(8, 0, 0, 0f);
+
+        // The same rule now resolves to another instance, then back to the first.
+        effects.reconcile(saved, i -> other, null, v -> true, 1);
+        row.check(0, -1, -2, 1f);
+        other.check(4, -1, -2, 0f);
+        effects.reconcile(saved, i -> row, null, v -> true, 2);
+        other.check(0, -1, -2, 1f);
+        row.check(4, -1, -2, 0f);
+        assertFalse(effects.applied(row, GONE));
+    }
+
     @Test public void scrollingLateMatchKeepsSpaceUntilEarlyCollapseAndSurvivesRefresh() {
         row.scrolling = true;
         apply(Map.of("a", GONE), null);
