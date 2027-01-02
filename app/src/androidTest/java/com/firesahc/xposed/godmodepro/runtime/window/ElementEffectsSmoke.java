@@ -96,6 +96,8 @@ public final class ElementEffectsSmoke {
             instrumentation.removeMonitor(monitor);
         }
         try {
+            WindowEditorSmoke.verifyDismissal(instrumentation, activity, runtime, false);
+            WindowEditorSmoke.verifyDismissal(instrumentation, activity, runtime, true);
             var attached = new FutureTask<Void>(() -> {
                 EditorOperationSmoke.verify(activity, icon);
                 WindowEditorSmoke.verify(activity, runtime);

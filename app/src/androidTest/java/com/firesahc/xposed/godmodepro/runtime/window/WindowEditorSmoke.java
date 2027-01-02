@@ -1,6 +1,13 @@
 package com.firesahc.xposed.godmodepro.runtime.window;
 
 import android.app.Activity;
+import android.app.Dialog;
+import android.app.Instrumentation;
+import android.view.Gravity;
+import android.widget.PopupWindow;
+import java.util.List;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.atomic.AtomicInteger;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
@@ -16,6 +23,77 @@ import com.firesahc.xposed.godmodepro.runtime.editor.TargetEditor;
 final class WindowEditorSmoke {
     private static void check(boolean ok, String step) {
         if (!ok) throw new AssertionError("Window editor: " + step);
+    }
+
+    private static void step(Instrumentation instrumentation, Runnable action) throws Exception {
+        var task = new FutureTask<Void>(action, null);
+        instrumentation.runOnMainSync(task);
+        task.get();
+        instrumentation.waitForIdleSync();
+    }
+
+    /** Drive actual Android owners through the editor, index and posted dismissal without persisting a rule. */
+    static void verifyDismissal(Instrumentation instrumentation, Activity activity, WindowRuntime runtime,
+                                boolean popup) throws Exception {
+        var closed = new AtomicInteger();
+        var editor = new TargetEditor(runtime);
+        var show = new FutureTask<LinearLayout>(() -> {
+            runtime.setRules(List.of());
+            var column = new LinearLayout(activity);
+            column.setOrientation(LinearLayout.VERTICAL);
+            label(column, android.R.id.title, "加载中…");
+            label(column, android.R.id.button1, "确认");
+            if (popup) {
+                var menu = new PopupWindow(column, 360, 220, true);
+                menu.setAnimationStyle(0);
+                menu.setOnDismissListener(closed::incrementAndGet);
+                menu.showAtLocation(activity.getWindow().getDecorView(), Gravity.CENTER, 0, 0);
+                runtime.onWindowShown(menu);
+            } else {
+                var dialog = new Dialog(activity);
+                dialog.setOwnerActivity(activity);
+                dialog.setContentView(column);
+                dialog.setOnDismissListener(ignored -> closed.incrementAndGet());
+                dialog.show();
+                runtime.onWindowShown(dialog);
+            }
+            return column;
+        });
+        instrumentation.runOnMainSync(show);
+        var column = show.get();
+        instrumentation.waitForIdleSync();
+        String kind = popup ? "POPUP" : "DIALOG";
+        step(instrumentation, () -> {
+            var page = editor.command("status");
+            for (int i = 1; i < page.getInt("windowCount") && !kind.equals(page.getString("windowKind")); i++)
+                page = editor.command("windowNext");
+            check(kind.equals(page.getString("windowKind")) && page.getBoolean("canClose"), kind + " owner");
+            pin(editor, "加载中…");
+            check(!editor.command("status").getBoolean("canDismiss"), kind + " single feature");
+            var button = find(editor, editor.command("beginEvidence:1"), "确认");
+            var ready = editor.command("confirmEvidence:" + coordinate(button));
+            check(ready.getBoolean("canDismiss"), kind + " distinct evidence");
+            check(editor.command("whole").getBoolean("canSave"), kind + " preview");
+            String encoded = editor.capture();
+            check(encoded != null && RuleCodec.decode(encoded) instanceof Rule.WindowRule, kind + " capture");
+            editor.reset();
+            check(runtime.setRules(List.of(encoded)), kind + " publish");
+            // The first plan already matched. Mutate before the queued close can run.
+            ((TextView) column.getChildAt(1)).setText("Other");
+        });
+        step(instrumentation, () -> {
+            check(closed.get() == 0 && column.isAttachedToWindow(), kind + " stale dismissal");
+            ((TextView) column.getChildAt(1)).setText("确认");
+            column.requestLayout();
+        });
+        for (int i = 0; i < 20 && closed.get() == 0; i++) {
+            android.os.SystemClock.sleep(50);
+            instrumentation.waitForIdleSync();
+        }
+        step(instrumentation, () -> {
+            check(closed.get() == 1 && !column.isAttachedToWindow(), kind + " matching dismissal");
+            runtime.setRules(List.of());
+        });
     }
 
     static void verify(Activity activity, WindowRuntime runtime) {

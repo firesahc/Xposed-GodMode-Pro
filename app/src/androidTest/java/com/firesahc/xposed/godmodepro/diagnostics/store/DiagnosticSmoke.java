@@ -15,19 +15,26 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
-/** Stock emulator only. No edits to the singleton, shared preferences or existing files. */
+/** Default smoke uses isolated data. The opt-in injected case writes and undoes one test-host rule. */
 public final class DiagnosticSmoke extends Instrumentation {
-    private boolean overlay;
+    private boolean overlay, injectedWindow;
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         overlay = arguments != null && "true".equals(arguments.getString("overlay"));
+        injectedWindow = arguments != null && "true".equals(arguments.getString("injectedWindow"));
         start();
     }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (injectedWindow) {
+                com.firesahc.xposed.godmodepro.manager.control.InjectedWindowSmoke.verify(getTargetContext());
+                result.putString("injectedWindow", "passed");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             Path root = Files.createTempDirectory(getTargetContext().getCacheDir().toPath(), "log-test-");
             try { verify(root); }
             finally {

@@ -304,7 +304,7 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
         check(commands.single() == "beginDescendant")
         state.putBoolean("descendant", true)
         state.putString("descendantLabel", "TextView · 广告")
-        render { check(has("TextView · 广告") && has(activity.getString(R.string.editor_clear_slot, 2))) }
+        render { check(has("TextView · 广告") && has(R.string.unset_evidence)) }
         state.apply {
             putString("page", "evidence")
             putString("evidenceRole", "WINDOW_DESCENDANT")
@@ -323,15 +323,15 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
         check(commands.last() == "path=false")
         state.putBoolean("choosingDescendant", false)
         state.putString("evidenceRole", "WINDOW_ELEMENT")
-        render { check(has(R.string.absolute_path) && has(R.string.change_evidence) && has(activity.getString(R.string.editor_clear_slot, 2))) }
+        render { check(has(R.string.absolute_path) && has(R.string.change_evidence) && has(R.string.unset_evidence)) }
         state.putBoolean("descendant", false)
         render { check(enabled(R.string.set_evidence) && !has(R.string.unset_evidence)) }
         state.putBoolean("descendant", true)
         state.remove("evidenceRole")
         state.putString("page", "elements")
         state.putString("selectionMode", "FEED_ELEMENT")
-        render { check(has(R.string.relative_path) && has(R.string.change_evidence) && has(activity.getString(R.string.editor_clear_slot, 2))) }
+        render { check(has(R.string.relative_path) && has(R.string.change_evidence) && has(R.string.unset_evidence)) }
         state.putString("selectionMode", "FEED_ROOT")
-        render { check(enabled(R.string.change_evidence) && has(activity.getString(R.string.editor_clear_slot, 2))) }
+        render { check(enabled(R.string.change_evidence) && has(R.string.unset_evidence)) }
     }
 }
