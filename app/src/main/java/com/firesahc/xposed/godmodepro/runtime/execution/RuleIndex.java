@@ -69,7 +69,7 @@ public final class RuleIndex {
         Map<Rule.WindowSelector, Integer> firstWindow = new HashMap<>();
         int[] targets = null, windows = null;
         for (int i = 0; i < rules.size(); i++) {
-            // Dismissals have stricter title checks and always run independently.
+            // Evaluate dismissal candidates independently of element result sharing.
             if (!(rules.get(i) instanceof ElementRule element)) continue;
             Integer previous = first.putIfAbsent(element.selector(), i);
             if (previous != null) {
@@ -114,28 +114,35 @@ public final class RuleIndex {
     }
 
     /** Preserve element contributions even when a dismissal might supersede them. */
-    public record Plan(boolean closeMatched, Map<String, List<Integer>> targets,
+    public record Plan(Set<String> closeRuleIds, Map<String, List<Integer>> targets,
                        Set<String> incomplete, List<Integer> previewTargets,
                        int previewEvidenceCount, int previewAmbiguousGroups,
                        Map<String, Rule.ElementOperation> operations, List<Integer> previewAnchors) {
-        public Plan(boolean closeMatched, Map<String, List<Integer>> targets, Set<String> incomplete,
+        public Plan(Set<String> closeRuleIds, Map<String, List<Integer>> targets, Set<String> incomplete,
                     List<Integer> previewTargets, int previewEvidenceCount, int previewAmbiguousGroups,
                     Map<String, Rule.ElementOperation> operations) {
-            this(closeMatched, targets, incomplete, previewTargets, previewEvidenceCount,
+            this(closeRuleIds, targets, incomplete, previewTargets, previewEvidenceCount,
                     previewAmbiguousGroups, operations, List.of());
         }
-        Plan(boolean closeMatched, Map<String, List<Integer>> targets, Set<String> incomplete,
+        Plan(Set<String> closeRuleIds, Map<String, List<Integer>> targets, Set<String> incomplete,
              List<Integer> previewTargets) {
-            this(closeMatched, targets, incomplete, previewTargets, previewTargets.size(), 0, Map.of());
+            this(closeRuleIds, targets, incomplete, previewTargets, previewTargets.size(), 0, Map.of());
         }
 
-        public Plan(boolean closeMatched, Map<String, List<Integer>> targets, Set<String> incomplete,
+        public Plan(Set<String> closeRuleIds, Map<String, List<Integer>> targets, Set<String> incomplete,
                     List<Integer> previewTargets, int previewEvidenceCount, int previewAmbiguousGroups) {
-            this(closeMatched, targets, incomplete, previewTargets, previewEvidenceCount,
+            this(closeRuleIds, targets, incomplete, previewTargets, previewEvidenceCount,
                     previewAmbiguousGroups, Map.of());
         }
 
+        public boolean closeMatched() { return !closeRuleIds.isEmpty(); }
+
+        public boolean confirms(Set<String> previous) {
+            return !Collections.disjoint(closeRuleIds, previous);
+        }
+
         public Plan {
+            closeRuleIds = Set.copyOf(closeRuleIds);
             previewAnchors = List.copyOf(previewAnchors);
             targets = Collections.unmodifiableMap(new HashMap<>(targets));
             incomplete = Collections.unmodifiableSet(new HashSet<>(incomplete));
@@ -182,7 +189,7 @@ public final class RuleIndex {
                   Function<Rule.ElementTargetSelector, ReferenceMatcher.Summary> matchElement) {
         if (preview != null) ActiveRules.validate(preview);
         ReferenceMatcher.Summary temporary = null;
-        boolean close = false;
+        Set<String> close = null;
         Map<String, List<Integer>> targets = new HashMap<>();
         Map<String, Rule.ElementOperation> operations = new HashMap<>();
         Set<String> incomplete = new HashSet<>();
@@ -212,7 +219,10 @@ public final class RuleIndex {
             }
             if (targetSlot == i || windowSlot == i) cache[i] = new Evidence(window, summary);
             if (rule instanceof Rule.WindowRule) {
-                close |= window == Status.MATCHED;
+                if (window == Status.MATCHED) {
+                    if (close == null) close = new HashSet<>();
+                    close.add(rule.id());
+                }
             } else {
                 var element = (ElementRule) rule;
                 if (preview != null && temporary == null && preview.packageName().equals(element.packageName())
@@ -228,6 +238,7 @@ public final class RuleIndex {
             if (matches != null && matches.size() < 48)
                 matches.add(describe(rule, snapshot, window, summary));
         }
+        if (close == null) close = Set.of();
         if (preview == null) return new Plan(close, targets, incomplete, List.of(),
                 0, 0, operations);
         if (temporary == null) temporary = matcher.apply(preview).summary();

@@ -362,6 +362,18 @@ public class RuleIndexTest {
         }
     }
 
+    @Test public void delayedDismissalMustConfirmAtLeastOneOriginalRule() {
+        var first = new WindowRule(id(), PKG, new WindowSelector(Kind.DIALOG, HOST, "Panel", UPDATE, null, null));
+        var second = new WindowRule(id(), PKG, new WindowSelector(Kind.DIALOG, HOST, "Panel",
+                new TextCondition(Mode.EXACT, "Another window"), null, null));
+        var index = new RuleIndex(PKG, List.of(RuleCodec.encode(first), RuleCodec.encode(second)));
+        var before = index.evaluate(panel(Kind.DIALOG, UPDATE.value()), null);
+        var after = index.evaluate(panel(Kind.DIALOG, "Another window"), null);
+        assertTrue(before.closeMatched() && after.closeMatched());
+        assertFalse(after.confirms(before.closeRuleIds()));
+        assertTrue(after.confirms(Set.of(first.id(), second.id())));
+    }
+
     @Test public void overlappingSelectorsKeepFallbackAndPreviewContributions() {
         WindowSelector update = new WindowSelector(Kind.POPUP, HOST, "Panel", UPDATE, null, null);
         ElementRule a = hide(update);

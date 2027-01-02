@@ -72,7 +72,7 @@ public class RemovalEffectsTest {
 
     private RuleIndex.Plan plan(Map<String, ElementOperation> rules) {
         var targets = rules.keySet().stream().collect(Collectors.toMap(id -> id, id -> List.of(1)));
-        return new RuleIndex.Plan(false, targets, Set.of(), List.of(1), 1, 0, rules);
+        return new RuleIndex.Plan(Set.of(), targets, Set.of(), List.of(1), 1, 0, rules);
     }
 
     private boolean apply(Map<String, ElementOperation> rules, ElementOperation preview) {
@@ -143,9 +143,9 @@ public class RemovalEffectsTest {
         assertFalse(early(Map.of("z", modify)));
         row.check(0, -1, 90, 1f);
         assertFalse(row.values.containsKey(Key.IMAGE));
-        var partial = new RuleIndex.Plan(false, Map.of(), Set.of("z"), List.of());
+        var partial = new RuleIndex.Plan(Set.of(), Map.of(), Set.of("z"), List.of());
         assertEquals(210, effects.reconcile(partial, i -> row, null, v -> true, 10).deadline());
-        var conflict = new RuleIndex.Plan(false, Map.of("a", List.of(1)), Set.of("z"), List.of(),
+        var conflict = new RuleIndex.Plan(Set.of(), Map.of("a", List.of(1)), Set.of("z"), List.of(),
                 0, 0, Map.of("a", RESIZE));
         effects.applyEarly(row, List.of("a"), conflict, true, () -> true);
         row.check(0, 300, 90, 0.4f);
@@ -212,7 +212,7 @@ public class RemovalEffectsTest {
     @Test public void incompleteFrameAfterTemporaryCollapseRestoresFormalResizeUntilDeadline() {
         assertTrue(apply(Map.of("formal", RESIZE), GONE));
         row.check(8, 0, 0, 0f);
-        var partial = new RuleIndex.Plan(false, Map.of(), Set.of("formal"), List.of());
+        var partial = new RuleIndex.Plan(Set.of(), Map.of(), Set.of("formal"), List.of());
         var outcome = effects.reconcile(partial, i -> row, null, v -> true, 10);
         row.check(0, 300, 120, 0.4f);
         assertTrue(outcome.deadline() < Long.MAX_VALUE);
@@ -233,7 +233,7 @@ public class RemovalEffectsTest {
 
     @Test public void inaccessibleDimensionsRejectWholeBatchAndReleaseTemporaryEffects() {
         other.broken = true;
-        var plan = new RuleIndex.Plan(false, Map.of(), Set.of(), List.of(1, 2));
+        var plan = new RuleIndex.Plan(Set.of(), Map.of(), Set.of(), List.of(1, 2));
         assertFalse(effects.reconcile(plan, i -> i == 1 ? row : other, Set.of(row, other),
                 v -> true, 0, GONE, "p").previewApplied());
         row.check(0, -1, -2, 1f);
@@ -263,7 +263,7 @@ public class RemovalEffectsTest {
 
     @Test public void repeatedEarlyMatchCannotRenewIncompleteDeadline() {
         assertTrue(collapse(row, Set.of("x")));
-        var partial = new RuleIndex.Plan(false, Map.of(), Set.of("x"), List.of());
+        var partial = new RuleIndex.Plan(Set.of(), Map.of(), Set.of("x"), List.of());
         long end = effects.reconcile(partial, i -> row, null, v -> true, 10).deadline();
         assertEquals(210, end);
         assertTrue(collapse(row, Set.of("x")));
@@ -338,7 +338,7 @@ public class RemovalEffectsTest {
         row.check(4, -1, -2, 0f);
         assertFalse(effects.applied(row, GONE));
         assertFalse(effects.applied(row, KEEP));
-        var partial = new RuleIndex.Plan(false, Map.of(), Set.of("a"), List.of());
+        var partial = new RuleIndex.Plan(Set.of(), Map.of(), Set.of("a"), List.of());
         assertEquals(210, effects.reconcile(partial, i -> row, null, v -> true, 10).deadline());
         row.check(4, -1, -2, 0f);
         assertTrue(collapse(row, List.of("a")));
@@ -369,7 +369,7 @@ public class RemovalEffectsTest {
     @Test public void failedPreviewBatchCannotPromoteLateFormalTarget() {
         row.scrolling = true;
         other.refuse = true;
-        var plan = new RuleIndex.Plan(false, Map.of("a", List.of(1)), Set.of(), List.of(1, 2),
+        var plan = new RuleIndex.Plan(Set.of(), Map.of("a", List.of(1)), Set.of(), List.of(1, 2),
                 2, 0, Map.of("a", GONE));
         assertFalse(effects.reconcile(plan, i -> i == 1 ? row : other, Set.of(row, other),
                 v -> true, 0, GONE, "preview").previewApplied());

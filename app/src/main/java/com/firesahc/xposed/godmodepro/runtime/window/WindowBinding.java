@@ -52,7 +52,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private final VisibilityLedger<View> visibility = new VisibilityLedger<>(access);
     private final Runnable checkContent = () -> {
         contentQueued = false;
-        evaluate(false);
+        evaluate();
     };
     private final Runnable dismiss = this::dismissIfCurrent;
     private ViewTreeObserver observer;
@@ -63,8 +63,10 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private final PropertyLedger<View> properties = new PropertyLedger<>(new ViewProperties());
     private final WindowEffects<View> effects = new WindowEffects<>(visibility, properties,
             this::safeSize, WindowBinding::hasScrollableAncestor);
-    private final Runnable retry = () -> evaluate(false);
-    private boolean dirty, contentQueued, closing;
+    private final Runnable retry = () -> evaluate();
+    private boolean dirty, contentQueued;
+    private record PendingClose(RuleIndex index, long revision, Set<String> ruleIds) {}
+    private PendingClose pendingClose;
     private long nextScan;
     private RuleIndex rules;
     private boolean evaluating, nestedAddition, staleFrameRequested;
@@ -108,7 +110,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
 
     private boolean current(RuleIndex index, long revision) {
         return !nestedAddition && observationCurrent(index, revision)
-                && !closing && previewRule == null;
+                && pendingClose == null && previewRule == null;
     }
 
     void viewAdded(View child) {
@@ -120,7 +122,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             nestedAddition = dirty = true;
             return;
         }
-        if (writing != null || observer == null || closing || previewRule != null) return;
+        if (writing != null || observer == null || pendingClose != null || previewRule != null) return;
         nestedAddition = false;
         RuleIndex index = rules;
         long revision = session.bindingRevision();
@@ -310,7 +312,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         WindowRuntime.Items reader = itemType;
         var parent = row == null ? null : row.getParent();
         boolean check = parent != null && reader != null && !stale && !evaluating && writing == null
-                && !closing && previewRule == null && earlyScans < SCANS_PER_PHASE
+                && pendingClose == null && previewRule == null && earlyScans < SCANS_PER_PHASE
                 && !index.collapseAnchors(session.ruleKind(), session.host()).isEmpty();
         boolean owned = effects.endBinding(affected, check);
         diagnostics.effects(visibility, false);
@@ -332,7 +334,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             effects.clear();
             main.removeCallbacks(retry);
             main.removeCallbacks(dismiss);
-            closing = false;
+            pendingClose = null;
         }
         rules = index;
         if (!registry.contains(session)) return;
@@ -345,7 +347,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             observer.addOnGlobalLayoutListener(this);
             observer.addOnPreDrawListener(this);
         }
-        evaluate(false);
+        evaluate();
     }
 
     boolean preview(Collection<View> expected, ElementRule rule, EditSession owner) {
@@ -362,7 +364,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     }
 
     void recheckExpansion() {
-        if (!evaluating && previewApplied) evaluate(false);
+        if (!evaluating && previewApplied) evaluate();
     }
 
     boolean restoring(EditSession owner) { return previewOwner == owner && !previewApplied; }
@@ -386,9 +388,9 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     @Override public boolean onPreDraw() {
         expireTickets();
         earlyScans = layoutScans = rechecks = 0;
-        if (closing) return false;
+        if (pendingClose != null) return false;
         long now = SystemClock.uptimeMillis();
-        if (dirty || now >= nextScan) return !evaluate(false, true);
+        if (dirty || now >= nextScan) return !evaluate(null, true);
         // Text may change without relayout. One trailing check covers the final invalidation.
         if (!contentQueued) contentQueued = main.postAtTime(checkContent, nextScan);
         return true;
@@ -396,8 +398,10 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
 
     /** Do not dismiss inside a traversal. Recheck attachment and evidence after yielding. */
     private void dismissIfCurrent() {
-        closing = false;
-        try { evaluate(true); }
+        PendingClose pending = pendingClose;
+        if (pending == null) return;
+        pendingClose = null;
+        try { evaluate(pending, false); }
         finally {
             if (registry.contains(session)) session.root().invalidate();
         }
@@ -439,9 +443,9 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         }
     }
 
-    private boolean evaluate(boolean commitClose) { return evaluate(commitClose, false); }
+    private boolean evaluate() { return evaluate(null, false); }
 
-    private boolean evaluate(boolean commitClose, boolean preDraw) {
+    private boolean evaluate(PendingClose pending, boolean preDraw) {
         if (!preDraw && previewOwner != null && previewOwner.recovering()) return false;
         if (!registry.contains(session)) return false;
         boolean previous = evaluating;
@@ -455,11 +459,15 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
             RuleIndex.Plan plan = match(current, observation.tree);
             if (plan != null && plan.closeMatched()) {
                 try {
-                    if (commitClose) {
-                        if (session.dismiss(observation::current)) return false;
+                    if (pending != null) {
+                        if (pending.index == current && pending.revision == observation.revision
+                                && plan.confirms(pending.ruleIds) && session.dismiss(observation::current)) return false;
+                        // A different rule must obtain its own first observation on the next draw.
+                        dirty = true;
                     } else if (session.canClose() && observation.current()) {
-                        if (!closing) closing = main.post(dismiss);
-                        if (closing) return true;
+                        if (pendingClose == null && main.post(dismiss))
+                            pendingClose = new PendingClose(current, observation.revision, plan.closeRuleIds());
+                        if (pendingClose != null) return true;
                     }
                 } catch (RuntimeException ignored) {
                     diagnostics.failure(WindowDiagnostics.Failure.CLOSE_FAILED);
@@ -471,9 +479,9 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
                 }
             }
             if (!observation.current()) return false;
-            if (closing) {
+            if (pendingClose != null) {
                 main.removeCallbacks(dismiss);
-                closing = false;
+                pendingClose = null;
             }
             staleFrameRequested = false;
             reconcile(observation, plan);
@@ -532,7 +540,8 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         main.removeCallbacks(retry);
         main.removeCallbacks(checkContent);
         main.removeCallbacks(dismiss);
-        closing = contentQueued = staleFrameRequested = false;
+        pendingClose = null;
+        contentQueued = staleFrameRequested = false;
         if (observer != null && observer.isAlive()) {
             observer.removeOnPreDrawListener(this);
             observer.removeOnGlobalLayoutListener(this);

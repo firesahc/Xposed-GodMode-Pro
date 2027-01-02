@@ -272,7 +272,7 @@ public class PropertyLedgerTest {
         host.put(Key.WIDTH, 45);
         refused = Key.WIDTH;
         var effects = new WindowEffects<Object>(new VisibilityLedger<>(null), ledger);
-        var plan = new RuleIndex.Plan(false, Map.of(), Set.of(), List.of(1));
+        var plan = new RuleIndex.Plan(Set.of(), Map.of(), Set.of(), List.of(1));
         var modify = new Modify(20, null, 0.5f, null, null, null);
         var result = effects.reconcile(plan, i -> view, Set.of(view), v -> true, 0, modify, "preview");
         assertFalse(result.previewApplied());
