@@ -25,7 +25,8 @@ final class DiagnosticRelay extends RemoteEvents {
     private ServiceConnection binding;
     private ILogIngress service;
     private long opened, lastUse, nextBind;
-    private boolean canCheckpoint, dirty;
+    private boolean canCheckpoint;
+    private final Checkpoints checkpoints = new Checkpoints();
     private boolean canReportPolicy;
     private final AtomicBoolean receiptsChanged = new AtomicBoolean();
 
@@ -90,15 +91,21 @@ final class DiagnosticRelay extends RemoteEvents {
         }
         boolean caller() { return valid && Binder.getCallingUid() == uid && Binder.getCallingPid() == pid; }
         @Override public String[] policy() { return caller() ? policy.wire(app) : null; }
-        @Override public int capabilities() { return caller() ? 5 : 0; }
+        @Override public int capabilities() { return caller() ? ATOMIC_OFFER | CONFIRM_POLICY : 0; }
         @Override public void applied(long generation, long version, int count, int total) {
-            var current = policy;
-            if (caller() && current.generation() == generation && current.version() == version
-                    && count == 1 && total == 1 && confirmed != current) {
+            // Aggregate counts are only accepted by the manager. Oneway calls have no reliable PID.
+        }
+        @Override public boolean confirmPolicy(long generation, long version) {
+            synchronized (DiagnosticRelay.this) {
+                var current = policy;
+                if (!caller() || !current.known() || current.generation() != generation
+                        || current.version() != version) return false;
+                if (confirmed == current) return true;
                 confirmed = current;
                 receiptsChanged.set(true);
-                wake(250);
             }
+            wake(250);
+            return true;
         }
         @Override public void checkpoint(long generation, long version, ILogCheckpoint callback) {
             // Target channels have no access to the manager's persistence state.
@@ -160,29 +167,65 @@ final class DiagnosticRelay extends RemoteEvents {
     }
 
     private void reportPolicy() throws android.os.RemoteException {
-        if (!canReportPolicy || !receiptsChanged.getAndSet(false)) return;
         int count = 0, total = 0;
-        for (var c : channels.values()) {
-            if (!c.valid) continue;
-            total++;
-            if (c.confirmed == policy) count++;
+        synchronized (this) {
+            if (!canReportPolicy || !receiptsChanged.getAndSet(false)) return;
+            for (var c : channels.values()) {
+                if (!c.valid) continue;
+                total++;
+                if (c.confirmed == policy) count++;
+            }
         }
         service.applied(policy.generation(), policy.version(), count, total);
     }
 
-    private void disconnect() {
-        if (dirty) {
+    /** Worker only. Coalesce accepted batches until the first quiet pump or connection boundary. */
+    static final class Checkpoints {
+        private LogPolicy pending;
+
+        interface Request {
+            void send(LogPolicy expected, CompletableFuture<Boolean> reply) throws android.os.RemoteException;
+        }
+
+        void accepted(LogPolicy current) { pending = current; }
+
+        static boolean reusable(Loss failure) {
+            return failure != Loss.CHECKPOINT_TIMEOUT && failure != Loss.CHECKPOINT_UNAVAILABLE;
+        }
+
+        Loss settle(LogPolicy current, Request request, long timeoutMs) {
+            var expected = pending;
+            if (expected == null) return null;
+            pending = null; // Never retry an accepted prefix, even after a late or missing reply.
+            if (expected != current) return Loss.CHECKPOINT_STALE;
+            if (request == null) return Loss.CHECKPOINT_UNAVAILABLE;
             var result = new CompletableFuture<Boolean>();
             try {
-                if (canCheckpoint && service != null) {
-                    service.checkpoint(policy.generation(), policy.version(), new ILogCheckpoint.Stub() {
-                        @Override public void finished(boolean synced) { result.complete(synced); }
-                    });
-                    if (!result.get(2, TimeUnit.SECONDS)) lost(Loss.CHECKPOINT_FAILED, 1);
-                } else lost(Loss.CHECKPOINT_FAILED, 1);
-            } catch (Exception unavailable) { lost(Loss.CHECKPOINT_FAILED, 1); }
+                request.send(expected, result);
+                return result.get(timeoutMs, TimeUnit.MILLISECONDS) ? null : Loss.CHECKPOINT_REJECTED;
+            } catch (TimeoutException late) {
+                return Loss.CHECKPOINT_TIMEOUT;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return Loss.CHECKPOINT_UNAVAILABLE;
+            } catch (Exception | LinkageError unavailable) {
+                return Loss.CHECKPOINT_UNAVAILABLE;
+            }
         }
-        dirty = canCheckpoint = canReportPolicy = atomicIngress = false;
+    }
+
+    private boolean settle(LogPolicy current) {
+        var failure = checkpoints.settle(current, canCheckpoint && service != null ? (expected, result) ->
+                service.checkpoint(expected.generation(), expected.version(), new ILogCheckpoint.Stub() {
+                    @Override public void finished(boolean synced) { result.complete(synced); }
+                }) : null, 2000);
+        if (failure != null) checkpointIssue(failure);
+        return Checkpoints.reusable(failure);
+    }
+
+    private void disconnect() {
+        settle(policy);
+        canCheckpoint = canReportPolicy = atomicIngress = false;
         if (binding != null) try { context.unbindService(binding); } catch (RuntimeException ignored) { }
         binding = null; service = null;
     }
@@ -207,7 +250,11 @@ final class DiagnosticRelay extends RemoteEvents {
         if (!refresh.get() && local.size() == 0 && empty()) {
             if (service != null) try { reportPolicy(); }
             catch (android.os.RemoteException | RuntimeException unavailable) { disconnect(); return; }
-            if (service != null && now - lastUse < 10000) wake(10000 - (now - lastUse));
+            // Don't issue a synchronous offer to a peer that may still be frozen.
+            if (!settle(policy)) { disconnect(); return; }
+            now = SystemClock.elapsedRealtime();
+            long remaining = Math.min(10000 - (now - lastUse), 60000 - (now - opened));
+            if (service != null && remaining > 0) wake(remaining);
             else disconnect();
             return;
         }
@@ -219,9 +266,9 @@ final class DiagnosticRelay extends RemoteEvents {
                 service = bind();
                 try {
                     int flags = service.capabilities();
-                    atomicIngress = (flags & 1) != 0;
-                    canCheckpoint = (flags & 2) != 0;
-                    canReportPolicy = (flags & 4) != 0;
+                    atomicIngress = (flags & ILogIngress.ATOMIC_OFFER) != 0;
+                    canCheckpoint = (flags & ILogIngress.ASYNC_CHECKPOINT) != 0;
+                    canReportPolicy = (flags & ILogIngress.AGGREGATE_RECEIPTS) != 0;
                 } catch (android.os.RemoteException | RuntimeException legacy) {
                     atomicIngress = canCheckpoint = false;
                 }
@@ -237,6 +284,7 @@ final class DiagnosticRelay extends RemoteEvents {
                     return;
                 }
                 boolean changed = !next.equals(policy);
+                if (changed) settle(next); // Retire the prefix before clearing old-generation diagnostics.
                 update(next);
                 receiptsChanged.set(true);
                 for (Channel c : channels.values()) try { c.observer.changed(next.wire(c.app)); }
@@ -253,7 +301,7 @@ final class DiagnosticRelay extends RemoteEvents {
                 for (var event : events) scoped.add(event.toBuilder().authorityId(scope).bootScope(scope).build());
                 int status = send(service, policy, scoped);
                 if (status == STALE) refresh.set(true);
-                if (status == ACCEPTED) dirty = true;
+                if (status == ACCEPTED) checkpoints.accepted(policy);
             }
             for (var c : channels.values()) {
                 Batch b = take(c);
@@ -267,7 +315,7 @@ final class DiagnosticRelay extends RemoteEvents {
                     lost(Loss.UNKNOWN_DELIVERY, b.size);
                     throw failure;
                 }
-                if (result == ACCEPTED) dirty = true;
+                if (result == ACCEPTED) checkpoints.accepted(policy);
                 if (result == BUSY && retry(c, b)) continue;
                 if (result == STALE) refresh.set(true);
                 if (result != ACCEPTED) lost(switch (result) {

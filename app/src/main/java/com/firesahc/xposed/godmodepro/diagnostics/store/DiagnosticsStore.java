@@ -104,7 +104,7 @@ public final class DiagnosticsStore implements AutoCloseable {
         return new Health(applied ? "applied" : fetched == policy ? "read" : "pending",
                 applied ? ack.confirmed : 0, applied ? ack.total : 0, applied ? ack.time : 0,
                 writer.lastSyncMs(), lastRemote, sink.losses(), writer.failures(), writer.lowSpace(),
-                sink.lastCheckpoint, invalidBatches.get(), staleBatches.get(), disabledBatches.get(),
+                sink.checkpointSummary(), invalidBatches.get(), staleBatches.get(), disabledBatches.get(),
                 java.util.Collections.unmodifiableMap(lanes));
     }
 

@@ -3,6 +3,7 @@ package com.firesahc.xposed.godmodepro.diagnostics.core;
 import android.os.SystemClock;
 import com.firesahc.xposed.godmodepro.diagnostics.api.*;
 import com.firesahc.xposed.godmodepro.ipc.ILogIngress;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
@@ -15,8 +16,11 @@ public abstract class RemoteEvents implements DiagnosticSink {
             r -> new Thread(r, "GodModePro-diagnostics"));
 
     protected volatile boolean atomicIngress;
-    protected enum Loss { UNKNOWN_GENERATION, EXPIRED, FULL, EVICTED, TOO_LARGE, BUSY, STALE, INVALID, DISABLED, UNKNOWN_DELIVERY, UNAVAILABLE, CHECKPOINT_FAILED }
+    protected enum Loss { UNKNOWN_GENERATION, EXPIRED, FULL, EVICTED, TOO_LARGE, BUSY, STALE, INVALID,
+        DISABLED, UNKNOWN_DELIVERY, UNAVAILABLE, CHECKPOINT_TIMEOUT, CHECKPOINT_REJECTED,
+        CHECKPOINT_UNAVAILABLE, CHECKPOINT_STALE }
     private final AtomicLongArray losses = new AtomicLongArray(Loss.values().length);
+    private final EnumMap<Loss, long[]> checkpointTimes = new EnumMap<>(Loss.class);
     private final EventAggregator repeatedErrors = new EventAggregator(128, 10_000_000_000L);
 
     protected final void lost(Loss reason, int count) {
@@ -24,6 +28,13 @@ public abstract class RemoteEvents implements DiagnosticSink {
     }
 
     long pending(Loss reason) { return losses.get(reason.ordinal()); }
+
+    // Recorded and reported by the relay worker only. A warning may be emitted much later.
+    protected final void checkpointIssue(Loss reason) {
+        long now = System.nanoTime();
+        checkpointTimes.computeIfAbsent(reason, ignored -> new long[]{now, now})[1] = now;
+        lost(reason, 1);
+    }
 
     private BoundedEventBuffer buffer() {
         return new BoundedEventBuffer(capacity, capacity * 512, app == null ? 300000 : 60000,
@@ -51,6 +62,10 @@ public abstract class RemoteEvents implements DiagnosticSink {
 
     protected synchronized void update(LogPolicy next) {
         if (policy.equals(next)) return;
+        if (app == null && policy.generation() != next.generation()) {
+            for (Loss reason : checkpointTimes.keySet()) losses.set(reason.ordinal(), 0);
+            checkpointTimes.clear();
+        }
         policy = LogPolicy.UNKNOWN;
         synchronized (local) {
             lost(Loss.STALE, local.size());
@@ -174,8 +189,12 @@ public abstract class RemoteEvents implements DiagnosticSink {
                 legacyTotal = legacyTotal > Long.MAX_VALUE - count ? Long.MAX_VALUE : legacyTotal + count;
                 continue;
             }
+            var interval = checkpointTimes.remove(loss);
             DiagnosticRuntime.emit(DiagnosticCodes.Code.PIPELINE_DROP, DiagnosticLevel.WARN,
-                    role, null, b -> b.count(count).reason(loss.name()));
+                    role, null, b -> {
+                        b.count(count).reason(loss.name());
+                        if (interval != null) b.firstNs(interval[0]).lastNs(interval[1]);
+                    });
         }
         long total = legacyTotal;
         if (total > 0) DiagnosticRuntime.emit(DiagnosticCodes.Code.PIPELINE_DROP, DiagnosticLevel.WARN,

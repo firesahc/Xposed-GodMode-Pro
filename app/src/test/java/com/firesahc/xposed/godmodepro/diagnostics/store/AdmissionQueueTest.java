@@ -131,4 +131,24 @@ public class AdmissionQueueTest {
             assertFalse(sink.checkpoint(policy.generation(), 4).get(1, TimeUnit.SECONDS));
         }
     }
+
+    @Test public void rejectionDoesNotOverwriteInFlightCheckpointOrHideLaterLosses() throws Exception {
+        try (var sink = new LogDiagnosticSink(temp.getRoot().toPath(), () -> 1L)) {
+            var policy = new LogPolicy(sink.writer().generation(), 4, 2, "", 0);
+            sink.update(policy);
+            java.util.concurrent.CompletableFuture<Boolean> first;
+            synchronized (sink) {
+                first = sink.checkpoint(policy.generation(), 4);
+                assertFalse(sink.checkpoint(policy.generation(), 4).join());
+                assertEquals("pending rejected=1 lastRejection=busy", sink.checkpointSummary());
+            }
+            assertTrue(first.get(5, TimeUnit.SECONDS));
+            assertEquals("synced rejected=1 lastRejection=busy", sink.checkpointSummary());
+            assertFalse(sink.checkpoint(policy.generation(), 5).join());
+            sink.lost.incrementAndGet();
+            assertFalse(sink.checkpoint(policy.generation(), 4).get(5, TimeUnit.SECONDS));
+            assertEquals("loss rejected=2 lastRejection=stale", sink.checkpointSummary());
+            assertTrue(sink.checkpoint(policy.generation(), 4).get(5, TimeUnit.SECONDS));
+        }
+    }
 }

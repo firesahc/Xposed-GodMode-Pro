@@ -6,6 +6,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import java.util.regex.Pattern;
 
 import static com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code.*;
@@ -172,9 +173,13 @@ public final class DiagnosticCodes {
         allow(EFFECT_RESTORE, TARGET, WINDOW_SEQ, COUNT).labels(ERROR_CODE, "SELECTION_CLEAR_FAILED")
                 .labels(OUTCOME, "RESTORED", "RESTORE_REQUESTED", "RESTORE_FAILED");
         allow(OWNERSHIP_LOST, TARGET, WINDOW_SEQ, COUNT).labels(OUTCOME, "HOST_WRITE");
-        for (DiagnosticRole role : DiagnosticRole.values()) allow(PIPELINE_DROP, role, COUNT)
-                .labels(REASON, "UNKNOWN_GENERATION", "EXPIRED", "FULL", "EVICTED", "TOO_LARGE", "BUSY",
-                        "STALE", "INVALID", "DISABLED", "UNKNOWN_DELIVERY", "UNAVAILABLE", "CHECKPOINT_FAILED");
+        String[] drops = {"UNKNOWN_GENERATION", "EXPIRED", "FULL", "EVICTED", "TOO_LARGE", "BUSY",
+                "STALE", "INVALID", "DISABLED", "UNKNOWN_DELIVERY", "UNAVAILABLE", "CHECKPOINT_FAILED"};
+        allow(PIPELINE_DROP, TARGET, COUNT).labels(REASON, drops);
+        allow(PIPELINE_DROP, MANAGER, COUNT).labels(REASON, drops);
+        allow(PIPELINE_DROP, SYSTEM, COUNT, FIRST_NS, LAST_NS).labels(REASON, Stream.concat(Stream.of(drops),
+                Stream.of("CHECKPOINT_TIMEOUT", "CHECKPOINT_REJECTED", "CHECKPOINT_UNAVAILABLE", "CHECKPOINT_STALE"))
+                .toArray(String[]::new));
         allow(PIPELINE_RECOVER, SYSTEM);
         allow(STORE_REPAIR, MANAGER, APP_REF).labels(ERROR_CODE, "STORE_INIT_FAILED");
         allow(MANAGER_UNCAUGHT, MANAGER, ERROR_CODE, FRAMES);

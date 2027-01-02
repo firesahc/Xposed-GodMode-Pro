@@ -32,7 +32,9 @@ public final class LogDiagnosticSink implements DiagnosticSink, AutoCloseable {
     private boolean closed;
     private Checkpoint barrier;
     private long accountedLosses;
-    volatile String lastCheckpoint = "none";
+    private String lastCheckpoint = "none";
+    private String lastRejection;
+    private long rejections;
 
     private record Checkpoint(LogPolicy policy, long[] prefix, CompletableFuture<Boolean> result) {}
 
@@ -90,12 +92,21 @@ public final class LogDiagnosticSink implements DiagnosticSink, AutoCloseable {
     }
 
     synchronized CompletableFuture<Boolean> checkpoint(long generation, long version) {
-        if (closed || policy.generation() != generation || policy.version() != version || barrier != null)
+        boolean stale = policy.generation() != generation || policy.version() != version;
+        if (closed || stale || barrier != null) {
+            lastRejection = closed ? "closed" : stale ? "stale" : "busy";
+            rejections++;
             return CompletableFuture.completedFuture(false);
+        }
         barrier = new Checkpoint(policy, queue.prefix(), new CompletableFuture<>());
         lastCheckpoint = "pending";
         notifyAll();
         return barrier.result;
+    }
+
+    synchronized String checkpointSummary() {
+        return rejections == 0 ? lastCheckpoint
+                : lastCheckpoint + " rejected=" + rejections + " lastRejection=" + lastRejection;
     }
 
     synchronized long losses() {
@@ -122,16 +133,19 @@ public final class LogDiagnosticSink implements DiagnosticSink, AutoCloseable {
                 }
             }
             if (pending != null) {
-                boolean ok = false;
+                boolean flushed = false;
                 try {
                     writer.flush();
-                    long loss = losses();
-                    ok = pending.policy == policy && accountedLosses == loss;
-                    accountedLosses = loss;
+                    flushed = true;
                 } catch (IOException | RuntimeException ignored) { /* Report a failed barrier. */ }
+                boolean ok;
                 synchronized (this) {
+                    long loss = losses();
+                    ok = flushed && !closed && pending.policy == policy && accountedLosses == loss;
+                    lastCheckpoint = ok ? "synced" : !flushed ? "flush_failed" : closed ? "closed"
+                            : pending.policy != policy ? "stale" : "loss";
+                    if (flushed) accountedLosses = loss;
                     barrier = null;
-                    lastCheckpoint = ok ? "synced" : "incomplete";
                 }
                 pending.result.complete(ok);
             } else process(batch);

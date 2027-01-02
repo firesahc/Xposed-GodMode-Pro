@@ -48,6 +48,13 @@ public class DiagnosticEventContractTest {
     @Test public void runtimeRevisionAndTransportReasonAreSupported() {
         DiagnosticCodes.validate(event(WINDOW_ATTACH, TARGET).revision(17L).status("DIALOG").build());
         DiagnosticCodes.validate(event(PIPELINE_DROP, SYSTEM).count(8L).reason("UNKNOWN_DELIVERY").build());
+        for (var reason : new String[]{"CHECKPOINT_TIMEOUT", "CHECKPOINT_REJECTED", "CHECKPOINT_STALE",
+                "CHECKPOINT_UNAVAILABLE"}) {
+            DiagnosticCodes.validate(event(PIPELINE_DROP, SYSTEM).count(1L).reason(reason)
+                    .firstNs(10L).lastNs(20L).build());
+            assertThrows(IllegalArgumentException.class, () -> DiagnosticCodes.validate(
+                    event(PIPELINE_DROP, TARGET).count(1L).reason(reason).build()));
+        }
         assertThrows(IllegalArgumentException.class, () -> DiagnosticCodes.validate(
                 event(PIPELINE_DROP, SYSTEM).count(8L).reason("free text").build()));
     }

@@ -10,7 +10,7 @@ final class TargetDiagnosticClient extends RemoteEvents {
     private final String app;
     private volatile Object session;
     private volatile ILogIngress remote;
-    private volatile boolean canConfirm;
+    private int capabilities;
 
     TargetDiagnosticClient(String app) { super(app, 128); this.app = app; }
 
@@ -18,7 +18,7 @@ final class TargetDiagnosticClient extends RemoteEvents {
         Object token = new Object();
         session = token;
         atomicIngress = false;
-        canConfirm = false;
+        capabilities = 0;
         update(LogPolicy.UNKNOWN);
         remote = null;
         if (authority == null) return;
@@ -46,8 +46,8 @@ final class TargetDiagnosticClient extends RemoteEvents {
                     catch (android.os.RemoteException | RuntimeException legacy) { flags = 0; }
                     synchronized (this) {
                         if (session != token) return;
-                        atomicIngress = (flags & 1) != 0;
-                        canConfirm = (flags & 4) != 0;
+                        atomicIngress = (flags & ILogIngress.ATOMIC_OFFER) != 0;
+                        capabilities = flags;
                     }
                     apply(token, channel, channel.policy());
                 }
@@ -66,20 +66,26 @@ final class TargetDiagnosticClient extends RemoteEvents {
         LogPolicy next;
         try { next = LogPolicy.read(fields); }
         catch (NumberFormatException malformed) { next = LogPolicy.UNKNOWN; }
-        boolean changed, ack;
+        boolean changed;
+        int flags;
         synchronized (this) {
             if (session != token || channel == null) return;
             remote = channel;
             changed = !policy.equals(next);
             update(next);
-            ack = canConfirm && next.known();
+            flags = capabilities;
         }
-        if (ack) try { channel.applied(next.generation(), next.version(), 1, 1); }
-        catch (android.os.RemoteException | RuntimeException ignored) { /* Best effort receipt. */ }
+        confirm(channel, flags, next);
         if (!changed || !next.known() || next.mode() == 0) return;
         reportDrops(DiagnosticRole.TARGET);
         DiagnosticRuntime.emit(DiagnosticCodes.Code.TARGET_REGISTER, DiagnosticLevel.INFO,
                 DiagnosticRole.TARGET, null, b -> b.phase("READY"));
+    }
+
+    static void confirm(ILogIngress channel, int flags, LogPolicy applied) {
+        if ((flags & ILogIngress.CONFIRM_POLICY) == 0 || !applied.known()) return;
+        try { channel.confirmPolicy(applied.generation(), applied.version()); }
+        catch (android.os.RemoteException | RuntimeException | LinkageError ignored) { /* Best effort receipt. */ }
     }
 
     @Override protected void pump() throws Exception {

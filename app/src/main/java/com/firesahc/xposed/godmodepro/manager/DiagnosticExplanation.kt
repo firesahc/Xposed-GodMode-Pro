@@ -13,7 +13,11 @@ internal fun explainDiagnostic(row: JSONObject): DiagnosticExplanation? {
         "FULL", "EVICTED", "BUSY" -> DiagnosticExplanation("日志队列繁忙", "缩小详细诊断范围，检查积压和限流情况。")
         "TOO_LARGE", "INVALID" -> DiagnosticExplanation("日志记录未通过校验", "核对各进程加载的模块版本。")
         "STALE", "DISABLED" -> DiagnosticExplanation("日志策略或实例已变化", "刷新策略并重新触发需要诊断的操作。")
-        "CHECKPOINT_FAILED" -> DiagnosticExplanation("未确认日志同步完成", "检查存储空间和最近同步时间；不代表规则保存失败。")
+        "CHECKPOINT_FAILED" -> DiagnosticExplanation("未确认日志同步完成", "检查存储空间和最近同步时间。")
+        "CHECKPOINT_TIMEOUT" -> DiagnosticExplanation("日志同步回执超时", "这是此前的等待结果。请核对最近同步时间，日志可能已在稍后写入。")
+        "CHECKPOINT_REJECTED" -> DiagnosticExplanation("管理端未确认本轮同步", "检查排空状态、丢弃计数和写入错误。")
+        "CHECKPOINT_UNAVAILABLE" -> DiagnosticExplanation("日志同步通道不可用", "检查管理端连接和日志能力。")
+        "CHECKPOINT_STALE" -> DiagnosticExplanation("旧日志策略的同步请求已作废", "查看策略更新后的同步状态。")
         else -> DiagnosticExplanation("日志交付未确认", "结合相邻记录核实操作结果，不能据此判定业务失败。")
     }
     return when (code) {

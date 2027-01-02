@@ -13,8 +13,10 @@ import com.firesahc.xposed.godmodepro.ipc.ILogCheckpoint;
 public final class LogIngestService extends Service {
     private final ILogIngress.Stub binder = new ILogIngress.Stub() {
         @Override public int capabilities() {
-            return Binder.getCallingUid() == Process.SYSTEM_UID ? 7 : 0;
+            return Binder.getCallingUid() == Process.SYSTEM_UID
+                    ? ATOMIC_OFFER | ASYNC_CHECKPOINT | AGGREGATE_RECEIPTS : 0;
         }
+        @Override public boolean confirmPolicy(long generation, long version) { return false; }
         @Override public void applied(long generation, long version, int confirmed, int total) {
             if (Binder.getCallingUid() != Process.SYSTEM_UID) return;
             var store = DiagnosticsStore.get();
@@ -23,11 +25,13 @@ public final class LogIngestService extends Service {
         @Override public void checkpoint(long generation, long version, ILogCheckpoint callback) {
             if (Binder.getCallingUid() != Process.SYSTEM_UID || callback == null) return;
             var store = DiagnosticsStore.get();
-            if (store == null) return;
-            store.sink().checkpoint(generation, version).thenAccept(ok -> {
-                try { callback.finished(ok); }
-                catch (android.os.RemoteException ignored) { /* The caller may have timed out. */ }
-            });
+            if (store == null) finish(callback, false);
+            else store.sink().checkpoint(generation, version)
+                    .whenComplete((ok, error) -> finish(callback, error == null && Boolean.TRUE.equals(ok)));
+        }
+        private void finish(ILogCheckpoint callback, boolean ok) {
+            try { callback.finished(ok); }
+            catch (android.os.RemoteException | RuntimeException ignored) { /* The caller may have timed out. */ }
         }
         @Override public String[] policy() {
             if (Binder.getCallingUid() != Process.SYSTEM_UID) throw new SecurityException();
