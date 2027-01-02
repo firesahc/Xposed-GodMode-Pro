@@ -41,6 +41,7 @@ import com.firesahc.xposed.godmodepro.R
 import com.firesahc.xposed.godmodepro.backup.RuleArchive
 import com.firesahc.xposed.godmodepro.backup.RuleImportPlanner.*
 import com.firesahc.xposed.godmodepro.rule.Rule
+import com.firesahc.xposed.godmodepro.rule.RuleCodec
 import com.firesahc.xposed.godmodepro.storage.RuleManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -92,6 +93,34 @@ internal fun exportFileName(pkg: String?): String {
 }
 
 @Composable
+internal fun TransferResult.render(): String = when (this) {
+    is TransferResult.Exported -> stringResource(R.string.transfer_export_result, apps, rules, disabled, pictures)
+    is TransferResult.Imported -> {
+        val deliveryText = stringResource(when (delivery) {
+            RuleManager.Delivery.NONE -> R.string.transfer_delivery_none
+            RuleManager.Delivery.SENT -> R.string.transfer_delivery_sent
+            RuleManager.Delivery.PARTIAL -> R.string.transfer_delivery_partial
+            RuleManager.Delivery.PENDING -> R.string.transfer_delivery_pending
+        })
+        stringResource(R.string.transfer_import_result, apps, added + replaced, added, replaced, skipped,
+            pictures, deliveryText)
+    }
+    is TransferResult.Failure -> when (this) {
+        TransferResult.Failure.UNSUPPORTED -> stringResource(R.string.transfer_unsupported, RuleCodec.SCHEMA)
+        TransferResult.Failure.IMPORT_PREVIEW -> stringResource(R.string.transfer_import_preview_error)
+        TransferResult.Failure.PERMISSION -> stringResource(R.string.transfer_permission_error)
+        TransferResult.Failure.READ -> stringResource(R.string.transfer_read_error)
+        TransferResult.Failure.EXPORT_STALE -> stringResource(R.string.rule_selection_changed)
+        TransferResult.Failure.EXPORT_PREVIEW -> stringResource(R.string.transfer_export_preview_error)
+        TransferResult.Failure.OUTPUT -> stringResource(R.string.transfer_output_error)
+        TransferResult.Failure.EXPORT -> stringResource(R.string.transfer_export_error)
+        TransferResult.Failure.IMPORT_STALE -> stringResource(R.string.transfer_import_stale)
+        TransferResult.Failure.LOCAL_READ -> stringResource(R.string.transfer_local_read_error)
+        TransferResult.Failure.WRITE -> stringResource(R.string.transfer_write_error)
+    }
+}
+
+@Composable
 internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: () -> Unit, save: (String) -> Unit) {
     val transfer = model.transfer
     val context = LocalContext.current
@@ -105,17 +134,17 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
         return
     }
     val finished = transfer.archive == null && transfer.exportEntries.isEmpty()
-    transfer.message?.let { message ->
-        val dismiss = { transfer.clearMessage(); if (finished) back() }
+    transfer.result?.let { result ->
+        val dismiss = { transfer.clearResult(); if (finished) back() }
         AlertDialog(onDismissRequest = dismiss, text = {
-            Text(message, Modifier.verticalScroll(rememberScrollState()))
+            Text(result.render(), Modifier.verticalScroll(rememberScrollState()))
         }, confirmButton = {
             TextButton(onClick = dismiss) { Text(stringResource(android.R.string.ok)) }
         })
     }
     if (finished) {
         // Never reconstruct a lost selection from the current album after process death.
-        if (transfer.message == null) Preference(stringResource(R.string.transfer_lost), onClick = back)
+        if (transfer.result == null) Preference(stringResource(R.string.transfer_lost), onClick = back)
         return
     }
     val archive = transfer.archive

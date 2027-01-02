@@ -121,9 +121,21 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
             }
         }
     }
-    LaunchedEffect(model.notice) {
-        model.notice?.let { notice ->
-            Toast.makeText(activity, notice, Toast.LENGTH_LONG).show()
+    model.notice?.let { notice ->
+        val text = when (notice) {
+            is RuleNotice.Applied -> stringResource(when (val change = notice.change) {
+                is RuleChange.Delete -> R.string.rules_deleted
+                is RuleChange.SetEnabled -> if (change.enabled) R.string.rules_enabled else R.string.rules_disabled
+            }, notice.count)
+            is RuleNotice.Status -> stringResource(when (notice) {
+                RuleNotice.Status.STALE -> R.string.rule_selection_changed
+                RuleNotice.Status.WRITE -> R.string.rule_write_error
+                RuleNotice.Status.RELOAD -> R.string.rules_reload_failed
+                RuleNotice.Status.PENDING -> R.string.rule_offline
+            })
+        }
+        LaunchedEffect(notice) {
+            Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
             model.notice = null
         }
     }
@@ -273,9 +285,9 @@ private fun Content(activity: MainActivity, model: ManagerModel) {
             }
         }, confirmButton = {})
     } else if (!transferring) {
-        transfer.message?.let { message ->
+        transfer.result?.let { result ->
             AlertDialog(onDismissRequest = transfer::reset, text = {
-                Text(message, Modifier.verticalScroll(rememberScrollState()))
+                Text(result.render(), Modifier.verticalScroll(rememberScrollState()))
             }, confirmButton = {
                 TextButton(onClick = transfer::reset) { Text(stringResource(android.R.string.ok)) }
             })

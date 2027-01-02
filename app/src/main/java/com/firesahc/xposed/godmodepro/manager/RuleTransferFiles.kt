@@ -79,7 +79,7 @@ internal class RuleTransferFiles(private val context: Context) {
     }
 
     suspend fun write(uri: Uri, store: RuleManager, baseline: List<RuleManager.Entry>,
-                      selected: Set<String>): String {
+                      selected: Set<String>): TransferResult.Exported {
         val entries = baseline.filter { it.transferKey() in selected }
         if (entries.isEmpty() || entries.size != selected.size || entries.mapTo(mutableSetOf()) { it.transferKey() } != selected)
             throw RuleImportPlanner.Stale()
@@ -120,6 +120,6 @@ internal class RuleTransferFiles(private val context: Context) {
                 throw OutputFailure(failure)
             }
         }
-        return "已导出 ${apps.size} 个应用、${rows.size} 条规则（停用 ${rows.count { !it.enabled() }} 条）、$saved 张预览图。"
+        return TransferResult.Exported(apps.size, rows.size, rows.count { !it.enabled() }, saved)
     }
 }

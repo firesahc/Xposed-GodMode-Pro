@@ -52,4 +52,20 @@
     <string name="transfer_change_definition">替换本地规则</string>
     <string name="transfer_legacy_picture">旧版文件缺少预览图，不能覆盖本地有图规则。请选择合并或取消勾选对应规则。</string>
     <string name="transfer_unchanged">没有需要导入的规则</string>
+    <string name="transfer_export_result">已导出 %1$d 个应用、%2$d 条规则（停用 %3$d 条）、%4$d 张预览图。</string>
+    <string name="transfer_import_result">已处理 %1$d 个应用，共导入 %2$d 条规则。\n新增 %3$d 条，覆盖 %4$d 条。\n保留 %5$d 条，恢复 %6$d 张预览图。\n%7$s</string>
+    <string name="transfer_delivery_none">无需刷新运行中的应用。</string>
+    <string name="transfer_delivery_sent">已请求刷新运行中的应用。</string>
+    <string name="transfer_delivery_partial">部分应用等待刷新。</string>
+    <string name="transfer_delivery_pending">已保存到本地，等待连接模块后刷新。</string>
+    <string name="transfer_unsupported">不支持此文件格式或规则版本。请选择包含第 %1$d 版规则的 GodMode Pro V1 或 V2 归档。</string>
+    <string name="transfer_import_preview_error">规则预览图缺失或损坏，本次未导入。</string>
+    <string name="transfer_permission_error">无法访问文件，请通过系统文件选择器重新选择。</string>
+    <string name="transfer_read_error">无法读取规则。请检查文件是否完整、大小是否超限及本地存储是否可用。</string>
+    <string name="transfer_export_preview_error">规则预览图缺失或损坏，本次未导出。</string>
+    <string name="transfer_output_error">写入失败，目标文件可能不完整，请检查保存位置。</string>
+    <string name="transfer_export_error">导出失败，请检查文件大小和存储空间。</string>
+    <string name="transfer_import_stale">本地规则已变化，本次未写入。请重新检查导入内容。</string>
+    <string name="transfer_local_read_error">本地规则读取失败，请重新选择文件。</string>
+    <string name="transfer_write_error">规则写入失败，本次导入未提交。请检查存储空间后重试。</string>
 </resources>

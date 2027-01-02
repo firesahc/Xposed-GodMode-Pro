@@ -9,6 +9,25 @@ import com.firesahc.xposed.godmodepro.backup.RuleImportPlanner
 import com.firesahc.xposed.godmodepro.storage.RuleManager
 import kotlinx.coroutines.*
 
+internal sealed interface TransferResult {
+    data class Imported(
+        val apps: Int, val added: Int, val replaced: Int, val skipped: Int,
+        val pictures: Int, val delivery: RuleManager.Delivery
+    ) : TransferResult
+    data class Exported(val apps: Int, val rules: Int, val disabled: Int, val pictures: Int) : TransferResult
+
+    enum class Failure : TransferResult {
+        UNSUPPORTED, IMPORT_PREVIEW, PERMISSION, READ, EXPORT_STALE, EXPORT_PREVIEW, OUTPUT, EXPORT,
+        IMPORT_STALE, LOCAL_READ, WRITE
+    }
+}
+
+internal fun RuleImportPlanner.Plan.committed(pictures: Int, delivery: RuleManager.Delivery): TransferResult.Imported {
+    val added = items().count { it.applied() && it.kind() == RuleImportPlanner.Kind.ADD }
+    return TransferResult.Imported(batches().size, added, changes() - added, items().count { !it.applied() },
+        pictures, delivery)
+}
+
 /** Owned by ManagerModel. Selection survives recreation, but never auto-commits on restoration. */
 internal class RuleTransfer(
     private val context: Context,
@@ -36,7 +55,7 @@ internal class RuleTransfer(
         private set
     var committing by mutableStateOf(false)
         private set
-    var message by mutableStateOf<String?>(null)
+    var result by mutableStateOf<TransferResult?>(null)
         private set
     var choosingImport by mutableStateOf(false)
     var choosingExport by mutableStateOf(false)
@@ -58,7 +77,7 @@ internal class RuleTransfer(
         }
     }
 
-    fun clearMessage() { message = null }
+    fun clearResult() { result = null }
 
     fun reset() {
         if (committing) return
@@ -77,7 +96,7 @@ internal class RuleTransfer(
         selectedState = emptySet()
         replaceState = false
         busy = false
-        message = null
+        result = null
     }
 
     fun beginExport(entries: List<RuleManager.Entry>) {
@@ -108,11 +127,11 @@ internal class RuleTransfer(
                 }.toSet()
             } catch (failure: Exception) {
                 ensureActive()
-                message = when (failure) {
-                    is RuleArchiveCodec.Unsupported -> "不支持此文件格式或规则版本。请选择 GodMode Pro V1 或 V2 归档和第七版规则。"
-                    is RuleArchiveCodec.InvalidPreview -> "规则预览图缺失或损坏，本次未导入。"
-                    is SecurityException -> "无法访问文件，请通过系统文件选择器重新选择。"
-                    else -> "无法读取规则。请检查文件是否完整、大小是否超限及本地存储是否可用。"
+                result = when (failure) {
+                    is RuleArchiveCodec.Unsupported -> TransferResult.Failure.UNSUPPORTED
+                    is RuleArchiveCodec.InvalidPreview -> TransferResult.Failure.IMPORT_PREVIEW
+                    is SecurityException -> TransferResult.Failure.PERMISSION
+                    else -> TransferResult.Failure.READ
                 }
             } finally {
                 if (isActive) busy = false
@@ -129,7 +148,7 @@ internal class RuleTransfer(
         busy = true
         job = scope.launch {
             try {
-                message = withContext(Dispatchers.IO) {
+                result = withContext(Dispatchers.IO) {
                     val files = RuleTransferFiles(context)
                     try { files.write(uri, store, entries, keys) }
                     finally { files.close() }
@@ -137,11 +156,11 @@ internal class RuleTransfer(
                 exportEntries = emptyList()
             } catch (failure: Exception) {
                 ensureActive()
-                message = when (failure) {
-                    is RuleImportPlanner.Stale -> "规则已变更，请重新选择。"
-                    is RuleArchiveCodec.InvalidPreview -> "规则预览图缺失或损坏，本次未导出。"
-                    is RuleTransferFiles.OutputFailure -> "写入失败，目标文件可能不完整，请检查保存位置。"
-                    else -> "导出失败，请检查文件大小和存储空间。"
+                result = when (failure) {
+                    is RuleImportPlanner.Stale -> TransferResult.Failure.EXPORT_STALE
+                    is RuleArchiveCodec.InvalidPreview -> TransferResult.Failure.EXPORT_PREVIEW
+                    is RuleTransferFiles.OutputFailure -> TransferResult.Failure.OUTPUT
+                    else -> TransferResult.Failure.EXPORT
                 }
                 return@launch
             } finally {
@@ -158,38 +177,30 @@ internal class RuleTransfer(
         committing = true
         job = scope.launch {
             try {
-                val (written, sync) = save(confirmed)
-                val result = when (sync) {
-                    RuleManager.Delivery.NONE -> "无需刷新运行中的应用。"
-                    RuleManager.Delivery.SENT -> "已请求刷新运行中的应用。"
-                    RuleManager.Delivery.PARTIAL -> "部分应用等待刷新。"
-                    RuleManager.Delivery.PENDING -> "已保存到本地，等待连接模块后刷新。"
-                }
-                val added = confirmed.items().count { it.kind() == RuleImportPlanner.Kind.ADD }
-                val skipped = confirmed.items().count { !it.applied() }
-                message = buildString {
-                    append("已处理 ${confirmed.batches().size} 个应用，共导入 ${confirmed.changes()} 条规则。")
-                    append("\n新增 ${added} 条")
-                    append("，覆盖 ${confirmed.changes() - added} 条。")
-                    append("\n保留 $skipped 条，恢复 $written 张预览图。\n$result")
+                val (written, delivery) = try {
+                    save(confirmed)
+                } catch (_: RuleImportPlanner.Stale) {
+                    replaceState = false
+                    plan = null
+                    result = try {
+                        local = withContext(Dispatchers.IO) { store.list() }
+                        replan()
+                        TransferResult.Failure.IMPORT_STALE
+                    } catch (_: Exception) {
+                        ensureActive()
+                        archive = null
+                        TransferResult.Failure.LOCAL_READ
+                    }
+                    return@launch
+                } catch (_: Exception) {
+                    ensureActive()
+                    result = TransferResult.Failure.WRITE
+                    return@launch
                 }
                 archive = null
                 plan = null
                 local = emptyList()
-            } catch (_: RuleImportPlanner.Stale) {
-                replaceState = false
-                plan = null
-                message = try {
-                    local = withContext(Dispatchers.IO) { store.list() }
-                    replan()
-                    "本地规则已变化，本次未写入。请重新检查导入内容。"
-                } catch (_: Exception) {
-                    archive = null
-                    "本地规则读取失败，请重新选择文件。"
-                }
-            } catch (_: Exception) {
-                ensureActive()
-                message = "规则写入失败，本次导入未提交。请检查存储空间后重试。"
+                result = confirmed.committed(written, delivery)
             } finally {
                 if (archive == null || !isActive) {
                     val old = workspace
