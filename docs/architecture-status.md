@@ -18,6 +18,8 @@ A01–A07 的对应版本、测试数量和未覆盖项见[验证记录](verific
 
 ## V11 整卡预览验收边界
 
+2027-01-02 自有宿主与设备测试已覆盖目标扩张、普通补入、抢先捕获和单目标策略确认，详见[实测记录](verification.md#v11-整卡预览与诊断确认2027-01-02)。
+
 - [范围预览](editor-protocol.md#整卡收起与范围预览)要求先确认目标扩张，再验证撤回后原集合能否完全恢复。分别检查新增普通卡片和新增匹配卡片。抢先保存、旧票据、换绑和撤权均不得产生新写入。带图和无图路径都要核对实际保存的收起操作。
 - 滚动容器分别核对原实例延续收起和新实例首次晚命中保位。[RemovalEffectsTest](../app/src/test/java/com/firesahc/xposed/godmodepro/runtime/execution/RemovalEffectsTest.java) 只验证效果层，不覆盖 Android 布局、Binder 时序和真实列表换绑。设备结果以[分版本记录](verification.md)为准。
 
