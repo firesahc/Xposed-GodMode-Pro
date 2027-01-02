@@ -3,7 +3,7 @@ package com.firesahc.xposed.godmodepro.ipc;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import java.util.UUID;
 
-/** V10 target wire format. Parsed identity is evidence, never authorization. */
+/** V11 target wire format. Parsed identity is evidence, never authorization. */
 public record EditorCommand(String action, long version, int position, String selectionId,
                             String mode, String value) {
     public static String coordinate(String action, long version, int position) {
@@ -16,6 +16,18 @@ public record EditorCommand(String action, long version, int position, String se
 
     public boolean matches(String id, String currentMode) {
         return selectionId != null && selectionId.equals(id) && mode.equals(currentMode);
+    }
+
+    public boolean rangePreview() {
+        return "previewRange".equals(action) || PreviewPixels.RANGE.equals(action);
+    }
+
+    /** Preserve the selection and one-shot ticket when the manager requests pixels. */
+    public static String withPreviewImage(String wire) {
+        if ("preview".equals(wire)) return PreviewPixels.PREVIEW;
+        EditorCommand command = parse(wire);
+        if (!"previewRange".equals(command.action)) throw new IllegalArgumentException();
+        return selected(PreviewPixels.RANGE, command.selectionId, command.mode, command.value);
     }
 
     public boolean allowedWithoutFocus() {
@@ -54,6 +66,11 @@ public record EditorCommand(String action, long version, int position, String se
                     "beginEvidence", "clearEvidence", "whole", "enterElements", "preview",
                     "cancelPreview", "capture", PreviewPixels.PREVIEW, PreviewPixels.CAPTURE -> {
                 if (colon < 0) return new EditorCommand(name, 0, -1, null, null, null);
+            }
+            case "previewRange", PreviewPixels.RANGE -> {
+                String[] parts = wire.split(":", 4);
+                if (parts.length != 4 || !"FEED_ROOT".equals(parts[2])) break;
+                return new EditorCommand(name, 0, -1, id(parts[1]), parts[2], id(parts[3]));
             }
             case "resumePick" -> {
                 if (colon >= 0) return new EditorCommand(name, 0, -1, null, null, id(wire.substring(colon + 1)));

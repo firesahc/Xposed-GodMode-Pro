@@ -8,9 +8,29 @@ public class EditorCommandTest {
     private final String id = UUID.randomUUID().toString();
 
     @Test public void discoveryAndStorageRejectPreviousGeneration() {
-        assertEquals(10, Discovery.VERSION);
-        assertEquals(Discovery.APP + ".DISCOVER_V10", Discovery.ACTION);
-        assertEquals(Discovery.APP + ".STORAGE_V10", Discovery.STORAGE_ACTION);
+        assertEquals(11, Discovery.VERSION);
+        assertEquals(Discovery.APP + ".DISCOVER_V11", Discovery.ACTION);
+        assertEquals(Discovery.APP + ".STORAGE_V11", Discovery.STORAGE_ACTION);
+    }
+
+    @Test public void rangePreviewRequiresAFeedRootTicketAndFocusEvenWithImage() {
+        String ticket = UUID.randomUUID().toString();
+        String plain = EditorCommand.selected("previewRange", id, "FEED_ROOT", ticket);
+        assertEquals("previewRangeWithImage:" + id + ":FEED_ROOT:" + ticket, EditorCommand.withPreviewImage(plain));
+        assertEquals("previewWithImage", EditorCommand.withPreviewImage("preview"));
+        for (String wire : new String[]{plain, EditorCommand.withPreviewImage(plain)}) {
+            var command = EditorCommand.parse(wire);
+            assertTrue(command.rangePreview());
+            assertTrue(command.matches(id, "FEED_ROOT"));
+            assertFalse(command.matches(UUID.randomUUID().toString(), "FEED_ROOT"));
+            assertFalse(command.matches(id, "FEED_ELEMENT"));
+            assertEquals(ticket, command.value());
+            assertFalse(command.allowedWithoutFocus());
+            for (String bad : new String[]{wire.replace("FEED_ROOT", "UNIQUE"), wire.replace(id, "bad"),
+                    wire.replace(ticket, ""), wire.replace(ticket, "invalid"), wire + ":extra",
+                    wire.substring(0, wire.lastIndexOf(':'))})
+                assertThrows(IllegalArgumentException.class, () -> EditorCommand.parse(bad));
+        }
     }
 
     @Test public void selectedCommandsBindBothAnchorAndScope() {

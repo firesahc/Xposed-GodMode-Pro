@@ -102,6 +102,7 @@ public final class ElementEffectsSmoke {
                 EditorPageReplySmoke.verifyReentry(activity, runtime);
                 verifyModifications(activity, runtime, icon);
                 verifyRebinding(activity, runtime);
+                verifyRangeRecovery(activity, runtime);
                 for (Scenario scenario : Scenario.values()) verifyWindow(activity, runtime, scenario);
                 return null;
             });
@@ -438,6 +439,78 @@ public final class ElementEffectsSmoke {
         check(sibling.getLayoutParams().height == 25, "nested sibling resized formally");
         check("short".contentEquals(label.getText()), "nested text retained");
         check(runtime.setRules(List.of()) && "sample".contentEquals(label.getText()), "nested text restored");
+    }
+
+    // Deliver capture or status before traversal, with a second matching card already attached.
+    private static void verifyRangeRecovery(Activity activity, WindowRuntime runtime) {
+        var scroll = new ScrollView(activity);
+        var column = new LinearLayout(activity);
+        column.setId(android.R.id.list);
+        column.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(column);
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        content.addView(scroll, 200, 200);
+        var row = adRow(activity);
+        column.addView(row, 200, 80);
+        var edit = runtime.editSession();
+        runtime.enableItems(new WindowRuntime.Items() {
+            @Override public boolean isRoot(View view) { return view.getParent() == column; }
+            @Override public Integer viewType(View view) { return 1; }
+        });
+        try {
+            var session = runtime.windows().stream().filter(s -> s.root() == scroll.getRootView())
+                    .findFirst().orElseThrow();
+            var binding = runtime.binding(session);
+            check(runtime.setRules(List.of()), "empty formal plan");
+            for (int pass = 0; pass < 3; pass++) {
+                edit.attach(session);
+                layout(scroll);
+                check(edit.select(row.getChildAt(0), null)
+                        && edit.changeMode(ElementSelectionOptions.Mode.FEED_ROOT), "select feed root");
+                edit.configure(new Remove(false));
+                String draft = RuleCodec.encode(edit.draft());
+                check(edit.preview(null) && row.getVisibility() == View.GONE, "real collapse first");
+                var extra = adRow(activity);
+                column.addView(extra, 200, 80);
+                layout(scroll);
+                if (pass == 0) check(edit.capture() == null, "save before draw must not publish");
+                else check(edit.valid(), "status before draw must preserve recovery");
+                check(edit.recovering() && !edit.previewing() && edit.recoveryTicket() == null
+                        && row.getVisibility() == View.VISIBLE && edit.capture() == null, "rollback before offer");
+                if (pass != 2) column.removeView(extra);
+                layout(scroll);
+                binding.onGlobalLayout();
+                binding.onPreDraw();
+                if (pass == 2) {
+                    check(edit.stale() && edit.capture() == null, "persistent expansion fails closed");
+                    continue;
+                }
+                String ticket = edit.recoveryTicket();
+                check(ticket != null && edit.capture() == null, "ticket cannot authorize save");
+                if (pass == 1) {
+                    edit.cancelPreview();
+                    check(!edit.previewRange(ticket, null) && edit.capture() == null, "cancel retires ticket");
+                    continue;
+                }
+                check(edit.previewRange(ticket, null) && row.getVisibility() == View.INVISIBLE
+                        && row.getLayoutParams().height == 80, "explicit range preview preserves space");
+                check(!edit.previewRange(ticket, null) && draft.equals(edit.capture()), "one-shot, original draft");
+                edit.cancelPreview();
+            }
+        } finally {
+            edit.reset();
+            runtime.disableItems();
+            content.removeView(scroll);
+        }
+    }
+
+    private static LinearLayout adRow(Activity activity) {
+        var row = new LinearLayout(activity);
+        var label = new TextView(activity);
+        label.setId(android.R.id.button3);
+        label.setText("ad");
+        row.addView(label, 200, 80);
+        return row;
     }
 
     // Model an attached holder whose child is the match anchor and whose root is the effect target.

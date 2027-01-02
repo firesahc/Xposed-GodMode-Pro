@@ -13,6 +13,7 @@ import com.firesahc.xposed.godmodepro.diagnostics.core.DiagnosticRuntime;
 import com.firesahc.xposed.godmodepro.ipc.CommitReceipt;
 import com.firesahc.xposed.godmodepro.ipc.CommitReceipt.Status;
 import com.firesahc.xposed.godmodepro.ipc.Discovery;
+import com.firesahc.xposed.godmodepro.ipc.EditorCommand;
 import com.firesahc.xposed.godmodepro.ipc.EditorPage;
 import com.firesahc.xposed.godmodepro.ipc.IAuthority;
 import com.firesahc.xposed.godmodepro.ipc.IResult;
@@ -54,7 +55,7 @@ public final class ControlClient implements AutoCloseable {
         return connect().visibleTargets();
     }
 
-    /** A missing candidate is distinct from a failed V10 transaction. */
+    /** A missing candidate is distinct from a failed V11 transaction. */
     public String foreground() throws Exception {
         return connect().foreground();
     }
@@ -174,7 +175,8 @@ public final class ControlClient implements AutoCloseable {
 
     public Bundle command(String action, Consumer<String> receipt, BooleanSupplier current) throws Exception {
         Bundle state;
-        boolean withImage = supportsPreviews && ("save".equals(action) || "preview".equals(action))
+        boolean withImage = supportsPreviews && ("save".equals(action) || "preview".equals(action)
+                || action.startsWith("previewRange:"))
                 && RuleManager.previewsEnabled(context);
         if ("save".equals(action) || "undo".equals(action)) {
             Bundle capture = "save".equals(action) ? send(withImage ? PreviewPixels.CAPTURE : "capture", current) : null;
@@ -183,7 +185,7 @@ public final class ControlClient implements AutoCloseable {
             } finally {
                 PreviewPixels.close(capture);
             }
-        } else state = send(withImage ? PreviewPixels.PREVIEW : action, current);
+        } else state = send(withImage ? EditorCommand.withPreviewImage(action) : action, current);
         state.putBoolean("canUndo", canUndo);
         return state;
     }
@@ -197,6 +199,8 @@ public final class ControlClient implements AutoCloseable {
         if (capture != null) {
             rule = capture.getString("rule");
             if (rule == null) {
+                // Save may race the layout rollback. A rejected capture must not consume the offer.
+                if (capture.getBoolean("recovering")) return send("status", current);
                 state = send("cancelPreview", current);
                 state.putString("messageKind", "WARNING");
                 state.putString("message", capture.getBoolean("needsOperation") ? "请先选择移除或修改" : "目标已改变，请重新选择");

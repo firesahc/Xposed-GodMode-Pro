@@ -117,7 +117,13 @@ public final class RuleIndex {
     public record Plan(boolean closeMatched, Map<String, List<Integer>> targets,
                        Set<String> incomplete, List<Integer> previewTargets,
                        int previewEvidenceCount, int previewAmbiguousGroups,
-                       Map<String, Rule.ElementOperation> operations) {
+                       Map<String, Rule.ElementOperation> operations, List<Integer> previewAnchors) {
+        public Plan(boolean closeMatched, Map<String, List<Integer>> targets, Set<String> incomplete,
+                    List<Integer> previewTargets, int previewEvidenceCount, int previewAmbiguousGroups,
+                    Map<String, Rule.ElementOperation> operations) {
+            this(closeMatched, targets, incomplete, previewTargets, previewEvidenceCount,
+                    previewAmbiguousGroups, operations, List.of());
+        }
         Plan(boolean closeMatched, Map<String, List<Integer>> targets, Set<String> incomplete,
              List<Integer> previewTargets) {
             this(closeMatched, targets, incomplete, previewTargets, previewTargets.size(), 0, Map.of());
@@ -130,6 +136,7 @@ public final class RuleIndex {
         }
 
         public Plan {
+            previewAnchors = List.copyOf(previewAnchors);
             targets = Collections.unmodifiableMap(new HashMap<>(targets));
             incomplete = Collections.unmodifiableSet(new HashSet<>(incomplete));
             operations = Collections.unmodifiableMap(new HashMap<>(operations));
@@ -227,6 +234,6 @@ public final class RuleIndex {
         // A preview must describe the whole observed scope, even when the remaining
         // confirmed rows happen to have the same identities as the previous preview.
         return new Plan(close, targets, incomplete, temporary.incomplete() ? List.of() : temporary.targets(),
-                temporary.evidenceCount(), temporary.ambiguousGroups(), operations);
+                temporary.evidenceCount(), temporary.ambiguousGroups(), operations, temporary.mappedAnchors());
     }
 }

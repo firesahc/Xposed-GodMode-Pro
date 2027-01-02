@@ -103,6 +103,10 @@
     <string name="editor_mode_active">当前%1$s匹配 · 点按模式即应用</string>
     <string name="editor_mode_ignored">当前忽略 · 点按模式即应用</string>
     <string name="editor_cancel_preview">取消预览</string>
+    <string name="editor_preview_range">保留位置预览</string>
+    <string name="editor_range_wait">收起后出现了新的匹配卡片，正在复核原选区…</string>
+    <string name="editor_range_offer">收起后出现了新的匹配卡片。可保留位置查看隐藏范围，保存后仍会尝试收起。</string>
+    <string name="editor_range_active">当前仅预览隐藏范围，保存后会尝试收起。</string>
     <string name="editor_process_id">PID %1$s</string>
     <string name="range_window_unique">窗口内只有一个元素符合条件时，才对该元素生效。</string>
     <string name="range_feed_element">在同一列表的同类卡片中定位对应元素，每张卡片只匹配一个。</string>

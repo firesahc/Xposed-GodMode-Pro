@@ -47,7 +47,8 @@ public final class EditorPageReplySmoke {
         malformed = new Bundle(window);
         malformed.putString("editable", "false");
         reject(malformed);
-        for (String key : new String[]{"pickTicket", "restoredPick", "reselectTicket", "imageCapable"}) {
+        for (String key : new String[]{"pickTicket", "restoredPick", "reselectTicket", "imageCapable",
+                "recoveryTicket", "recovering", "rangePreviewing"}) {
             malformed = new Bundle(window);
             malformed.putInt(key, 1);
             reject(malformed);
@@ -82,6 +83,36 @@ public final class EditorPageReplySmoke {
         check(card.getBoolean("canSave"), "preview unlocks save");
 
         EditorPage.requireValid(card);
+        var waiting = new Bundle(card);
+        waiting.putBoolean("previewing", false);
+        EditorPageReply.recovery(waiting, true, null, false);
+        EditorPage.requireValid(waiting);
+        check(!waiting.getBoolean("canSave") && !waiting.getBoolean("canPreview")
+                && !waiting.containsKey("recoveryTicket"), "rollback grants no action");
+        String ticket = java.util.UUID.randomUUID().toString();
+        EditorPageReply.recovery(waiting, true, ticket, false);
+        EditorPage.requireValid(waiting);
+        check(ticket.equals(waiting.getString("recoveryTicket")) && !waiting.getBoolean("canSave"),
+                "range offer keeps save locked");
+        malformed = new Bundle(waiting);
+        malformed.putBoolean("canSave", true);
+        reject(malformed);
+        malformed = new Bundle(waiting);
+        malformed.putString("selectionMode", "UNIQUE");
+        reject(malformed);
+        malformed = new Bundle(waiting);
+        malformed.putString("recoveryTicket", "wrong");
+        reject(malformed);
+        EditorPageReply.recovery(card, false, null, true);
+        EditorPage.requireValid(card);
+        check(card.getBoolean("rangePreviewing") && card.getBoolean("canSave")
+                && "op:gone".equals(card.getString("operation")), "range preview retains collapse draft");
+        malformed = new Bundle(card);
+        malformed.putString("recoveryTicket", ticket);
+        reject(malformed);
+        malformed = new Bundle(card);
+        malformed.putBoolean("previewing", false);
+        reject(malformed);
         var drag = EditorPageReply.cursor("elements", 18, 2, 5, true, null, false);
         EditorPageReply.window(drag, 0, 4, 1, false, "ACTIVITY", null, "Host");
         EditorPageReply.element(drag, observed, false, null, null, null);

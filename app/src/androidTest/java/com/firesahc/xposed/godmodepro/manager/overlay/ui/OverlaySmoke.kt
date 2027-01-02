@@ -81,6 +81,41 @@ object OverlaySmoke {
             }
             await("element") { has(R.string.app_name) && has(R.string.conditions) && has(R.string.modify) }
             snapshot("elements")
+            val waiting = Bundle(state).apply {
+                putString("selectionMode", "FEED_ROOT")
+                putString("selectionId", java.util.UUID.randomUUID().toString())
+                putBoolean("needsPreview", true)
+                putBoolean("recovering", true)
+                putBoolean("canPreview", false)
+                putBoolean("canSave", false)
+            }
+            main { window.render(app.packageName + ":123", waiting) }
+            await("rollback") {
+                has(R.string.editor_range_wait) && has(R.string.editor_cancel_preview) &&
+                    !has(R.string.editor_preview_range) && !has(R.string.block_element)
+            }
+            val offer = Bundle(waiting).apply { putString("recoveryTicket", java.util.UUID.randomUUID().toString()) }
+            main { window.render(app.packageName + ":123", offer) }
+            await("range offer") {
+                has(R.string.editor_range_offer) && has(R.string.editor_preview_range) &&
+                    !has(R.string.preview) && !has(R.string.block_element)
+            }
+            val range = Bundle(waiting).apply {
+                remove("recovering")
+                putBoolean("previewing", true)
+                putBoolean("rangePreviewing", true)
+                putBoolean("canSave", true)
+            }
+            main { window.render(app.packageName + ":123", range) }
+            await("active range preview") {
+                has(R.string.block_element) && nodes().any { node ->
+                    node.getOrNull(SemanticsProperties.Text)?.any {
+                        it.text.contains(app.getString(R.string.editor_range_active))
+                    } == true
+                }
+            }
+            main { window.render(app.packageName + ":123", state) }
+            await("ordinary element") { has(R.string.preview) }
             val expanded = main { roots().single().width }
             main { window.fold(true) }
             await("fold") { width < expanded && !has(R.string.modify) }

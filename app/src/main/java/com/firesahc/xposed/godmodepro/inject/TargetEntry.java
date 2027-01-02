@@ -190,7 +190,7 @@ final class TargetEntry extends ITarget.Stub {
                 // The toolbar's text field can transiently own focus even after Apply. Only
                 // draft configuration and status are safe during this handoff.
                 EditorCommand command = EditorCommand.parse(action);
-                if (automatic && !state.focused() && !command.allowedWithoutFocus()) {
+                if (!state.focused() && (automatic && !command.allowedWithoutFocus() || command.rangePreview())) {
                     // Only this pre-dispatch refusal proves that reset had no side effects.
                     if ("reset".equals(action)) answer.putBoolean("resetAwaitingFocus", true);
                     throw new SecurityException();
@@ -219,12 +219,15 @@ final class TargetEntry extends ITarget.Stub {
                 } else if ("capture".equals(action) || PreviewPixels.CAPTURE.equals(action)) {
                     String rule = editor.capture();
                     answer.putString("rule", rule);
-                    if (rule == null) answer.putBoolean("needsOperation", editor.needsOperation());
+                    if (rule == null) {
+                        answer.putBoolean("needsOperation", editor.needsOperation());
+                        answer.putBoolean("recovering", editor.recovering());
+                    }
                     if (rule != null && PreviewPixels.CAPTURE.equals(action))
                         PreviewPixels.put(answer, editor.takePreview());
                 } else if (PreviewPixels.PREVIEW.equals(action)) {
                     answer = editor.command("preview", true);
-                } else answer = editor.execute(command, false);
+                } else answer = editor.execute(command, PreviewPixels.RANGE.equals(command.action()));
                 if ("status".equals(action)) answer.putBoolean(PreviewPixels.SUPPORTED, true);
             } catch (RuntimeException invalid) {
                 answer.putBoolean("error", true);
@@ -236,6 +239,8 @@ final class TargetEntry extends ITarget.Stub {
                 if (answer.containsKey("rule")) {
                     Bundle fallback = new Bundle();
                     fallback.putString("rule", answer.getString("rule"));
+                    fallback.putBoolean("recovering", answer.getBoolean("recovering"));
+                    fallback.putBoolean("needsOperation", answer.getBoolean("needsOperation"));
                     try { callback.complete(fallback); } catch (RemoteException | RuntimeException lost) { }
                 }
             } finally {

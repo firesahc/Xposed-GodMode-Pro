@@ -7,6 +7,7 @@ import com.firesahc.xposed.godmodepro.preview.CapturedPreview;
 import com.firesahc.xposed.godmodepro.rule.ActiveRules;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.rule.RuleCodec;
+import com.firesahc.xposed.godmodepro.runtime.execution.RuleIndex;
 import com.firesahc.xposed.godmodepro.runtime.matching.ReferenceMatcher;
 import com.firesahc.xposed.godmodepro.runtime.observation.WindowSnapshot;
 
@@ -47,6 +48,10 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     private String selectionId;
     private WindowBinding preview;
     private CapturedPreview beforePreview;
+    private Scope recovery;
+    private String ticket;
+    private Rule.ElementRule temporary;
+    private Scope attempted;
     private boolean stale;
 
     EditSession(WindowRuntime runtime) { this.runtime = runtime; }
@@ -79,7 +84,10 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     public Rule.ElementTargetSelector selector() { return scope == null ? null : scope.selector; }
     public Rule draft() { return scope == null ? null : scope.rule; }
     public boolean stale() { return stale; }
-    public boolean previewing() { return preview != null; }
+    public boolean previewing() { return preview != null && recovery == null; }
+    public boolean recovering() { return recovery != null && recovery == scope; }
+    public String recoveryTicket() { return recovering() ? ticket : null; }
+    public boolean rangePreviewing() { return previewing() && temporary != draft(); }
     public Rule.ElementOperation operation() { return operation; }
 
     void disableItems() {
@@ -97,7 +105,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
 
     /** A new operation changes no selection evidence. Rejected values leave the old draft intact. */
     public void configure(Rule.ElementOperation next) {
-        if (stale || selection == null || previewing()) throw new IllegalArgumentException();
+        if (stale || selection == null || previewing() || recovering()) throw new IllegalArgumentException();
         if (next instanceof Rule.Modify m && m.image() != null && !imageCapable())
             throw new IllegalArgumentException("Unsupported image target");
         if (next instanceof Rule.Modify m && (m.text() != null || m.textSize() != null) && !textCapable())
@@ -151,7 +159,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
         options = null;
         operation = null;
         selectionId = null;
-        scope = null;
+        scope = attempted = null;
         cancelPreview();
     }
 
@@ -409,19 +417,83 @@ public final class EditSession implements View.OnAttachStateChangeListener {
         return views;
     }
 
+    // The matcher has already excluded incomplete observations. A new unambiguous card
+    // contributes exactly one anchor and one evidence candidate. Never adopt these new instances.
+    static <T> boolean onlyAdded(Set<T> original, Set<T> anchors, Set<T> actual, Set<T> mapped,
+                                 int evidenceDelta, int ambiguityDelta) {
+        int added = actual.size() - original.size();
+        return added > 0 && ambiguityDelta == 0 && evidenceDelta == added
+                && anchors.size() == original.size() && mapped.size() == actual.size()
+                && actual.containsAll(original) && mapped.containsAll(anchors);
+    }
+
+    private boolean sameSource(WindowTree tree) {
+        if (tree == null || !tree.snapshot().complete() || stale || window == null || selected == null
+                || !window.root().isShown() || window.root().getWindowVisibility() != View.VISIBLE
+                || evidenceInvalid() || descendantInvalid()) return false;
+        int index = tree.index(selected);
+        if (index < 0) return false;
+        int root = RuleCapture.itemRoot(tree.snapshot(), index);
+        return root > 0 && tree.view(root) == target
+                && tree.view(tree.snapshot().nodes().get(root).parentIndex()) == container
+                && (evidence == null || matchesWindowEvidence(tree, evidence, windowChild, marker))
+                && (descendant == null || matches(tree, descendant, index, descendantMarker));
+    }
+
+    boolean expanded(WindowBinding binding, WindowTree tree, RuleIndex.Plan plan) {
+        Scope original = scope;
+        return preview == binding && original != null && attempted != original && temporary == original.rule
+                && options.itemRoot() && operation instanceof Rule.Remove r && !r.invisible()
+                && sameSource(tree) && original == scope
+                && onlyAdded(original.views, original.witnesses, instances(tree, plan.previewTargets()),
+                    instances(tree, plan.previewAnchors()), plan.previewEvidenceCount() - selection.count,
+                    plan.previewAmbiguousGroups() - selection.ambiguousGroups);
+    }
+
+    boolean beginRecovery(WindowBinding binding) {
+        if (preview != binding || scope == null || temporary != scope.rule) return false;
+        attempted = recovery = scope;
+        temporary = null;
+        CapturedPreview image = takeImage();
+        if (image != null) image.image().recycle();
+        return true;
+    }
+
+    void finishRecovery(WindowBinding binding, WindowTree tree, RuleIndex.Plan plan) {
+        if (preview != binding || !recovering()) return;
+        boolean restored = plan != null && sameSource(tree) && recovering()
+                && selection.count == plan.previewEvidenceCount()
+                && selection.ambiguousGroups == plan.previewAmbiguousGroups()
+                && scope.views.equals(instances(tree, plan.previewTargets()))
+                && scope.witnesses.equals(instances(tree, plan.previewAnchors()));
+        preview = null;
+        if (restored) ticket = UUID.randomUUID().toString();
+        else {
+            recovery = null;
+            stale = true;
+            clearSelection();
+        }
+    }
+
     public boolean valid() {
         Scope expected = scope;
         if (expected == null || window == null || !window.root().isShown()
                 || window.root().getWindowVisibility() != View.VISIBLE) return false;
+        // Only status may tolerate a pending observation. capture() still requires previewing().
+        if (recovering() && ticket == null) return preview != null && preview.restoring(this);
         WindowTree tree = inspect();
         if (tree == null || scope != expected) return false;
         if (expected.rule instanceof Rule.WindowRule) {
             return window.canClose() && RuleCapture.matches(expected.rule, tree.snapshot(), -1) && scope == expected;
         }
-        Rule.ElementRule rule = (Rule.ElementRule) expected.rule;
-        if (preview != null && !preview.isPreviewing(rule)) return false;
+        if (preview != null && !preview.isPreviewing(temporary)) return false;
         if (scope != expected) return false;
         var summary = ReferenceMatcher.locate(runtime.packageName(), expected.selector, tree.snapshot());
+        // status/capture can arrive before pre-draw. Only the binding may roll back effects.
+        if (previewing() && !summary.incomplete() && summary.targets().size() > expected.views.size()) {
+            preview.recheckExpansion();
+            return scope == expected && recovering();
+        }
         if (summary.incomplete() || summary.evidenceCount() != selection.count
                 || summary.ambiguousGroups() != selection.ambiguousGroups) return false;
         if (expected.selector.item() != null) {
@@ -495,7 +567,9 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     public String capture() {
         if (draft() == null || needsPreview() && !previewing()) return null;
         try {
-            if (valid()) return scope.encoded;
+            Scope expected = scope;
+            if (valid() && scope == expected && (!needsPreview() || previewing())) return expected.encoded;
+            if (recovering()) return null;
         } catch (RuntimeException ignored) {
             // Host access may fail during teardown. Never submit an unverified draft.
         }
@@ -504,15 +578,36 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     }
 
     public boolean preview(CapturedPreview image) {
+        return startPreview(null, image);
+    }
+
+    public boolean previewRange(String token, CapturedPreview image) {
+        if (token == null || !token.equals(recoveryTicket())) {
+            if (image != null) image.image().recycle();
+            return false;
+        }
+        return startPreview(token, image);
+    }
+
+    private boolean startPreview(String token, CapturedPreview image) {
+        if (previewing() || recovering() != (token != null)) {
+            if (image != null) image.image().recycle();
+            return false;
+        }
         beforePreview = image;
         boolean applied = false;
         try {
             Scope expected = scope;
             WindowBinding binding = runtime.binding(window);
             if (binding == null || expected == null || !valid() || !(expected.rule instanceof Rule.ElementRule rule)) return false;
+            if (token != null && !token.equals(recoveryTicket())) return false;
+            recovery = null;
+            ticket = null;
+            temporary = token == null ? rule : new Rule.ElementRule(rule.id(), rule.packageName(),
+                    rule.selector(), new Rule.Remove(true));
             preview = binding;
             // A refused preview is already rolled back by the binding.
-            if (!binding.preview(expected.views, rule)) {
+            if (!binding.preview(expected.views, temporary, this)) {
                 preview = null;
                 return false;
             }
@@ -530,6 +625,9 @@ public final class EditSession implements View.OnAttachStateChangeListener {
     }
 
     public void cancelPreview() {
+        recovery = null;
+        ticket = null;
+        temporary = null;
         WindowBinding old = preview;
         preview = null;
         CapturedPreview image = takeImage();

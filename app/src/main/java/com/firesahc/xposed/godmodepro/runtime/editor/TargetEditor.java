@@ -58,7 +58,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     public record Pick(String ticket, EditSession.Bookmark bookmark) {}
 
     public Pick preparePick() {
-        if (page != Page.ELEMENTS || browsing || choosingEvidence()) return null;
+        if (page != Page.ELEMENTS || browsing || choosingEvidence() || edit.recovering()) return null;
         var bookmark = edit.bookmark();
         if (bookmark == null) return null;
         picking = true;
@@ -135,9 +135,13 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     private Bundle perform(EditorCommand command, boolean captureImage) {
         String action = command.action();
         // A drag uses only its frozen coordinates. No registry scan, matching or preview capture per tick.
-        if ("cancelPreview".equals(action)) edit.cancelPreview();
+        boolean cancelling = "cancelPreview".equals(action) && (edit.previewing() || edit.recovering());
+        if ("cancelPreview".equals(action)) {
+            edit.cancelPreview();
+            if (cancelling) report(Edit.PREVIEW_CANCELLED);
+        }
         if (edit.stale()) return stale("列表项或窗口证据已改变，请重新选择");
-        if (action.equals("seek")) return seek(command, false);
+        if (action.equals("seek")) return edit.recovering() ? state("") : seek(command, false);
         List<WindowSession> windows = runtime.windows();
         windows.removeIf(w -> w.root().getDisplay() == null || w.root().getDisplay().getDisplayId() != Display.DEFAULT_DISPLAY
                 || !w.root().isShown() || w.root().getWindowVisibility() != View.VISIBLE
@@ -174,15 +178,14 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             page = Page.WINDOWS;
             return state("");
         }
-        if ("cancelPreview".equals(action)) return state("");
-        if (action.equals("finish")) return seek(command, true);
+        if ("cancelPreview".equals(action)) return cancelling ? state("已取消预览", "INFO") : state("");
         if ("back".equals(action)) {
             return windowPage("");
         }
         if ("status".equals(action)) {
             if (browsing) return state("");
             if (edit.located() && !edit.valid()) return stale("内容或作用范围已变化，请重新选择并预览");
-            if (navigating() && !edit.previewing()) {
+            if (navigating() && !edit.previewing() && !edit.recovering()) {
                 View cursor = current();
                 refreshSequence();
                 position = sequence.position(cursor);
@@ -198,6 +201,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             if (page == Page.WHOLE && edit.draft() == null) return prepareClose();
             return state("");
         }
+        // Keep the original coordinates until the session completes or abandons rollback.
+        if (edit.recovering() && !command.rangePreview()) return state("");
+        if (action.equals("finish")) return seek(command, true);
         if (action.equals("cancelEvidence"))
             return coordinates(command) ? closeEvidence(false) : state("识别特征已变化，请重新确认");
         if (browsing) return state("请先结束快速浏览");
@@ -306,7 +312,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             if (edit.selection() == null || edit.previewing()) return state("请先选择可编辑的控件");
             return configure(command.value());
         }
-        if ("preview".equals(action)) {
+        if ("preview".equals(action) || command.rangePreview()) {
+            if (command.rangePreview() && !command.value().equals(edit.recoveryTicket()))
+                return state("范围预览已失效，请重新确认");
             if (edit.previewing()) {
                 edit.cancelPreview();
                 report(Edit.PREVIEW_CANCELLED);
@@ -315,8 +323,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             if (edit.operation() == null) return state("请先选择移除或修改");
             if (!edit.located()) return state("请先调整匹配条件");
             if (!edit.valid()) return stale("范围已变化，请重新选择并预览");
-            boolean applied = edit.preview(captureImage
-                    ? PreviewCapture.draw(session.root(), edit.target(), false, outline) : null);
+            CapturedPreview image = captureImage
+                    ? PreviewCapture.draw(session.root(), edit.target(), false, outline) : null;
+            boolean applied = command.rangePreview() ? edit.previewRange(command.value(), image) : edit.preview(image);
             report(applied ? Edit.PREVIEW_APPLIED : Edit.PREVIEW_FAILED);
             return state(applied ? (edit.operation() instanceof Rule.Modify ? "预览中 · 已修改 " : "预览中 · 已隐藏 ")
                     + edit.selection().targetCount()
@@ -521,6 +530,8 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         return page == Page.ELEMENTS && edit.selection() != null && edit.operation() == null;
     }
 
+    public boolean recovering() { return edit.recovering(); }
+
     /** The session verifies the preview and selected instances immediately before save. */
     public String capture() {
         if (page == Page.WINDOWS || browsing || choosingEvidence()) return null;
@@ -591,6 +602,8 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         if (!complete || !message.isEmpty()) out.putString("messageKind", complete ? kind : "WARNING");
         EditorPageReply.actions(out, message, complete, whole, editing,
                 selection, edit.previewing(), edit.needsPreview(), edit.draft());
+        if (editing && selection != null)
+            EditorPageReply.recovery(out, edit.recovering(), edit.recoveryTicket(), edit.rangePreviewing());
         return out;
     }
 
@@ -608,7 +621,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
 
     private void highlight() {
         if (session == null) return;
-        if (picking || edit.stale() || edit.previewing()) {
+        if (picking || edit.stale() || edit.previewing() || edit.recovering()) {
             outline.hide();
             return;
         }

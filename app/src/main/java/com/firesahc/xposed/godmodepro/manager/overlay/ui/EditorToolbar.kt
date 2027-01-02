@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.firesahc.xposed.godmodepro.R
+import com.firesahc.xposed.godmodepro.ipc.EditorCommand
 import com.firesahc.xposed.godmodepro.manager.GodModeTheme
 import com.firesahc.xposed.godmodepro.manager.overlay.EditorPages.Panel
 import com.firesahc.xposed.godmodepro.manager.overlay.EditorPages.Recognition
@@ -41,11 +42,12 @@ private data class Screen(
     val elements = page == "elements"
     val details = panel == Panel.DETAILS || panel == Panel.WINDOW_DETAILS
     val preview = reply?.getBoolean("previewing") == true
+    val recovering = reply?.getBoolean("recovering") == true
     val browsing = reply?.getBoolean("browsing") == true
     val hasWindow = (reply?.getInt("windowCount") ?: 0) > 0
     val recognition = if (panel == Panel.WINDOW_DETAILS && hasWindow) Recognition.DETAILS
         else EditorPages.recognition(page, hasWindow)
-    val navigate = main && (elements || evidence) && editing == null && !folded && !busy && !preview && !browsing
+    val navigate = main && (elements || evidence) && editing == null && !folded && !busy && !preview && !recovering && !browsing
     val invalid = evidence && reply?.getBoolean("editable") == true && !reply.getBoolean("canConfirmEvidence")
     val invalidHint = if (reply?.getBoolean("canChooseDescendant") == true && !reply.getBoolean("descendant"))
         R.string.editor_evidence_container_hint else R.string.editor_invalid_evidence_conditions
@@ -217,7 +219,7 @@ internal class EditorToolbar(private val context: Context, private val window: E
 
     @Composable
     private fun Body(s: Screen, state: Bundle, locked: Boolean) {
-        val enabled = !locked && !s.preview && state.getBoolean("editable")
+        val enabled = !locked && !s.preview && !s.recovering && state.getBoolean("editable")
         when {
             s.recognition != Recognition.HIDDEN ->
                 WindowRecognition(state, s.recognition, !locked, { window.open(Panel.WINDOW_DETAILS) }, window::command)
@@ -282,6 +284,8 @@ internal class EditorToolbar(private val context: Context, private val window: E
     private fun Feedback(s: Screen, state: Bundle) {
         val (message, warning) = when {
             failed -> context.getString(R.string.op_error) to true
+            s.recovering -> context.getString(if (state.containsKey("recoveryTicket"))
+                R.string.editor_range_offer else R.string.editor_range_wait) to true
             s.recognition != Recognition.HIDDEN -> windowFeedback(context, state, s.recognition)
             else -> EditorFeedback.summary(state).ifEmpty {
                 if (s.panel == Panel.CONDITIONS && s.invalid) context.getString(s.invalidHint) else ""
@@ -291,7 +295,9 @@ internal class EditorToolbar(private val context: Context, private val window: E
         // A shorter browsing hint must not move the slider out from under the pointer.
         val browsing = browsingSummary != null && s.elements
         Box {
-            if (message.isNotEmpty()) Message(message, warning, s.preview,
+            val text = if (state.getBoolean("rangePreviewing"))
+                message + "\n" + stringResource(R.string.editor_range_active) else message
+            if (text.isNotEmpty()) Message(text, warning, s.preview,
                 if (browsing) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier)
             if (browsing) Message(stringResource(R.string.editor_browsing), false, false)
         }
@@ -308,6 +314,19 @@ internal class EditorToolbar(private val context: Context, private val window: E
                 ToolButton(stringResource(R.string.editor_done), Modifier.weight(1f), enabled, true) { window.open(Panel.MAIN) }
                 return@Row
             }
+            if (s.recovering) {
+                ToolButton(stringResource(R.string.editor_cancel_preview), Modifier.weight(1f), enabled) {
+                    window.command("cancelPreview")
+                }
+                state.getString("recoveryTicket")?.let { ticket ->
+                    val action = EditorCommand.selected("previewRange", state.getString("selectionId"),
+                        state.getString("selectionMode"), ticket)
+                    ToolButton(stringResource(R.string.editor_preview_range), Modifier.weight(1.4f), enabled, true) {
+                        window.command(action)
+                    }
+                }
+                return@Row
+            }
             if (s.windows && s.hasWindow) WindowActions(state, enabled, window::command)
             if (s.evidence) {
                 ToolButton(stringResource(R.string.cancel), Modifier.weight(1f), enabled) { window.candidate("cancelEvidence") }
@@ -315,7 +334,9 @@ internal class EditorToolbar(private val context: Context, private val window: E
                     enabled && state.getBoolean("canConfirmEvidence"), true) { window.candidate("confirmEvidence") }
             }
             if (s.elements) ToolButton(stringResource(if (s.preview) R.string.editor_cancel_preview else R.string.preview),
-                Modifier.weight(1f), enabled && (s.preview || currentProtocol && canPreview), first) { window.command("preview") }
+                Modifier.weight(1f), enabled && (s.preview || currentProtocol && canPreview), first) {
+                    window.command(if (s.preview) "cancelPreview" else "preview")
+                }
             if (s.elements || s.windows && state.getBoolean("canUndo"))
                 ToolButton(stringResource(R.string.undo), Modifier.weight(1f), enabled && state.getBoolean("canUndo")) {
                     window.command("undo")

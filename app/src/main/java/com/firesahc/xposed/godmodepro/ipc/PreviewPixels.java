@@ -14,6 +14,7 @@ public final class PreviewPixels {
     public static final String SUPPORTED = "supportsRulePreviews";
     public static final String CAPTURE = "captureWithImage";
     public static final String PREVIEW = "previewWithImage";
+    public static final String RANGE = "previewRangeWithImage";
     private static final String PIXELS = "previewPixels";
     private static final String WIDTH = "previewWidth";
     private static final String HEIGHT = "previewHeight";

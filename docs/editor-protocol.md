@@ -1,6 +1,6 @@
 # 编辑会话与跨进程协议合同
 
-[项目级架构](architecture.md)规定进程边界。本文规定编辑意图、会话、目标命令和提交回执如何协作。V10 使用字符串命令和 Bundle 回复。管理端、系统与目标进程须同时加载 V10，发现与存储连接分别使用 `DISCOVER_V10` 和 `STORAGE_V10`。不接受旧协议连接、缺少身份的旧命令或旧回执，不提供降级路径。规则编码仍为 Schema 7。实现与验收进度见[符合性记录](architecture-status.md)。
+[项目级架构](architecture.md)规定进程边界。本文规定编辑意图、会话、目标命令和提交回执如何协作。V11 使用字符串命令和 Bundle 回复。管理端、系统与目标进程须同时加载 V11，发现与存储连接分别使用 `DISCOVER_V11` 和 `STORAGE_V11`。不接受旧协议连接、缺少身份的旧命令或旧回执，不提供降级路径。规则编码仍为 Schema 7。实现与验收进度见[符合性记录](architecture-status.md)。
 
 ## 谁能改变什么
 
@@ -37,9 +37,9 @@
 4. 同一版本下最先通过最终检查的申请生效，不保证最后发起的用户意图获胜。冲突不重放原请求。手选申请失败返回目标选择，自动跟随可在下一次心跳重新观察前台。
 5. 管理端在阻塞返回后、申请授权和分派下一条目标命令前复核在途身份，包括首次复位。已经发出的写入按原回执处理，旧任务仍要关闭共享资源并释放自己的 token。
 
-## V10 命令边界
+## V11 命令边界
 
-[EditorCommand](../app/src/main/java/com/firesahc/xposed/godmodepro/ipc/EditorCommand.java) 约定目标端命令的字段和解析方式。`selectionId` 与选图票据使用规范 UUID 字符串。候选命令使用 `<version>:<position>`，仅取消候选时允许空序列的位置为 `-1`。遇到未知命令、缺少参数或非法格式时拒绝分派。
+[EditorCommand](../app/src/main/java/com/firesahc/xposed/godmodepro/ipc/EditorCommand.java) 约定目标端命令的字段和解析方式。`selectionId`、选图票据与范围预览票据使用规范 UUID 字符串。候选命令使用 `<version>:<position>`，仅取消候选时允许空序列的位置为 `-1`。遇到未知命令、缺少参数或非法格式时拒绝分派。
 
 | 意图或命令示例 | 在哪里解释 | 必须保留的判断 |
 | --- | --- | --- |
@@ -50,6 +50,7 @@
 | `scope:set:<selectionId>:<mode>:<next>` | 切换作用范围 | 核对原模式、选区及新范围的准入条件，成功后按新对象复验 |
 | `op:set:<selectionId>:<mode>:<operation>` | 设置元素操作 | 核对选区、模式、预览状态及实际对象能力。操作参数由 `OperationCommand` 解析 |
 | `preview`、`cancelPreview` | 临时效果 | 预览前复验选区和实例，取消只释放临时效果。带图路径须先确认能力 |
+| `previewRange:<selectionId>:FEED_ROOT:<ticket>`、`previewRangeWithImage:<selectionId>:FEED_ROOT:<ticket>` | 用户主动预览整卡隐藏范围 | 要求聚焦、原选区、当前收起草稿和本次有效票据。带图命令复用截图能力检查 |
 | `op:pick:<selectionId>:<mode>`、`resumePick:<ticket>` | 目标签发票据，管理端启动系统选图并返回 | 发票前核对选区和模式，返回时核对原目标、单次票据与书签 |
 | `save`、`undo` | 管理端发起的跨进程用例 | 保存先向目标 `capture` 或 `captureWithImage`，撤销目标由原授权历史固定。二者都由 Authority 提交 |
 | `status`、`reset` | 目标端页面查询或复位 | 状态查询可保活，复位会改变编辑状态，不能盲目重放 |
@@ -69,6 +70,7 @@
 | `page`、`windowId`、`version`、`position`、`total` | 目标端生成。要求页面的命令缺少 `page` 时按协议失败处理。`windows`、`elements`、`whole`、`evidence` 分别表示窗口、元素、整窗确认和候选页 |
 | `selectionId`、`selectionMode`、`evidenceRole` | 只解释当前页面提供的字段。基准元素未变时选区 ID 可不变，切换作用对象仍须清除旧操作并复核能力 |
 | `windowReady`、`evidenceInvalid`、`located`、`canSave` | 目标端提供当前观察结果。未提供窗口就绪字段时提示重载，明确未就绪时提示等待。保存前再次复验 |
+| `recovering`、`recoveryTicket`、`rangePreviewing` | 等待原选区复验及等待用户选择期间 `recovering` 为真，只有提供有效票据才可发起范围预览。范围预览成功后 `rangePreviewing` 为真，工具栏持续提示实际方式 |
 | `opAccepted`、`canUndo` | 操作接受只更新草稿。管理端从授权回执维护撤销提示，最终资格仍由 Authority 决定 |
 | `commitStatus` | 可选，管理端将本次提交的结果投影到页面。缺失表示该页没有附带提交判断。目标页面无权确认写入 |
 | `message`、`messageKind` | 可选，分别表示展示文字和类别。类别为 `INFO`、`WARNING` 或 `PREVIEW`。窗口提示可与提交反馈同时出现，不从文案推断严重程度或提交结果 |
@@ -76,6 +78,14 @@
 目标读取宿主原值时可能同步触发换绑或脱离。交付可编辑页面前复核窗口、选区、选项和失效状态。丢弃失效页面，不确认旧操作。无关行换绑沿用 EditSession 的关联判断，不按窗口版本统一清空表单。
 
 `selected` 是基准元素，`target` 是实际操作对象。整卡预览和保存同时核验卡片实例及 `mappedAnchors()` 对应实例。目标变化后不能沿用旧对象的操作能力。所有修改和信息流操作必须成功预览后才可保存。预览和正式应用共享[效果裁决](two-phase-execution.md)。
+
+## 整卡收起与范围预览
+
+1. `FEED_ROOT` 的 `Remove(false)` 先尝试真实收起。只有已经生效、随后完整观察发现目标严格增加，且原窗口、列表、绑定、基准与卡片实例、原证据仍有效，歧义没有增加时，才可尝试一次恢复。缺项、换绑、观察不完整和效果写入失败均无此资格。
+2. 撤回临时效果，释放本次截图。下一次正常完整观察按原选区复验，原集合仍有差异就失效。不得重选、自动扩张或反复等待。恢复期间禁止保存。`status` 和捕获共用目标端判断，抢先捕获不得提交写入或消耗恢复资格。
+3. 原选区完整恢复后，目标端提供绑定当前草稿的单次票据。只凭选区 ID 无法识别同一选区的新操作。变更草稿、取消、离开选区或撤权使旧票据失效。管理端不得自动发起范围预览。
+4. 用户选择后，带图路径重新尝试捕获预览前截图。沿用原规则 ID 和匹配条件，仅将本次临时效果改为 `Remove(true)`。必须实际保位隐藏且通过全部预览复验，正式收起覆盖或写入失败不得算成功，也不再递归恢复。
+5. 保存前复验当前范围预览和原草稿。提交原始 `Remove(false)` 编码。范围预览只确认隐藏范围，正式布局由两阶段执行裁决。票据和预览方式均不写入规则库。
 
 ## 外部选图
 

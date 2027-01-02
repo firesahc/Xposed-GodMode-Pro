@@ -133,6 +133,16 @@ final class EditorPageReply {
         out.putBoolean("canSave", (whole || editing) && draft != null && (!needsPreview || previewing));
     }
 
+    static void recovery(Bundle out, boolean recovering, String ticket, boolean rangePreviewing) {
+        if (recovering) {
+            out.putBoolean("recovering", true);
+            if (ticket != null) out.putString("recoveryTicket", ticket);
+            out.putBoolean("canPreview", false);
+            out.putBoolean("canSave", false);
+        }
+        if (rangePreviewing) out.putBoolean("rangePreviewing", true);
+    }
+
     static void originals(Bundle out, int width, int height, float alpha, boolean imageCapable) {
         out.putInt("originalWidth", width);
         out.putInt("originalHeight", height);

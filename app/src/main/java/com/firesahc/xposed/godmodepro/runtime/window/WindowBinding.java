@@ -59,6 +59,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
     private Set<View> selected;
     private ElementRule previewRule;
     private boolean previewApplied;
+    private EditSession previewOwner;
     private final PropertyLedger<View> properties = new PropertyLedger<>(new ViewProperties());
     private final WindowEffects<View> effects = new WindowEffects<>(visibility, properties,
             this::safeSize, WindowBinding::hasScrollableAncestor);
@@ -295,6 +296,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         if (previewRule != null) session.root().postInvalidateOnAnimation();
         selected = null;
         previewRule = null;
+        previewOwner = null;
         previewApplied = false;
         dirty = true;
     }
@@ -346,17 +348,24 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         evaluate(false);
     }
 
-    boolean preview(Collection<View> expected, ElementRule rule) {
+    boolean preview(Collection<View> expected, ElementRule rule, EditSession owner) {
         if (expected == null || expected.isEmpty() || rule == null) return false;
         selected = Collections.newSetFromMap(new IdentityHashMap<>());
         selected.addAll(expected);
         previewRule = rule;
+        previewOwner = owner;
         previewApplied = false;
         refresh(rules);
         if (previewApplied) return true;
         cancelPreview();
         return false;
     }
+
+    void recheckExpansion() {
+        if (!evaluating && previewApplied) evaluate(false);
+    }
+
+    boolean restoring(EditSession owner) { return previewOwner == owner && !previewApplied; }
 
     boolean isPreviewing(ElementRule rule) {
         if (!previewApplied || rule == null || !rule.equals(previewRule) || selected == null) return false;
@@ -368,6 +377,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         previewApplied = false;
         selected = null;
         previewRule = null;
+        previewOwner = null;
         refresh(rules);
     }
 
@@ -378,7 +388,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         earlyScans = layoutScans = rechecks = 0;
         if (closing) return false;
         long now = SystemClock.uptimeMillis();
-        if (dirty || now >= nextScan) return !evaluate(false);
+        if (dirty || now >= nextScan) return !evaluate(false, true);
         // Text may change without relayout. One trailing check covers the final invalidation.
         if (!contentQueued) contentQueued = main.postAtTime(checkContent, nextScan);
         return true;
@@ -429,7 +439,10 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         }
     }
 
-    private boolean evaluate(boolean commitClose) {
+    private boolean evaluate(boolean commitClose) { return evaluate(commitClose, false); }
+
+    private boolean evaluate(boolean commitClose, boolean preDraw) {
+        if (!preDraw && previewOwner != null && previewOwner.recovering()) return false;
         if (!registry.contains(session)) return false;
         boolean previous = evaluating;
         evaluating = true;
@@ -463,8 +476,12 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
                 closing = false;
             }
             staleFrameRequested = false;
-            reconcile(observation.tree, plan);
+            reconcile(observation, plan);
         } catch (RuntimeException ignored) {
+            if (previewOwner != null && previewOwner.recovering()) {
+                previewOwner.finishRecovery(this, null, null);
+                invalidatePreview();
+            }
             diagnostics.failure(WindowDiagnostics.Failure.EVALUATION_FAILED);
             // Do not fail a host frame when a custom view refuses an operation.
         } finally {
@@ -473,18 +490,34 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         return false;
     }
 
-    private void reconcile(WindowTree tree, RuleIndex.Plan plan) {
+    private void reconcile(Observation observation, RuleIndex.Plan plan) {
+        WindowTree tree = observation.tree;
+        EditSession owner = previewOwner;
+        boolean restoring = owner != null && owner.recovering();
+        boolean expanded = owner != null && !restoring && previewApplied && plan != null
+                && plan.previewTargets().size() > selected.size() && isPreviewing(previewRule)
+                && owner.expanded(this, tree, plan);
+        if (!observation.current()) return;
         main.removeCallbacks(retry);
-        WindowEffects.Outcome result = effects.reconcile(plan, index -> tree.view(index), selected,
+        WindowEffects.Outcome result = effects.reconcile(plan, index -> tree.view(index), restoring ? null : selected,
                 view -> view.isAttachedToWindow() && view.getRootView() == session.root(),
                 SystemClock.uptimeMillis(), previewRule == null ? null : previewRule.operation(),
                 previewRule == null ? "" : previewRule.id());
         diagnostics.effects(visibility, false);
         if (result.deadline() != Long.MAX_VALUE) main.postAtTime(retry, result.deadline());
+        if (owner != previewOwner) return;
         previewApplied = result.previewApplied();
         if (!previewApplied) {
+            // Keep the existing observer for one pass with the same selector and no temporary writes.
+            if (expanded && owner.beginRecovery(this)) {
+                dirty = true;
+                session.root().postInvalidateOnAnimation();
+                return;
+            }
+            if (restoring) owner.finishRecovery(this, tree, plan);
             selected = null;
             previewRule = null;
+            previewOwner = null;
             if (!rules.watches(session.ruleKind(), session.host())) dispose();
         }
     }
@@ -493,6 +526,7 @@ final class WindowBinding implements ViewTreeObserver.OnPreDrawListener,
         expireTickets();
         selected = null;
         previewRule = null;
+        previewOwner = null;
         previewApplied = false;
         effects.clear();
         main.removeCallbacks(retry);

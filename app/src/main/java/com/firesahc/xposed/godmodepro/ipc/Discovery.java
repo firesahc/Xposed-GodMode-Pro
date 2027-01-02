@@ -11,8 +11,8 @@ import java.util.concurrent.TimeUnit;
 /** Only accept the handshake from the system process. No rule data in broadcasts. */
 public final class Discovery {
     public static final String APP = "com.firesahc.xposed.godmodepro";
-    // V10 conditions grant replacement on the observed authority revision. Rule schema stays at 7.
-    public static final int VERSION = 10;
+    // V11 binds explicit range previews to a one-use ticket. Rule schema stays at 7.
+    public static final int VERSION = 11;
     public static final String ACTION = APP + ".DISCOVER_V" + VERSION;
     public static final String STORAGE_ACTION = APP + ".STORAGE_V" + VERSION;
 

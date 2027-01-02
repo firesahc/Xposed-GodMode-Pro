@@ -21,6 +21,16 @@ public final class EditorPage {
         optional(page, "restoredPick", String.class);
         optional(page, "reselectTicket", String.class);
         optional(page, "imageCapable", Boolean.class);
+        String ticket = optional(page, "recoveryTicket", String.class);
+        boolean recovering = Boolean.TRUE.equals(optional(page, "recovering", Boolean.class));
+        boolean range = Boolean.TRUE.equals(optional(page, "rangePreviewing", Boolean.class));
+        if (ticket != null) EditorCommand.id(ticket);
+        if (recovering || range || ticket != null) {
+            if (!"FEED_ROOT".equals(page.getString("selectionMode")) || !"op:gone".equals(page.getString("operation"))
+                    || recovering == range || range != page.getBoolean("previewing") || ticket != null && !recovering
+                    || recovering && (page.getBoolean("canPreview") || page.getBoolean("canSave")))
+                throw new IllegalArgumentException("Invalid preview recovery");
+        }
     }
 
     // Typed Bundle getters silently treat a wrong type as an absent optional field.
