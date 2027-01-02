@@ -1,6 +1,15 @@
 import unittest
 
-from verify import check_compose
+from verify import check_compose, check_editor_text
+
+
+class EditorTextTest(unittest.TestCase):
+    def test_literals_only(self):
+        path = "runtime/editor/Example.java"
+        check_editor_text(path, path, '// "加载中"\nreturn state(EditorNotice.NONE);')
+        for code in ('case "加载中":', 'putString("messageKind", "INFO")'):
+            with self.assertRaises(SystemExit):
+                check_editor_text(path, path, code)
 
 
 class ComposeBoundaryTest(unittest.TestCase):

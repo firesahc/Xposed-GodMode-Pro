@@ -187,6 +187,16 @@ def check_compose(source, relative, code):
                 f"Compose belongs only in the manager UI: {source}")
 
 
+def check_editor_text(source, relative, code):
+    # Host values are data. UI text belongs in resources, including error notices.
+    _, literals = source_tokens(relative, code)
+    require(not any(re.search(r'[\u3400-\u9fff]', value) for value in literals),
+            f"Move user text to resources and use typed business results: {source}")
+    if relative.startswith(('runtime/editor/', 'inject/')):
+        require(not set(literals).intersection({'message', 'messageKind', 'titleState', 'matchedTitle'}),
+                f"Send structured editor facts instead of display fields: {source}")
+
+
 def check_source_tree(base):
     for source in (*base.rglob("*.java"), *base.rglob("*.kt"), *base.rglob("*.aidl")):
         code = source.read_text("utf-8")
@@ -194,6 +204,7 @@ def check_source_tree(base):
         relative = path.removeprefix(APP.replace(".", "/") + "/")
         check_dependencies(source, relative, code)
         check_logging(source, relative, code)
+        check_editor_text(source, relative, code)
         if not relative.startswith(("inject/", "platform/xposed/")):
             require(not re.search(r"^\s*import\s+(?:static\s+)?de\.robv\.android\.xposed\.", code, re.M),
                     f"Xposed imports must stay inside inject/ or platform/xposed/: {source}")
