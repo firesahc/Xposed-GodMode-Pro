@@ -105,7 +105,7 @@ final class EditorPageReply {
         out.putString("selectionId", id);
         if (operation != null) out.putString("operation", OperationCommand.encode(operation));
         out.putString("selectionMode", options.mode().name());
-        out.putString("feedAvailability", selection.availability());
+        out.putString("feedAvailability", selection.availability().name());
         var item = selection.item();
         if (item != null) {
             out.putString("containerClass", item.container().viewClass());

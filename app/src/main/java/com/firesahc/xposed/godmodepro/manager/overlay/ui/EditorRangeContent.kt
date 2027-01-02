@@ -26,7 +26,7 @@ import com.firesahc.xposed.godmodepro.R
 internal fun MatchRange(state: Bundle, enabled: Boolean, onSelect: (String) -> Unit) {
     val mode = state.getString("selectionMode")
     val availability = state.getString("feedAvailability")
-    val available = availability == "AVAILABLE"
+    val available = EditorRange.available(availability)
     val feed = EditorRange.feed(mode)
     val root = mode == EditorRange.ROOT
     RangeChoices {
@@ -115,7 +115,6 @@ private fun unavailable(reason: String?) = when (reason) {
     "NOT_IN_LIST" -> R.string.range_no_list
     "CONTAINER_AMBIGUOUS" -> R.string.range_duplicate_list
     "BINDING_UNKNOWN" -> R.string.range_unknown_binding
-    "STALE" -> R.string.range_stale
     "INCOMPLETE" -> R.string.range_incomplete
     "ROOT_SELECTED" -> R.string.range_root_selected
     else -> R.string.range_unavailable

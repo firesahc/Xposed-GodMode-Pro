@@ -13,6 +13,7 @@ import com.firesahc.xposed.godmodepro.ipc.EditorNotice;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime;
 import com.firesahc.xposed.godmodepro.runtime.window.EditSession;
+import com.firesahc.xposed.godmodepro.runtime.window.FeedAvailability;
 import com.firesahc.xposed.godmodepro.runtime.window.ElementSelectionOptions;
 
 /** Exercise page bundles and synchronous host callbacks while reading a selection. */
@@ -84,7 +85,7 @@ public final class EditorPageReplySmoke {
         var scope = new Rule.WindowSelector(Rule.Kind.ACTIVITY, "app.example/Host", null, java.util.List.of());
         var draft = new Rule.ElementRule(java.util.UUID.randomUUID().toString(), "app.example", scope,
                 item, anchor, Rule.Target.ITEM_ROOT);
-        var selection = new EditSession.Selection(5, "AVAILABLE", item, 2, 1, 7, 4, 3);
+        var selection = new EditSession.Selection(5, FeedAvailability.AVAILABLE, item, 2, 1, 7, 4, 3);
         var card = EditorPageReply.cursor("elements", 18, 1, 5, false, null, false);
         EditorPageReply.window(card, 0, 4, 1, false, "ACTIVITY", "Host");
         EditorPageReply.element(card, observed, false, draft.selector(), null, null);

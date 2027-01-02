@@ -184,11 +184,11 @@ public class RuleCaptureTest {
 
     @Test public void losingListObservationKeepsUniqueSelectionCounts() {
         var list = new ElementSelector("List", PKG + ":id/feed", null, null, null, null);
-        var selected = new EditSession.Selection(1, "AVAILABLE", new ItemScope(list, "Card", 0), 1, 0, 0, 0, 0);
+        var selected = new EditSession.Selection(1, FeedAvailability.AVAILABLE, new ItemScope(list, "Card", 0), 1, 0, 0, 0, 0);
         assertTrue(selected.feedAvailable());
         var disabled = selected.withoutItems();
         assertFalse(disabled.feedAvailable());
-        assertEquals("UNSUPPORTED", disabled.availability());
+        assertEquals(FeedAvailability.UNSUPPORTED, disabled.availability());
         assertEquals(selected.count(), disabled.count());
         assertEquals(selected.targetCount(), disabled.targetCount());
     }
@@ -320,7 +320,7 @@ public class RuleCaptureTest {
         boolean[] hints = RuleCapture.feedHints(page);
         for (int i = 1; i < hints.length; i++) {
             var feed = RuleCapture.feed(page, i, RuleCapture.itemRoot(page, i));
-            assertEquals("node " + i, "AVAILABLE".equals(feed.availability()), hints[i]);
+            assertEquals("node " + i, feed.availability() == FeedAvailability.AVAILABLE, hints[i]);
         }
         return hints;
     }
@@ -366,8 +366,8 @@ public class RuleCaptureTest {
                     new Node(4, 0, "Card", "", "", "", 0, true),
                     new Node(5, 0, "Label", "", "Ad", "", null, false));
             var page = new WindowSnapshot(PKG, Kind.ACTIVITY, PKG + "/.Main", null, nodes, true);
-            assertEquals("CONTAINER_AMBIGUOUS", RuleCapture.feed(page, 6, 5).availability());
-            assertEquals("CONTAINER_AMBIGUOUS", RuleCapture.feed(page, 4, 2).availability());
+            assertEquals(FeedAvailability.CONTAINER_AMBIGUOUS, RuleCapture.feed(page, 6, 5).availability());
+            assertEquals(FeedAvailability.CONTAINER_AMBIGUOUS, RuleCapture.feed(page, 4, 2).availability());
             assertArrayEquals(new boolean[]{false, false, false, true, false, false, false}, checkFeedHints(page));
             var options = ElementSelectionOptions.unique(null).switchTo(FEED_ELEMENT, null);
             assertNull(select(page, 6, -1, options).selector());
@@ -452,7 +452,7 @@ public class RuleCaptureTest {
         assertTrue(ReferenceMatcher.locate(PKG, result.selector(), page).targets().isEmpty());
         assertNull(select(page, 7, -1, options).selector());
         assertNull(select(page, 1, -1, options).selector());
-        assertEquals("ROOT_SELECTED", RuleCapture.feed(page, 2, 2).availability());
+        assertEquals(FeedAvailability.ROOT_SELECTED, RuleCapture.feed(page, 2, 2).availability());
 
         var automatic = ElementSelectionOptions.unique(ad);
         var corresponding = automatic.switchTo(FEED_ELEMENT, null);
@@ -484,7 +484,7 @@ public class RuleCaptureTest {
         assertTrue(RuleCapture.targets(saved, two).isEmpty());
         duplicate.set(2, new Node(1, 0, "Card", "", "", "", null, true));
         var unknown = new WindowSnapshot(pkg, Kind.ACTIVITY, page.host(), null, duplicate, true);
-        assertEquals("BINDING_UNKNOWN", RuleCapture.feed(unknown, 3, 2).availability());
+        assertEquals(FeedAvailability.BINDING_UNKNOWN, RuleCapture.feed(unknown, 3, 2).availability());
         assertNull(select(unknown, 3, -1, corresponding).selector());
     }
 

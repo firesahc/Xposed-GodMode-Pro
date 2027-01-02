@@ -116,7 +116,6 @@
     <string name="range_unavailable">当前环境暂不支持信息流匹配。</string>
     <string name="range_duplicate_list">无法唯一确定所属列表。</string>
     <string name="range_unknown_binding">无法确认当前卡片的绑定状态。</string>
-    <string name="range_stale">卡片已更新，请重新选择。</string>
     <string name="range_incomplete">列表结构读取不完整，暂时无法使用信息流匹配。</string>
     <string name="range_root_selected">请选择卡片内部的元素，再切换到信息流匹配。</string>
     <string name="editor_text_match">文字匹配</string>

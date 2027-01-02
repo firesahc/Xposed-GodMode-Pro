@@ -12,10 +12,12 @@ final class EditorRange {
         return ELEMENT.equals(mode) || ROOT.equals(mode);
     }
 
+    static boolean available(String availability) { return "AVAILABLE".equals(availability); }
+
     static String command(String selectionId, String current, String next, String availability) {
         if (selectionId == null || selectionId.isEmpty() || next.equals(current)) return null;
         if (!UNIQUE.equals(current) && !feed(current)) return null;
-        if (!UNIQUE.equals(next) && (!feed(next) || !"AVAILABLE".equals(availability))) return null;
+        if (!UNIQUE.equals(next) && (!feed(next) || !available(availability))) return null;
         return EditorCommand.selected("scope:set", selectionId, current, next);
     }
 }

@@ -25,12 +25,12 @@ import java.util.function.Predicate;
  * effects. Only this session can change the selected instances, draft and preview request.
  */
 public final class EditSession implements View.OnAttachStateChangeListener {
-    public record Selection(int count, String availability, Rule.ItemScope item,
+    public record Selection(int count, FeedAvailability availability, Rule.ItemScope item,
                             int targetCount, int ambiguousGroups, int attached, int eligible, int incomplete) {
         public boolean feedAvailable() { return item != null; }
 
         Selection withoutItems() {
-            return new Selection(count, "UNSUPPORTED", null, targetCount, ambiguousGroups, 0, 0, 0);
+            return new Selection(count, FeedAvailability.UNSUPPORTED, null, targetCount, ambiguousGroups, 0, 0, 0);
         }
     }
     private record Scope(Rule.ElementTargetSelector selector, Rule rule, String encoded, Set<View> views, Set<View> witnesses) {}
@@ -404,7 +404,7 @@ public final class EditSession implements View.OnAttachStateChangeListener {
             var snapshot = tree.snapshot();
             int root = RuleCapture.itemRoot(snapshot, index);
             var feed = runtime.itemsEnabled() ? RuleCapture.feed(snapshot, index, root)
-                    : new RuleCapture.Feed("UNSUPPORTED", null);
+                    : new RuleCapture.Feed(FeedAvailability.UNSUPPORTED, null);
             if (next != null) {
                 Rule.TextCondition automatic = null;
                 if (next == ElementSelectionOptions.Mode.UNIQUE) {
