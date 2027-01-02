@@ -35,7 +35,7 @@ class RuleResultsTest {
 
     @Test fun importSummaryKeepsAppliedCountsPreviewWritesAndDeliverySeparate() {
         val pkg = "test.app"
-        val window = Rule.WindowSelector(Rule.Kind.ACTIVITY, "$pkg/.Main", null, null, null, null)
+        val window = Rule.WindowSelector(Rule.Kind.ACTIVITY, "$pkg/.Main", null, emptyList())
         fun row(name: String) = RuleArchive.Row(
             Rule.ElementRule(UUID.randomUUID().toString(), pkg, window, null,
                 Rule.ElementSelector("TextView", "$pkg:id/$name", null, null, null, null), Rule.Target.ELEMENT),

@@ -10,7 +10,7 @@ import java.util.Objects;
 
 /** One local observation. Index zero is structural only. A missing field is unknown, "" is known empty. */
 public record WindowSnapshot(String packageName, Rule.Kind kind, String host, String owner,
-                             String title, String detail, List<Node> nodes, boolean complete) {
+                             List<Node> nodes, boolean complete) {
     public static final int MAX_NODES = 2048;
 
     public record Node(int parentIndex, int childIndex, String viewClass, String resource,
@@ -27,8 +27,6 @@ public record WindowSnapshot(String packageName, Rule.Kind kind, String host, St
     }
 
     public WindowSnapshot {
-        title = observedText(title);
-        detail = observedText(detail);
         nodes = Collections.unmodifiableList(new ArrayList<>(nodes));
         if (nodes.size() > MAX_NODES || (complete && nodes.isEmpty()))
             throw new IllegalArgumentException("Invalid observation size");
@@ -57,14 +55,12 @@ public record WindowSnapshot(String packageName, Rule.Kind kind, String host, St
 
     public enum State { VISIBLE, MODULE_HIDDEN, HOST_HIDDEN, DETACHED, OVERLAY, SENSITIVE }
 
-    /** Classify before reading any content. Only explicit, trusted window evidence belongs in title/detail. */
+    /** Classify before reading any content. */
     public interface Source<T> {
         State state(T value);
         String viewClass(T value);
         int childCount(T value);
         T childAt(T value, int index);
-        default String title() { return null; }
-        default String detail() { return null; }
         default String resource(T value) { return null; }
         default String text(T value) { return null; }
         default String description(T value) { return null; }
@@ -80,7 +76,6 @@ public record WindowSnapshot(String packageName, Rule.Kind kind, String host, St
                                              String owner, T root, Source<T> source) {
         List<Node> nodes = new ArrayList<>();
         ArrayDeque<Pending<T>> pending = new ArrayDeque<>();
-        String title = null, detail = null;
         boolean complete = false;
         try {
             T value = Objects.requireNonNull(root);
@@ -97,11 +92,7 @@ public record WindowSnapshot(String packageName, Rule.Kind kind, String host, St
                     if (count > 0) pending.push(new Pending<>(value, index, 0, count));
                 }
                 if (pending.isEmpty()) {
-                    if (!nodes.isEmpty()) {
-                        title = source.title();
-                        detail = source.detail();
-                        complete = true;
-                    }
+                    complete = !nodes.isEmpty();
                     break;
                 }
                 if (visited == MAX_NODES) break;
@@ -115,6 +106,6 @@ public record WindowSnapshot(String packageName, Rule.Kind kind, String host, St
         } catch (RuntimeException ignored) {
             // A disappearing child or throwing accessor leaves a partial observation.
         }
-        return new WindowSnapshot(packageName, kind, host, owner, title, detail, nodes, complete);
+        return new WindowSnapshot(packageName, kind, host, owner, nodes, complete);
     }
 }

@@ -115,7 +115,7 @@ public final class ElementEffectsSmoke {
 
     private static String rule(Activity activity, View view, ElementOperation operation) {
         var window = new Rule.WindowSelector(Rule.Kind.ACTIVITY, activity.getComponentName().flattenToString(),
-                null, null, null, null);
+                null, List.of());
         var text = view instanceof TextView label
                 ? new Rule.TextCondition(Rule.Mode.EXACT, label.getText().toString()) : null;
         var selector = new Rule.ElementSelector(view.getClass().getName(),
@@ -332,7 +332,7 @@ public final class ElementEffectsSmoke {
         var child = new Rule.ElementSelector(TextView.class.getName(), null,
                 new Rule.TextCondition(Rule.Mode.EXACT, "sample"), null, null, null);
         var window = new Rule.WindowSelector(Rule.Kind.ACTIVITY, activity.getComponentName().flattenToString(),
-                null, null, null, new Rule.ElementConditions(parent, child));
+                null, List.of(new Rule.ElementConditions(parent, child)));
         var rule = new Rule.ElementRule(UUID.randomUUID().toString(), activity.getPackageName(), window,
                 null, parent, Rule.Target.ELEMENT).withOperation(new Modify(null, null, 0.25f, null, null, null));
         check(runtime.setRules(List.of(RuleCodec.encode(rule))) && runtime.requiresBindingObservation()
@@ -354,7 +354,7 @@ public final class ElementEffectsSmoke {
         var selector = new Rule.ElementSelector(TextView.class.getName(),
                 activity.getResources().getResourceName(label.getId()), null, null, null, null);
         var window = new Rule.WindowSelector(Rule.Kind.ACTIVITY, activity.getComponentName().flattenToString(),
-                null, null, null, null);
+                null, List.of());
         var remove = new Rule.ElementRule(UUID.randomUUID().toString(), activity.getPackageName(),
                 window, null, selector, Rule.Target.ELEMENT);
         check(runtime.setRules(List.of(font, RuleCodec.encode(remove))), "combined recheck rules");
@@ -530,7 +530,7 @@ public final class ElementEffectsSmoke {
         label.setText("ad");
         row.addView(label, 200, 80);
         var window = new Rule.WindowSelector(Rule.Kind.ACTIVITY, activity.getComponentName().flattenToString(),
-                null, null, null, null);
+                null, List.of());
         var container = new Rule.ElementSelector(LinearLayout.class.getName(),
                 activity.getResources().getResourceName(column.getId()), null, null, null, null);
         var item = new Rule.ItemScope(container, LinearLayout.class.getName(), 1);
@@ -649,7 +649,7 @@ public final class ElementEffectsSmoke {
     private static void verifyWindow(Activity activity, WindowRuntime runtime, Scenario scenario) {
         String pkg = activity.getPackageName();
         String host = activity.getComponentName().flattenToString();
-        var window = new Rule.WindowSelector(Rule.Kind.ACTIVITY, host, null, null, null, null);
+        var window = new Rule.WindowSelector(Rule.Kind.ACTIVITY, host, null, List.of());
         var selector = new Rule.ElementSelector(TextView.class.getName(),
                 activity.getResources().getResourceName(android.R.id.button3),
                 new Rule.TextCondition(Rule.Mode.EXACT, "target"), null, null, null);

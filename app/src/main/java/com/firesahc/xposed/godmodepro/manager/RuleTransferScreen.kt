@@ -262,7 +262,7 @@ internal fun RuleTransferScreen(model: ManagerModel, importing: Boolean, back: (
                                     Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp)
                                         .semantics { heading() }) {
                                         Text(heading, style = MaterialTheme.typography.subtitle2)
-                                        hints[window]?.let { Summary(it) }
+                                        hints[window]?.let { Summary(it.render()) }
                                     }
                                 }
                                 // Imports never borrow a local image.

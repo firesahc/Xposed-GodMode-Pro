@@ -23,7 +23,7 @@ public class ElementSequenceTest {
         var nodes = new java.util.ArrayList<Node>();
         nodes.add(new Node(-1, -1, "Root", "", "", "", null, false));
         nodes.addAll(List.of(children));
-        return new WindowSnapshot("pkg", Rule.Kind.ACTIVITY, "pkg/.Main", "", "", "", nodes, true);
+        return new WindowSnapshot("pkg", Rule.Kind.ACTIVITY, "pkg/.Main", "", nodes, true);
     }
 
     private static ElementSequence<Object> sequence(long revision, Object... views) {

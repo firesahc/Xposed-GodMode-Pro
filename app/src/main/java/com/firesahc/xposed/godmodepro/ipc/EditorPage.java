@@ -1,14 +1,45 @@
 package com.firesahc.xposed.godmodepro.ipc;
 
 import android.os.Bundle;
+import com.firesahc.xposed.godmodepro.rule.Rule;
 
 /** Editor page identity. Optional observation fields such as windowReady are not defaulted here. */
 public final class EditorPage {
     private EditorPage() {}
 
+    @SuppressWarnings("deprecation")
+    public static void requireCapture(Bundle reply) {
+        // A refused save deliberately sends putString("rule", null).
+        if (reply == null || !reply.containsKey("rule")) throw new IllegalArgumentException("Missing capture");
+        String rule = reply.getString("rule");
+        if (rule == null && reply.get("rule") != null) throw new IllegalArgumentException("Invalid capture");
+        boolean recovering = Boolean.TRUE.equals(optional(reply, "recovering", Boolean.class));
+        boolean needsOperation = Boolean.TRUE.equals(optional(reply, "needsOperation", Boolean.class));
+        if (rule != null && (rule.isBlank() || recovering || needsOperation))
+            throw new IllegalArgumentException("Invalid capture result");
+    }
+
     public static void requireValid(Bundle page) {
         if (page == null) throw new IllegalArgumentException("Missing editor page");
         String name = page.getString("page");
+        optional(page, "notice", String.class);
+        optional(page, "observationIncomplete", Boolean.class);
+        Integer slot = optional(page, "evidenceSlot", Integer.class);
+        Integer count = optional(page, "evidenceCount", Integer.class);
+        boolean dismiss = Boolean.TRUE.equals(optional(page, "canDismiss", Boolean.class));
+        int limit = Rule.WindowSelector.MAX_FEATURES;
+        for (int i = 0; i < limit; i++) {
+            String key = i == 0 ? "evidence" : "evidence2";
+            boolean present = Boolean.TRUE.equals(optional(page, key, Boolean.class));
+            boolean invalid = Boolean.TRUE.equals(optional(page, key + "Invalid", Boolean.class));
+            if ((present || invalid) != (count != null && i < count) || present && invalid
+                    || invalid && (page.getBoolean("canSave") || page.getBoolean("windowReady")))
+                throw new IllegalArgumentException("Inconsistent window feature");
+        }
+        if (slot != null && (slot < 0 || slot >= limit) || count != null && (count < 0 || count > limit)
+                || dismiss && (count == null || count != limit || !page.getBoolean("canClose")
+                || !page.getBoolean("windowReady") || !page.getBoolean("evidence") || !page.getBoolean("evidence2")))
+            throw new IllegalArgumentException("Invalid window features");
         long version = page.getLong("version", -1);
         int position = page.getInt("position", -2);
         validateCursor(name, page.getLong("windowId", -1), version, position, page.getInt("total", -1));

@@ -1,6 +1,8 @@
 package com.firesahc.xposed.godmodepro.manager.overlay;
 
 import android.os.Bundle;
+import android.content.Context;
+import com.firesahc.xposed.godmodepro.R;
 import com.firesahc.xposed.godmodepro.ipc.CommitReceipt;
 import com.firesahc.xposed.godmodepro.ipc.CommitReceipt.Status;
 
@@ -8,11 +10,23 @@ import com.firesahc.xposed.godmodepro.ipc.CommitReceipt.Status;
 final class EditorFeedback {
     private EditorFeedback() {}
 
-    static String summary(Bundle state) {
+    /** A receipt routed to Toast must not reappear when the user reopens a hidden panel. */
+    static Bundle withoutReceipt(Bundle state) {
+        if (!hasReceipt(state.getString(CommitReceipt.STATUS))) return state;
+        Bundle clean = new Bundle(state);
+        clean.remove(CommitReceipt.STATUS);
+        String notice = clean.getString("receiptNotice", "");
+        clean.remove("receiptNotice");
+        clean.putString("message", notice);
+        if (notice.isEmpty()) clean.remove("messageKind");
+        return clean;
+    }
+
+    static String summary(Context context, Bundle state) {
         String message = state.getString("message", "");
         if (!message.isEmpty() && !previewSummary(state)) return message;
         if (!state.containsKey("candidateCount")) return "";
-        return result(state).summary(state.getString("operation"));
+        return result(state).summary(context, state.getString("operation"));
     }
 
     static boolean warning(Bundle state) {
@@ -47,24 +61,30 @@ final class EditorFeedback {
 
     record Result(int candidates, int targets, int ambiguous, int incomplete, boolean valid, boolean preview,
                   String mode, boolean needsPreview) {
-        String summary(String operation) {
-            boolean feed = EditorRange.feed(mode);
+        int template(String operation) {
             if (!valid) {
-                if (incomplete > 0) return "有 " + incomplete + " 张卡片读取不完整 · 请重新选择";
-                if (feed) return "未定位基准元素 · 请调整条件";
-                if (candidates > 1) return "候选 " + candidates + " 个 · 请限定条件";
-                return "无法定位 · 请调整条件";
+                if (incomplete > 0) return R.string.match_unreadable;
+                if (EditorRange.feed(mode)) return R.string.match_anchor_missing;
+                return candidates > 1 ? R.string.match_many : R.string.match_missing;
             }
-            String count = targets + (EditorRange.ROOT.equals(mode) ? " 张卡片" : feed ? " 个元素" : " 个");
-            if (ambiguous > 0) count += " · 跳过 " + ambiguous + " 张歧义卡片";
-            if (incomplete > 0) count += " · " + incomplete + " 张读取不完整";
-            if (preview) {
-                boolean modifying = operation != null && operation.startsWith("op:modify:");
-                return (modifying ? "预览中 · 已修改 " : "预览中 · 已隐藏 ") + count;
-            }
-            if (operation == null || operation.isEmpty()) return "命中 " + count + " · 请选择移除或修改";
-            if (needsPreview) return "命中 " + count + " · 请先预览";
-            return "唯一匹配 · 命中 " + count;
+            if (preview) return operation != null && operation.startsWith("op:modify:")
+                    ? R.string.match_modified : R.string.match_hidden;
+            if (operation == null || operation.isEmpty()) return R.string.match_choose;
+            return needsPreview ? R.string.match_preview : R.string.match_one;
+        }
+
+        int unit() {
+            return EditorRange.ROOT.equals(mode) ? R.string.match_cards
+                    : EditorRange.feed(mode) ? R.string.match_elements : R.string.match_targets;
+        }
+
+        String summary(Context context, String operation) {
+            int format = template(operation);
+            if (!valid) return context.getString(format, incomplete > 0 ? incomplete : candidates);
+            String count = context.getString(unit(), targets);
+            if (ambiguous > 0) count = context.getString(R.string.match_skipped, count, ambiguous);
+            if (incomplete > 0) count = context.getString(R.string.match_incomplete, count, incomplete);
+            return context.getString(format, count);
         }
     }
 }

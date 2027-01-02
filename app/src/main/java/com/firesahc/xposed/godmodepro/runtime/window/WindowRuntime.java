@@ -173,7 +173,7 @@ public final class WindowRuntime implements WindowRegistry.Events {
             if (b.moduleWrite(view)) return null;
             if (b.tracksVisibility(view)) owner = b;
         }
-        if (owner == null && edit.selected() == null && edit.evidence() == null) return null;
+        if (owner == null && edit.selected() == null && !edit.hasEvidence()) return null;
         WindowBinding stale = edit.invalidate(subtree(view));
         Runnable after = owner == null ? null : owner.beforeVisibility(view, value);
         if (stale != null) stale.invalidatePreview();

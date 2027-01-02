@@ -9,6 +9,7 @@ import android.widget.TextView;
 
 import com.firesahc.xposed.godmodepro.ipc.EditorCommand;
 import com.firesahc.xposed.godmodepro.ipc.EditorPage;
+import com.firesahc.xposed.godmodepro.ipc.EditorNotice;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.runtime.window.WindowRuntime;
 import com.firesahc.xposed.godmodepro.runtime.window.EditSession;
@@ -27,15 +28,30 @@ public final class EditorPageReplySmoke {
 
         var window = EditorPageReply.cursor("windows", 0, -1, 0, false, null, false);
         var marker = new Rule.ElementConditions(new Rule.ElementSelector("Card", null, null, null, null, null), anchor);
-        var pending = new EditSession.WindowInfo(null, "Dialog", EditSession.TitleState.PENDING);
-        EditorPageReply.window(window, 0, 4, 1, true, "DIALOG", marker, "Host");
-        EditorPageReply.scope(window, pending, null, marker, false);
+        var pending = new EditSession.WindowInfo(null);
+        EditorPageReply.window(window, 0, 4, 1, true, "DIALOG", "Host");
+        EditorPageReply.scope(window, pending, null, java.util.List.of(marker), false, false);
         check(window.containsKey("windowReady") && !window.getBoolean("windowReady")
-                && "PENDING".equals(window.getString("titleState")) && !window.containsKey("matchedTitle")
+                && window.getInt("evidenceCount") == 1 && !window.containsKey("matchedTitle")
                 && "offer".equals(window.getString("evidenceDescendantTextValue")), "pending window with child");
 
         EditorPage.requireValid(window);
+        var refused = new Bundle();
+        refused.putString("rule", null);
+        refused.putBoolean("recovering", true);
+        EditorPage.requireCapture(refused);
+        refused.putString("rule", "unexpected");
+        try {
+            EditorPage.requireCapture(refused);
+            throw new AssertionError("conflicting capture accepted");
+        } catch (IllegalArgumentException expected) { }
         var malformed = new Bundle(window);
+        malformed.putInt("evidenceCount", 2);
+        reject(malformed);
+        malformed = new Bundle(window);
+        malformed.putInt("evidenceSlot", -1);
+        reject(malformed);
+        malformed = new Bundle(window);
         malformed.putInt("windowId", 4);
         reject(malformed);
         malformed = new Bundle(window);
@@ -55,7 +71,7 @@ public final class EditorPageReplySmoke {
         }
 
         var candidate = EditorPageReply.cursor("windows", 17, 2, 3, false, "WINDOW_DESCENDANT", true);
-        EditorPageReply.window(candidate, 0, 4, 1, true, "DIALOG", marker, "Host");
+        EditorPageReply.window(candidate, 0, 4, 1, true, "DIALOG", "Host");
         EditorPageReply.element(candidate, observed, false, null, options, anchor);
         check("evidence".equals(candidate.getString("page")) && candidate.getLong("version") == 17
                 && candidate.getBoolean("choosingDescendant") && candidate.getBoolean("canConfirmEvidence")
@@ -65,21 +81,21 @@ public final class EditorPageReplySmoke {
 
         EditorPage.requireValid(candidate);
         var item = new Rule.ItemScope(new Rule.ElementSelector("List", "app:id/list", null, null, null, null), "Card", 7);
-        var scope = new Rule.WindowSelector(Rule.Kind.ACTIVITY, "app.example/Host", null, null, null, null);
+        var scope = new Rule.WindowSelector(Rule.Kind.ACTIVITY, "app.example/Host", null, java.util.List.of());
         var draft = new Rule.ElementRule(java.util.UUID.randomUUID().toString(), "app.example", scope,
                 item, anchor, Rule.Target.ITEM_ROOT);
         var selection = new EditSession.Selection(5, "AVAILABLE", item, 2, 1, 7, 4, 3);
         var card = EditorPageReply.cursor("elements", 18, 1, 5, false, null, false);
-        EditorPageReply.window(card, 0, 4, 1, false, "ACTIVITY", null, "Host");
+        EditorPageReply.window(card, 0, 4, 1, false, "ACTIVITY", "Host");
         EditorPageReply.element(card, observed, false, draft.selector(), null, null);
         var feed = new ElementSelectionOptions(label, null, false, true,
                 ElementSelectionOptions.Mode.FEED_ROOT, true, false);
         EditorPageReply.selection(card, observed, selection, feed, true, draft.id(), draft.operation());
-        EditorPageReply.actions(card, "", true, false, true, selection, false, true, draft);
+        EditorPageReply.actions(card, EditorNotice.NONE, true, false, true, selection, false, true, draft);
         check(card.getInt("candidateCount") == 5 && card.getInt("targetCount") == 2 && card.getInt("viewType") == 7
                 && "FEED_ROOT".equals(card.getString("selectionMode")) && "op:gone".equals(card.getString("operation"))
                 && card.getBoolean("canPreview") && !card.getBoolean("canSave"), "mapped card requires preview");
-        EditorPageReply.actions(card, "", true, false, true, selection, true, true, draft);
+        EditorPageReply.actions(card, EditorNotice.NONE, true, false, true, selection, true, true, draft);
         check(card.getBoolean("canSave"), "preview unlocks save");
 
         EditorPage.requireValid(card);
@@ -114,11 +130,11 @@ public final class EditorPageReplySmoke {
         malformed.putBoolean("previewing", false);
         reject(malformed);
         var drag = EditorPageReply.cursor("elements", 18, 2, 5, true, null, false);
-        EditorPageReply.window(drag, 0, 4, 1, false, "ACTIVITY", null, "Host");
+        EditorPageReply.window(drag, 0, 4, 1, false, "ACTIVITY", "Host");
         EditorPageReply.element(drag, observed, false, null, null, null);
-        EditorPageReply.actions(drag, "", false, false, false, selection, false, true, draft);
+        EditorPageReply.actions(drag, EditorNotice.NONE, false, false, false, selection, false, true, draft);
         check(!drag.containsKey("selectionId") && !drag.containsKey("editable") && !drag.getBoolean("canPreview")
-                && !drag.getBoolean("canSave") && !drag.getString("message").isEmpty(), "incomplete frozen sequence");
+                && !drag.getBoolean("canSave") && drag.getBoolean("observationIncomplete"), "incomplete frozen sequence");
         EditorPage.requireValid(drag);
     }
 

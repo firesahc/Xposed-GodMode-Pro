@@ -1,6 +1,7 @@
 package com.firesahc.xposed.godmodepro.manager.control;
 
 import android.content.Context;
+import com.firesahc.xposed.godmodepro.R;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -55,7 +56,7 @@ public final class ControlClient implements AutoCloseable {
         return connect().visibleTargets();
     }
 
-    /** A missing candidate is distinct from a failed V11 transaction. */
+    /** A missing candidate is distinct from a failed transaction. */
     public String foreground() throws Exception {
         return connect().foreground();
     }
@@ -79,14 +80,14 @@ public final class ControlClient implements AutoCloseable {
         } catch (ExpiredGrant expired) {
             acquire(id, !manual, original, current);
         }
-        if (peer.asBinder() != original) throw new IllegalStateException("目标进程已变化");
+        if (peer.asBinder() != original) throw new IllegalStateException("Target process changed");
         return command(action, current);
     }
 
     private static final class ExpiredGrant extends Exception {}
 
     private static void checkCurrent(BooleanSupplier current) {
-        if (!current.getAsBoolean()) throw new IllegalStateException("编辑会话已切换");
+        if (!current.getAsBoolean()) throw new IllegalStateException("Session changed");
     }
 
     private Bundle acquire(String id, boolean automatic, IBinder original, BooleanSupplier current) throws Exception {
@@ -136,7 +137,7 @@ public final class ControlClient implements AutoCloseable {
     }
 
     private Bundle send(String action, BooleanSupplier current) throws Exception {
-        if (peer == null) throw new IllegalStateException("未选择目标");
+        if (peer == null) throw new IllegalStateException("No selected target");
         // The serial worker retains the original peer/token. Never retry a dispatched
         // operation, a generic error or a lost reply. Only an explicit focus refusal is safe.
         long until = android.os.SystemClock.elapsedRealtime() + 1000;
@@ -149,8 +150,13 @@ public final class ControlClient implements AutoCloseable {
                 // A target can supply an observation or notice, never a storage receipt.
                 try {
                     data.remove(CommitReceipt.STATUS);
-                    if (!"capture".equals(action) && !PreviewPixels.CAPTURE.equals(action))
+                    data.remove("receiptNotice");
+                    if ("capture".equals(action) || PreviewPixels.CAPTURE.equals(action)) {
+                        EditorPage.requireCapture(data);
+                    } else {
                         EditorPage.requireValid(data);
+                        EditorMessages.present(context, data);
+                    }
                     return data;
                 } catch (RuntimeException malformed) {
                     PreviewPixels.close(data);
@@ -162,10 +168,10 @@ public final class ControlClient implements AutoCloseable {
             PreviewPixels.close(data);
             if (expired) throw new ExpiredGrant();
             if (!waiting || !current.getAsBoolean() || android.os.SystemClock.elapsedRealtime() >= until)
-                throw new IllegalStateException("编辑授权已失效");
+                throw new IllegalStateException("Grant expired");
             Thread.sleep(100);
             if (!current.getAsBoolean() || android.os.SystemClock.elapsedRealtime() >= until)
-                throw new IllegalStateException("编辑会话已切换或等待超时");
+                throw new IllegalStateException("Session changed or timed out");
         }
     }
 
@@ -173,7 +179,7 @@ public final class ControlClient implements AutoCloseable {
         return command(action, message -> {}, current);
     }
 
-    public Bundle command(String action, Consumer<String> receipt, BooleanSupplier current) throws Exception {
+    public Bundle command(String action, Consumer<CommitFeedback> receipt, BooleanSupplier current) throws Exception {
         Bundle state;
         boolean withImage = supportsPreviews && ("save".equals(action) || "preview".equals(action)
                 || action.startsWith("previewRange:"))
@@ -190,7 +196,7 @@ public final class ControlClient implements AutoCloseable {
         return state;
     }
 
-    private Bundle commit(Bundle capture, Consumer<String> receipt,
+    private Bundle commit(Bundle capture, Consumer<CommitFeedback> receipt,
                           BooleanSupplier current) throws Exception {
         // Capture may outlive the session. Never follow a stale capture with another command.
         checkCurrent(current);
@@ -203,7 +209,8 @@ public final class ControlClient implements AutoCloseable {
                 if (capture.getBoolean("recovering")) return send("status", current);
                 state = send("cancelPreview", current);
                 state.putString("messageKind", "WARNING");
-                state.putString("message", capture.getBoolean("needsOperation") ? "请先选择移除或修改" : "目标已改变，请重新选择");
+                state.putString("message", context.getString(capture.getBoolean("needsOperation")
+                        ? R.string.notice_operation_required : R.string.notice_element_lost));
                 return state;
             }
         }
@@ -221,7 +228,7 @@ public final class ControlClient implements AutoCloseable {
             if (rule != null && result.reason() == CommitReceipt.Reason.NO_UNDO)
                 throw new IllegalArgumentException("Undo receipt for save");
         } catch (Exception failure) {
-            receipt.accept(message(CommitReceipt.Reason.UNCONFIRMED, rule == null));
+            receipt.accept(new CommitFeedback(rule == null, CommitReceipt.Reason.UNCONFIRMED));
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, "UNCONFIRMED");
             if (rule != null) {
                 try { send("cancelPreview", current); }
@@ -230,8 +237,9 @@ public final class ControlClient implements AutoCloseable {
             throw failure;
         }
         Status status = result.reason().status;
-        String text = message(result.reason(), rule == null);
-        receipt.accept(text);
+        CommitFeedback feedback = new CommitFeedback(rule == null, result.reason());
+        receipt.accept(feedback);
+        String text = feedback.text(context);
         canUndo = result.canUndo();
         if (status != Status.CONFIRMED) {
             edit.report(Code.EDIT_REPLY, DiagnosticLevel.WARN, status == Status.UNKNOWN ? "UNCONFIRMED" : "ERROR");
@@ -248,20 +256,11 @@ public final class ControlClient implements AutoCloseable {
             state = send("reset", current);
             String notice = state.getString("message", "");
             if (notice.isEmpty()) state.putString("messageKind", "INFO");
-            state.putString("message", notice.isEmpty() ? text : text + " · " + notice);
+            else state.putString("receiptNotice", notice);
+            state.putString("message", notice.isEmpty() ? text : context.getString(R.string.notice_pair, text, notice));
         }
         state.putString(CommitReceipt.STATUS, status.name());
         return state;
-    }
-
-    private static String message(CommitReceipt.Reason reason, boolean undo) {
-        return switch (reason) {
-            case APPLIED -> undo ? "已撤销" : "规则已保存";
-            case CONFLICT -> "操作被拒绝，请检查规则是否重复或已变化";
-            case NO_UNDO -> "没有可撤销的规则";
-            case UNAVAILABLE -> "操作未完成，请检查编辑授权或连接";
-            case UNCONFIRMED -> "操作结果未确认，请检查规则列表";
-        };
     }
 
     private record EditRef(String request, String phase, String app, String id) {

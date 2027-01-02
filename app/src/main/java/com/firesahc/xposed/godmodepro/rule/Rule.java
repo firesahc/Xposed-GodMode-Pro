@@ -2,8 +2,8 @@ package com.firesahc.xposed.godmodepro.rule;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
 
 /** Null conditions are omitted. Runtime observations never belong in a rule. */
@@ -19,35 +19,10 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
     default boolean closesWindow() { return this instanceof WindowRule; }
 
     default boolean hasDescendantConditions() {
-        ElementConditions marker = window().contains();
-        return marker != null && marker.descendant() != null
-                || this instanceof ElementRule e && e.conditions().descendant() != null;
-    }
-
-    default String operationLabel() {
-        if (this instanceof WindowRule) return "关闭窗口";
-        return ((ElementRule) this).operation().label();
-    }
-
-    default String label() {
-        if (this instanceof WindowRule && window().title() != null && window().contains() == null)
-            return "关闭 · " + window().title().value();
-        ElementConditions conditions = this instanceof ElementRule e ? e.conditions() : window().contains();
-        String name = elementName(conditions.self());
-        if (conditions.descendant() != null) name += " · 含「" + elementName(conditions.descendant()) + "」";
-        if (this instanceof ElementRule e) {
-            String verb = e.operation() instanceof Remove ? "移除" : "修改";
-            if (e.item() == null) return verb + " · " + name;
-            return "信息流 · " + verb + (e.target() == Target.ITEM_ROOT ? "整张卡片" : "对应元素") + " · " + name;
+        for (ElementConditions feature : window().features()) {
+            if (feature.descendant() != null) return true;
         }
-        return "关闭 · " + (window().title() == null ? "" : window().title().value() + " · ") + name;
-    }
-
-    private static String elementName(ElementSelector s) {
-        if (s.text() != null) return s.text().value();
-        if (s.description() != null) return s.description().value();
-        if (s.resource() != null) return s.resource().substring(s.resource().lastIndexOf('/') + 1);
-        return s.viewClass() != null ? s.viewClass() : "元素";
+        return this instanceof ElementRule e && e.conditions().descendant() != null;
     }
 
     record TextCondition(Mode mode, String value) {
@@ -89,13 +64,68 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
         }
     }
 
-    record WindowSelector(Kind kind, String host, String owner, TextCondition title,
-                          TextCondition detail, ElementConditions contains) {
+    /** Conjunction is unordered. Both equality and encoding use the same full structural order. */
+    record WindowSelector(Kind kind, String host, String owner, List<ElementConditions> features) {
+        public static final int MAX_FEATURES = 2;
+        private static final Comparator<String> STRING = Comparator.nullsFirst(Comparator.naturalOrder());
+        private static final Comparator<TextCondition> TEXT = Comparator.nullsFirst(
+                Comparator.comparing((TextCondition c) -> c.mode().name()).thenComparing(TextCondition::value));
+        private static final Comparator<ElementSelector> NODE = Comparator
+                .comparing(ElementSelector::viewClass, STRING)
+                .thenComparing(ElementSelector::resource, STRING)
+                .thenComparing(ElementSelector::text, TEXT)
+                .thenComparing(ElementSelector::description, TEXT)
+                .thenComparing(ElementSelector::path, Comparator.nullsFirst(WindowSelector::comparePath))
+                .thenComparing(ElementSelector::parentClass, STRING);
+        private static final Comparator<ElementConditions> ORDER = Comparator
+                .comparing(ElementConditions::self, NODE)
+                .thenComparing(ElementConditions::descendant, Comparator.nullsFirst(NODE));
+
+        private static int comparePath(List<Integer> a, List<Integer> b) {
+            for (int i = 0; i < Math.min(a.size(), b.size()); i++) {
+                int order = Integer.compare(a.get(i), b.get(i));
+                if (order != 0) return order;
+            }
+            return Integer.compare(a.size(), b.size());
+        }
+
         public WindowSelector {
             require(kind != null);
             check(host, 512);
             optional(owner);
-            if (kind == Kind.ACTIVITY) require(owner == null && title == null && detail == null);
+            if (kind == Kind.ACTIVITY) require(owner == null);
+            require(features != null && features.size() <= MAX_FEATURES);
+            var copy = new ArrayList<>(features);
+            for (ElementConditions feature : copy) {
+                require(feature != null && (feature.self.hasConstraintBeyondType() || feature.descendant != null));
+            }
+            if (copy.size() == 2) {
+                require(!copy.get(0).equals(copy.get(1)));
+                copy.sort(ORDER);
+            }
+            features = Collections.unmodifiableList(copy);
+        }
+
+        /** Static qualification only. A live observation must still supply two distinct anchors. */
+        public boolean permitsDismissal(String packageName) {
+            if (kind == Kind.ACTIVITY || features.size() != MAX_FEATURES) return false;
+            String prefix = packageName + ":id/";
+            boolean content = false;
+            for (ElementConditions feature : features) {
+                ElementSelector node = feature.self;
+                if (exact(node.text) || exact(node.description)) {
+                    content = true;
+                } else if (node.resource == null || !node.resource.startsWith(prefix)
+                        || node.resource.length() == prefix.length()
+                        || node.resource.indexOf('/', prefix.length()) >= 0) {
+                    return false;
+                }
+            }
+            return content;
+        }
+
+        private static boolean exact(TextCondition condition) {
+            return condition != null && condition.mode == Mode.EXACT;
         }
     }
 
@@ -106,13 +136,10 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
         }
     }
 
-    /** Only a specific exact title or a qualified content marker can justify dismissal. */
     record WindowRule(String id, String packageName, WindowSelector window) implements Rule {
         public WindowRule {
             validate(id, packageName, window);
-            require(window.kind != Kind.ACTIVITY);
-            if (window.title != null) require(!placeholder(window.title.value));
-            require(specific(window.title) || window.contains != null && marker(window.contains.self, packageName));
+            require(window.permitsDismissal(packageName));
         }
     }
 
@@ -139,14 +166,10 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
         }
     }
 
-    sealed interface ElementOperation permits Remove, Modify {
-        String label();
-    }
+    sealed interface ElementOperation permits Remove, Modify {}
 
     /** Keep the layout slot with INVISIBLE, or collapse it with GONE. */
-    record Remove(boolean invisible) implements ElementOperation {
-        @Override public String label() { return invisible ? "移除元素（保留占位）" : "移除元素"; }
-    }
+    record Remove(boolean invisible) implements ElementOperation {}
 
     /** A sparse patch. Layout values are px, text size is sp. Empty text explicitly clears the text. */
     record Modify(Integer width, Integer height, Float alpha, Float textSize,
@@ -161,17 +184,6 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
             require(textSize == null || textSize > 0f && textSize <= 512f);
             require(text == null || text.length() <= 512);
             if (image != null) RuleImage.validate(image);
-        }
-
-        @Override public String label() {
-            List<String> properties = new ArrayList<>();
-            if (width != null) properties.add("宽度");
-            if (height != null) properties.add("高度");
-            if (alpha != null) properties.add("透明度");
-            if (textSize != null) properties.add("字号");
-            if (text != null) properties.add("文本");
-            if (image != null) properties.add("图片");
-            return "修改元素 · " + String.join("、", properties);
         }
     }
 
@@ -211,35 +223,6 @@ public sealed interface Rule permits Rule.WindowRule, Rule.ElementRule {
 
     default boolean sameBehavior(Rule other) {
         return other != null && behaviorKey().equals(other.behaviorKey());
-    }
-
-    static boolean placeholder(String title) {
-        String label = title.trim().replaceFirst("[.…]+$", "").trim().toLowerCase(Locale.ROOT);
-        return switch (label) {
-            case "", "loading", "please wait", "正在载入", "加载中", "正在加载", "请稍候" -> true;
-            default -> false;
-        };
-    }
-
-    private static boolean specific(TextCondition condition) {
-        if (condition == null || condition.mode != Mode.EXACT || placeholder(condition.value)) return false;
-        return switch (condition.value.toLowerCase(Locale.ROOT)) {
-            case "提示", "温馨提示", "通知", "警告", "确认", "确定", "取消", "关闭",
-                    "notice", "warning", "alert", "confirm", "ok", "cancel", "close" -> false;
-            default -> true;
-        };
-    }
-
-    private static boolean marker(ElementSelector selector, String pkg) {
-        if (selector == null) return false;
-        if (specific(selector.text) || specific(selector.description)) return true;
-        String resource = selector.resource;
-        String prefix = pkg + ":id/";
-        if (resource == null || !resource.startsWith(prefix)) return false;
-        String name = resource.substring(prefix.length()).toLowerCase(Locale.ROOT);
-        return name.matches("[a-z][a-z0-9_]*")
-                && !name.matches("((btn|button)_?)?(ok|cancel|close|confirm|dismiss|positive|negative|[0-9]+)?"
-                        + "|title|message|content|root|icon|text|dialog|container");
     }
 
     private static void validate(String id, String pkg, WindowSelector window) {

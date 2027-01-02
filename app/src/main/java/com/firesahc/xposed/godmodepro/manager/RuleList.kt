@@ -42,7 +42,7 @@ internal fun RuleList(app: AppRules, model: ManagerModel, state: LazyListState, 
     LazyColumn(state = state, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 20.dp)) {
         app.windows.forEachIndexed { groupIndex, group ->
             item {
-                WindowHeader(group, hints[group.window], groupIndex == 0, model)
+                WindowHeader(group, hints[group.window]?.render(), groupIndex == 0, model)
             }
             itemsIndexed(group.entries, key = { _, entry -> entry.rule().id() }) { index, entry ->
                 val top = if (index == 0) 12.dp else 0.dp

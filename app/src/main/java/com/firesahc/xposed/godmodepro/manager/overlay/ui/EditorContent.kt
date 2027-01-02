@@ -26,12 +26,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.firesahc.xposed.godmodepro.R
 import com.firesahc.xposed.godmodepro.ipc.CommitReceipt
+import com.firesahc.xposed.godmodepro.rule.Rule
 import com.firesahc.xposed.godmodepro.manager.overlay.EditorPages.Recognition
 
 @Composable
 private fun Property(
     name: Int, status: String? = null, value: String? = null, accent: Boolean = false,
-    maxLines: Int = Int.MAX_VALUE, enabled: Boolean = true, onClick: (() -> Unit)? = null
+    maxLines: Int = Int.MAX_VALUE, enabled: Boolean = true, slot: Int? = null, onClick: (() -> Unit)? = null
 ) {
     val action = if (onClick == null) Modifier.heightIn(min = 36.dp)
     else Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = enabled, onClick = onClick)
@@ -39,7 +40,7 @@ private fun Property(
     Column(Modifier.fillMaxWidth().then(action).padding(horizontal = 8.dp, vertical = 5.dp),
         verticalArrangement = Arrangement.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(name), Modifier.weight(1f), fontSize = 14.sp,
+            Text(if (slot == null) stringResource(name) else stringResource(name, slot), Modifier.weight(1f), fontSize = 14.sp,
                 color = colorResource(if (enabled) R.color.tool_on_surface else R.color.tool_disabled))
             if (!status.isNullOrEmpty()) Text(status, fontSize = 13.sp,
                 color = colorResource(when {
@@ -75,9 +76,11 @@ internal fun elementSummary(context: Context, state: Bundle): Pair<String, Strin
     return name to if (text.isNullOrEmpty()) context.getString(R.string.no_element_content) else text
 }
 
+internal fun Bundle.invalidWindowFeature() = getBoolean("evidenceInvalid") || getBoolean("evidence2Invalid")
+
 internal fun windowFeedback(context: Context, state: Bundle, mode: Recognition): Pair<String, Boolean> {
     val message = state.getString("message").orEmpty()
-    val invalid = state.getBoolean("evidenceInvalid")
+    val invalid = state.invalidWindowFeature()
     if (invalid || !state.getBoolean("windowReady")) {
         val hint = when {
             invalid -> R.string.editor_evidence_invalid
@@ -92,8 +95,9 @@ internal fun windowFeedback(context: Context, state: Bundle, mode: Recognition):
         message.isNotEmpty() -> message
         mode == Recognition.SUMMARY ->
             context.getString(if (state.getBoolean("canSave")) R.string.whole_hint else R.string.window_required)
-        mode == Recognition.EDIT && state.getBoolean("canClose") && state.getString("matchedTitle") == null &&
-            !state.getBoolean("evidence") -> context.getString(R.string.editor_evidence_missing)
+        mode == Recognition.EDIT && state.getBoolean("canClose") && !state.getBoolean("canDismiss") ->
+            context.getString(if (state.getInt("evidenceCount") < Rule.WindowSelector.MAX_FEATURES)
+                R.string.editor_evidence_missing else R.string.editor_evidence_insufficient)
         else -> ""
     }
     return feedback to EditorFeedback.warning(state)
@@ -104,7 +108,6 @@ internal fun WindowRecognition(
     state: Bundle, mode: Recognition, enabled: Boolean, onDetails: () -> Unit, onCommand: (String) -> Unit
 ) {
     if (mode == Recognition.HIDDEN) return
-    val ready = state.getBoolean("windowReady")
     val details = mode == Recognition.DETAILS
     val type = state.getString("windowKind")
     val activity = type == "ACTIVITY"
@@ -115,12 +118,8 @@ internal fun WindowRecognition(
     })
     val host = state.getString("host").orEmpty().substringAfterLast('/')
     val owner = state.getString("owner")
-    val title = state.getString("matchedTitle")
-    val caption = title ?: stringResource(when (state.getString("titleState", if (ready) "UNUSED" else "UNAVAILABLE")) {
-        "UNUSED" -> R.string.window_unnamed
-        "PENDING" -> R.string.editor_title_pending
-        else -> R.string.editor_title_unavailable
-    })
+    val features = state.getInt("evidenceCount")
+    val caption = if (activity) kind else stringResource(R.string.condition_label, kind, host.substringAfterLast('.'))
     if (!details) {
         val name = if (activity) host else owner
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
@@ -130,7 +129,7 @@ internal fun WindowRecognition(
                 Text(if (name.isNullOrEmpty()) kind else name.substringAfterLast('.'),
                     fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colorResource(R.color.tool_on_surface),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (activity) kind else caption, color = colorResource(R.color.tool_secondary),
+                Text(caption, color = colorResource(R.color.tool_secondary),
                     fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             NextArrow()
@@ -156,16 +155,11 @@ internal fun WindowRecognition(
         if (details) Detail(R.string.editor_window_kind, kind) else Property(R.string.editor_window_kind, kind)
         Detail(R.string.window_host, if (details) host else host.substringAfterLast('.'))
         if (details && !owner.isNullOrEmpty()) Detail(R.string.editor_window_owner, owner)
-        if (!activity) {
-            val status = when {
-                title != null -> R.string.mode_exact
-                ready -> R.string.editor_unused
-                else -> R.string.condition_unavailable
-            }
-            Property(R.string.editor_window_title, stringResource(status), if (details) caption else null, title != null)
-        }
     }
-    WindowMarker(state, mode, enabled, onCommand)
+    if (!activity && features == 0) ConditionNote(stringResource(R.string.rule_all_similar))
+    if (features == Rule.WindowSelector.MAX_FEATURES) ConditionNote(stringResource(R.string.rule_feature_and))
+    val slots = if (mode == Recognition.EDIT && features < Rule.WindowSelector.MAX_FEATURES) features + 1 else features
+    repeat(slots) { slot -> WindowMarker(state, slot, mode, enabled, onCommand) }
 }
 
 @Composable
@@ -183,48 +177,49 @@ private fun evidenceAction(invalid: Boolean, pinned: Boolean) = when {
 }
 
 @Composable
-private fun WindowMarker(state: Bundle, mode: Recognition, enabled: Boolean, onCommand: (String) -> Unit) {
-    val invalid = state.getBoolean("evidenceInvalid")
-    val pinned = state.getBoolean("evidence") && !invalid
-    val type = state.getString("evidenceClass")
-    val hasChild = pinned && !state.getString("evidenceDescendantClass").isNullOrEmpty()
+private fun WindowMarker(state: Bundle, slot: Int, mode: Recognition, enabled: Boolean, onCommand: (String) -> Unit) {
+    val prefix = if (slot == 0) "evidence" else "evidence2"
+    val invalid = state.getBoolean(prefix + "Invalid")
+    val pinned = state.getBoolean(prefix) && !invalid
+    val type = state.getString(prefix + "Class")
+    val hasChild = pinned && !state.getString(prefix + "DescendantClass").isNullOrEmpty()
     if (mode == Recognition.DETAILS && pinned && !type.isNullOrEmpty()) {
-        MarkerDetails(state, "evidence", R.string.editor_evidence, R.string.absolute_path)
-        if (hasChild) MarkerDetails(state, "evidenceDescendant", R.string.window_marker_descendant,
+        MarkerDetails(state, prefix, stringResource(R.string.rule_feature_slot, slot + 1), R.string.absolute_path)
+        if (hasChild) MarkerDetails(state, prefix + "Descendant", stringResource(R.string.window_marker_descendant),
             R.string.editor_descendant_path)
         return
     }
     val summary = when {
         !pinned -> null
-        type.isNullOrEmpty() -> state.getString("evidenceLabel")
+        type.isNullOrEmpty() -> state.getString(prefix + "Label")
         else -> {
             val name = type.substringAfterLast('.')
-            val resource = state.getString("evidenceResource")
+            val resource = state.getString(prefix + "Resource")
             val label = if (resource.isNullOrEmpty()) name
                 else stringResource(R.string.condition_label, name, resource.substringAfterLast('/'))
             val value = if (hasChild) stringResource(R.string.condition_label, stringResource(R.string.editor_descendant),
-                state.getString("evidenceDescendantLabel").orEmpty())
-            else state.getString("evidenceText").takeUnless { it.isNullOrEmpty() } ?: state.getString("evidenceDescription")
+                state.getString(prefix + "DescendantLabel").orEmpty())
+            else state.getString(prefix + "Text").takeUnless { it.isNullOrEmpty() } ?: state.getString(prefix + "Description")
             if (value.isNullOrEmpty()) label else "$label\n$value"
         }
     }
     if (mode == Recognition.EDIT) {
-        val selectable = enabled && (state.getBoolean("windowReady") || invalid) &&
+        val selectable = enabled && (state.getBoolean("windowReady") || state.invalidWindowFeature()) &&
             !state.getBoolean("previewing") && !state.getBoolean("browsing")
-        Property(R.string.editor_evidence, stringResource(evidenceAction(invalid, pinned)), summary,
-            accent = true, maxLines = 2, enabled = selectable) { onCommand("beginEvidence") }
-        if (pinned || invalid) ToolButton(stringResource(R.string.unset_evidence),
-            Modifier.fillMaxWidth(), enabled = enabled) { onCommand("clearEvidence") }
+        Property(R.string.rule_feature_slot, stringResource(evidenceAction(invalid, pinned)), summary, slot = slot + 1,
+            accent = true, maxLines = 2, enabled = selectable) { onCommand("beginEvidence:$slot") }
+        if (pinned || invalid) ToolButton(stringResource(R.string.editor_clear_slot, slot + 1),
+            Modifier.fillMaxWidth(), enabled = enabled) { onCommand("clearEvidence:$slot") }
     } else {
         val status = if (invalid) R.string.editor_evidence_stale else R.string.editor_evidence_none
-        Property(R.string.editor_evidence, if (pinned) null else stringResource(status), summary,
+        Property(R.string.rule_feature_slot, if (pinned) null else stringResource(status), summary, slot = slot + 1,
             maxLines = if (mode == Recognition.DETAILS) Int.MAX_VALUE else 2)
     }
 }
 
 @Composable
-private fun MarkerDetails(state: Bundle, prefix: String, heading: Int, pathLabel: Int) {
-    ToolHeading(stringResource(heading))
+private fun MarkerDetails(state: Bundle, prefix: String, heading: String, pathLabel: Int) {
+    ToolHeading(heading)
     Detail(R.string.element_type, state.getString(prefix + "Class"))
     val resource = state.getString(prefix + "Resource")
     if (!resource.isNullOrEmpty()) Detail(R.string.editor_resource, resource)

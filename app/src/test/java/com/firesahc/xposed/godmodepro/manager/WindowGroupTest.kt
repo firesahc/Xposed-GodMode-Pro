@@ -12,12 +12,15 @@ class WindowGroupTest {
     private val host = "$pkg/MainActivity"
 
     private fun dialog(owner: String = "one.Dialog", title: String = "更新应用") = Rule.WindowSelector(
-        Rule.Kind.DIALOG, host, owner, Rule.TextCondition(Rule.Mode.EXACT, title), null, null)
+        Rule.Kind.DIALOG, host, owner, listOf(title, "马上安装").map {
+            Rule.ElementConditions(Rule.ElementSelector("TextView", null, Rule.TextCondition(Rule.Mode.EXACT, it),
+                null, null, null), null)
+        })
 
     private fun page(resource: String, child: String? = null) = Rule.WindowSelector(
-        Rule.Kind.ACTIVITY, host, null, null, null, Rule.ElementConditions(
+        Rule.Kind.ACTIVITY, host, null, listOf(Rule.ElementConditions(
             Rule.ElementSelector("FrameLayout", resource, null, null, null, null),
-            child?.let { Rule.ElementSelector("TextView", null, Rule.TextCondition(Rule.Mode.EXACT, it), null, null, null) }))
+            child?.let { Rule.ElementSelector("TextView", null, Rule.TextCondition(Rule.Mode.EXACT, it), null, null, null) })))
 
     @Test fun windowGroupsIncludeTheInternalCondition() {
         val marker = "$pkg:id/feed"

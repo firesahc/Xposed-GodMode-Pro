@@ -20,7 +20,6 @@
     <string name="exit">退出</string>
     <string name="choose_target">选择应用</string>
     <string name="window_host">宿主页面</string>
-    <string name="window_unnamed">未提供标题</string>
     <string name="window_required">请返回窗口页，添加此弹窗特有的识别特征。</string>
     <string name="auto_follow">跟随前台</string>
     <string name="manual_target">手动选择应用</string>
@@ -35,7 +34,7 @@
     <string name="slider_description">编辑元素</string>
     <string name="whole">屏蔽窗口</string>
     <string name="enter_elements">编辑元素</string>
-    <string name="whole_hint">确认后将自动关闭符合以上条件的弹窗。</string>
+    <string name="whole_hint">确认后将自动关闭同时符合两项特征的弹窗。共用相同控件的其他弹窗也可能被关闭。</string>
     <string name="set_evidence">添加</string>
     <string name="change_evidence">更换</string>
     <string name="unset_evidence">清除识别特征</string>
@@ -75,7 +74,7 @@
     <string name="editor_done">完成</string>
     <string name="editor_details">元素详情</string>
     <string name="editor_window_conditions">窗口匹配条件</string>
-    <string name="editor_pick">选择识别特征</string>
+    <string name="editor_pick">选择识别特征 %1$d</string>
     <string name="editor_element_filters">元素匹配</string>
     <string name="editor_switch_hint">轻触切换应用，拖动移动工具栏</string>
     <string name="editor_browsing">浏览中</string>
@@ -87,18 +86,14 @@
     <string name="editor_window_owner">窗口所属类</string>
     <string name="editor_window_details">窗口详情</string>
     <string name="editor_window_info">窗口信息</string>
-    <string name="editor_title_pending">标题读取中</string>
-    <string name="editor_title_unavailable">暂时无法确认标题</string>
-    <string name="editor_evidence_missing">屏蔽此窗口需要添加识别特征。</string>
+    <string name="editor_evidence_missing">屏蔽窗口需选择两个不同控件。请优先选择此弹窗特有的内容。</string>
     <string name="editor_evidence_reselect">重新选择</string>
     <string name="editor_evidence_none">未设置</string>
     <string name="editor_evidence_stale">已失效</string>
     <string name="editor_window_pending">暂时无法读取完整的窗口条件，请稍后重试。</string>
     <string name="editor_window_reload">请重启目标应用以加载新版窗口编辑器。</string>
     <string name="editor_evidence_invalid">识别特征已失效。请重新选择，或清除特征以扩大匹配范围。</string>
-    <string name="editor_window_title">窗口标题</string>
     <string name="editor_evidence">识别特征</string>
-    <string name="editor_unused">未使用</string>
     <string name="editor_empty">无</string>
     <string name="editor_mode_active">当前%1$s匹配 · 点按模式即应用</string>
     <string name="editor_mode_ignored">当前忽略 · 点按模式即应用</string>
@@ -160,4 +155,7 @@
     <string name="op_selected">✓ %1$s</string>
     <string name="op_target_lost">原控件已失效，请重新选择目标</string>
     <string name="op_resume_input">为当前控件载入上次选图和输入</string>
+    <string name="editor_clear_slot">清除识别特征 %1$d</string>
+    <string name="editor_confirm_broad">匹配所有同类窗口</string>
+    <string name="editor_evidence_insufficient">每个控件自身需有应用资源 ID、精确文字或精确描述，且至少一个需有精确文字或描述。</string>
 </resources>

@@ -56,7 +56,7 @@ final class StoreConnection {
                 .setClassName(Discovery.APP, Discovery.APP + ".storage.RuleStorageService");
         try {
             if (!context.bindService(intent, connection, Context.BIND_AUTO_CREATE))
-                throw new IllegalStateException("存储服务不可用");
+                throw new IllegalStateException("Storage unavailable");
             IStorageV2 service = ready.get(3, TimeUnit.SECONDS);
             timing.enter("TRANSACT");
             admit.run();

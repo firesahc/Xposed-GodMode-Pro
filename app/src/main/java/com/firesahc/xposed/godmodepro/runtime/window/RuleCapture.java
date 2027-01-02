@@ -19,11 +19,6 @@ import static com.firesahc.xposed.godmodepro.runtime.matching.ReferenceMatcher.S
 final class RuleCapture {
     private RuleCapture() {}
 
-    static boolean heading(String resource) {
-        String name = resource.substring(resource.lastIndexOf('/') + 1);
-        return name.equals("alertTitle") || name.equals("title") || name.endsWith("_title");
-    }
-
     static String available(String value) {
         return value == null || value.isEmpty() ? null : value;
     }
@@ -62,18 +57,15 @@ final class RuleCapture {
         }
     }
 
-    static WindowSelector window(WindowSnapshot snapshot, ElementConditions marker) {
-        if (!snapshot.complete() || snapshot.kind() == null || snapshot.host().isEmpty()) return null;
-        boolean activity = snapshot.kind() == Kind.ACTIVITY;
-        String heading = snapshot.title();
-        if (!activity && (heading == null || !heading.isEmpty() && Rule.placeholder(heading))) return null;
-        return new WindowSelector(snapshot.kind(), snapshot.host(), activity ? null : snapshot.owner(),
-                activity ? null : exact(heading), null, marker);
+    static WindowSelector window(WindowSnapshot snapshot, List<ElementConditions> features) {
+        if (snapshot == null || !snapshot.complete() || snapshot.kind() == null || snapshot.host().isEmpty()) return null;
+        return new WindowSelector(snapshot.kind(), snapshot.host(),
+                snapshot.kind() == Kind.ACTIVITY ? null : snapshot.owner(), features);
     }
 
-    static Rule close(WindowSnapshot snapshot, ElementConditions marker) {
-        WindowSelector w = window(snapshot, marker);
-        if (w == null || w.title() == null && w.contains() == null) return null;
+    static Rule close(WindowSnapshot snapshot, List<ElementConditions> features) {
+        WindowSelector w = window(snapshot, features);
+        if (w == null || !w.permitsDismissal(snapshot.packageName())) return null;
         Rule rule = new WindowRule(UUID.randomUUID().toString(), snapshot.packageName(), w);
         return matches(ActiveRules.validate(rule), snapshot, -1) ? rule : null;
     }
@@ -173,7 +165,7 @@ final class RuleCapture {
         return path;
     }
 
-    static Draft select(WindowSnapshot snapshot, int selected, ElementConditions evidence,
+    static Draft select(WindowSnapshot snapshot, int selected, List<ElementConditions> evidence,
                         ElementSelectionOptions options, Feed feed, ElementSelector descendant) {
         WindowSelector w = window(snapshot, evidence);
         Draft empty = new Draft(null, null);

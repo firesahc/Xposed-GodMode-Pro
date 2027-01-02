@@ -1,6 +1,7 @@
 package com.firesahc.xposed.godmodepro.runtime.editor;
 
 import android.os.Bundle;
+import com.firesahc.xposed.godmodepro.ipc.EditorNotice;
 
 import com.firesahc.xposed.godmodepro.ipc.OperationCommand;
 import com.firesahc.xposed.godmodepro.rule.Rule;
@@ -25,13 +26,12 @@ final class EditorPageReply {
     }
 
     static void window(Bundle out, int index, long id, int count, boolean canClose, String kind,
-                       Rule.ElementConditions marker, String host) {
+                       String host) {
         out.putInt("windowIndex", index);
         out.putLong("windowId", id);
         out.putInt("windowCount", count);
         out.putBoolean("canClose", canClose);
         out.putString("windowKind", kind);
-        out.putString("evidenceLabel", marker == null ? "" : describe(marker.self()));
         if (host != null) out.putString("host", host);
     }
 
@@ -40,30 +40,27 @@ final class EditorPageReply {
         out.putBoolean("canChooseDescendant", canChoose);
         out.putBoolean("descendant", selected);
         out.putBoolean("descendantInvalid", invalid);
-        if (marker != null) out.putString("descendantLabel", describe(marker));
+        if (marker != null) putEvidence(out, "descendant", marker);
     }
 
     static void scope(Bundle out, EditSession.WindowInfo info, Rule.WindowSelector selector,
-                      Rule.ElementConditions evidence, boolean invalid) {
-        out.putBoolean("evidence", evidence != null);
+                      java.util.List<Rule.ElementConditions> features, boolean firstInvalid, boolean secondInvalid) {
+        out.putInt("evidenceCount", features.size());
+        for (int i = 0; i < features.size(); i++) {
+            String key = i == 0 ? "evidence" : "evidence2";
+            boolean invalid = i == 0 ? firstInvalid : secondInvalid;
+            out.putBoolean(key + "Invalid", invalid);
+            out.putBoolean(key, !invalid);
+            if (invalid) continue;
+            var feature = features.get(i);
+            putEvidence(out, key, feature.self());
+            if (feature.descendant() != null) putEvidence(out, key + "Descendant", feature.descendant());
+        }
         if (info != null) {
             selector = info.selector();
-            out.putString("titleState", info.titleState().name());
-            out.putString("owner", info.owner());
-            if (evidence != null) {
-                putEvidence(out, "evidence", evidence.self());
-                if (evidence.descendant() != null) {
-                    putEvidence(out, "evidenceDescendant", evidence.descendant());
-                    out.putString("evidenceDescendantLabel", describe(evidence.descendant()));
-                }
-            }
-            out.putBoolean("windowReady", selector != null);
-            out.putBoolean("evidenceInvalid", invalid);
-            out.putString("windowTitle", selector == null || selector.title() == null ? "" : selector.title().value());
-        } else if (selector != null) {
-            out.putString("owner", selector.owner());
+            out.putBoolean("windowReady", selector != null && !firstInvalid && !secondInvalid);
         }
-        if (selector != null && selector.title() != null) out.putString("matchedTitle", selector.title().value());
+        if (selector != null) out.putString("owner", selector.owner());
     }
 
     static void element(Bundle out, ElementInfo observed, boolean whole, Rule.ElementTargetSelector rule,
@@ -74,7 +71,7 @@ final class EditorPageReply {
         out.putString("elementResource", observed.resource());
         out.putString("elementText", observed.text());
         out.putString("elementDescription", observed.description());
-        out.putString("element", whole ? "整个弹窗" : observed.summary());
+        out.putString("element", whole ? "" : observed.summary());
         if (candidate != null) {
             options(out, observed, candidate, condition != null);
             if (condition == null) {
@@ -89,7 +86,8 @@ final class EditorPageReply {
             out.putString("ruleParent", filters.parentClass());
             if (filters.path() != null) out.putString("rulePath", filters.path().toString());
         }
-        if (rule != null && rule.item() != null) out.putString("ruleList", listConditions(rule.item()));
+        if (rule != null && rule.item() != null && rule.item().container().path() != null)
+            out.putString("containerPath", rule.item().container().path().toString());
     }
 
     private static void options(Bundle out, ElementInfo observed, ElementSelectionOptions options, boolean located) {
@@ -123,9 +121,10 @@ final class EditorPageReply {
         out.putInt("ambiguousGroups", selection.ambiguousGroups());
     }
 
-    static void actions(Bundle out, String message, boolean complete, boolean whole, boolean editing,
+    static void actions(Bundle out, EditorNotice message, boolean complete, boolean whole, boolean editing,
                         EditSession.Selection selection, boolean previewing, boolean needsPreview, Rule draft) {
-        out.putString("message", complete ? message : "窗口结构过大或正在变化，无法完整读取元素");
+        out.putString("notice", message.name());
+        out.putBoolean("observationIncomplete", !complete);
         out.putBoolean("whole", whole);
         out.putBoolean("previewing", previewing);
         out.putBoolean("needsPreview", editing && needsPreview);
@@ -156,16 +155,6 @@ final class EditorPageReply {
         if (text != null) out.putString("originalText", text);
     }
 
-    private static String listConditions(Rule.ItemScope item) {
-        Rule.ElementSelector container = item.container();
-        String details = "列表 · " + container.viewClass();
-        if (container.resource() != null) details += " · " + container.resource();
-        if (container.path() != null) details += " · 路径 " + container.path();
-        if (item.rootClass() != null) details += "\n项根 · " + item.rootClass();
-        if (item.viewType() != null) details += " · 类型 " + item.viewType();
-        return details;
-    }
-
     private static void putEvidence(Bundle out, String prefix, Rule.ElementSelector marker) {
         if (marker.viewClass() != null) out.putString(prefix + "Class", marker.viewClass());
         if (marker.resource() != null) out.putString(prefix + "Resource", marker.resource());
@@ -174,14 +163,6 @@ final class EditorPageReply {
             putCondition(out, prefix + "Description", marker.description().value(), marker.description());
         out.putString(prefix + "Parent", marker.parentClass());
         if (marker.path() != null) out.putString(prefix + "Path", marker.path().toString());
-    }
-
-    private static String describe(Rule.ElementSelector marker) {
-        String result = marker.viewClass();
-        if (marker.resource() != null) result += " · " + marker.resource();
-        if (marker.text() != null) result += " · 文字「" + marker.text().value() + "」";
-        if (marker.description() != null) result += " · 描述「" + marker.description().value() + "」";
-        return result;
     }
 
     private static void putCondition(Bundle out, String key, String observed, Rule.TextCondition condition) {

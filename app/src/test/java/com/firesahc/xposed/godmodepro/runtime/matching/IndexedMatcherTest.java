@@ -33,7 +33,7 @@ public class IndexedMatcherTest {
     }
 
     private static WindowSnapshot page(Node... nodes) {
-        return new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", List.of(nodes), true);
+        return new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", List.of(nodes), true);
     }
 
     private static ElementSelector selector(String resource, TextCondition text, TextCondition description) {
@@ -41,8 +41,8 @@ public class IndexedMatcherTest {
     }
 
     private static ElementRule hide(ElementSelector evidence, ElementSelector action) {
-        WindowSelector window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null,
-                evidence == null ? null : new ElementConditions(evidence, null));
+        WindowSelector window = new WindowSelector(Kind.ACTIVITY, HOST, null,
+                evidence == null ? List.of() : List.of(new ElementConditions(evidence, null)));
         return new ElementRule("00000000-0000-4000-8000-000000000001", PKG, window, null, action, Target.ELEMENT);
     }
 
@@ -71,7 +71,7 @@ public class IndexedMatcherTest {
 
     private static void checkWindow(WindowSnapshot snapshot, ElementSelector child, ReferenceMatcher.Status status) {
         var conditions = new ElementConditions(ACTION, child);
-        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, conditions);
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of(conditions));
         var rule = hide(null, ACTION);
         var selector = new ElementTargetSelector(window, null, conditions, Target.ELEMENT);
         var full = new ElementRule(rule.id(), PKG, selector, rule.operation());
@@ -81,6 +81,34 @@ public class IndexedMatcherTest {
         assertEquals(expected.summary(), ReferenceMatcher.locate(PKG, selector, snapshot));
         if (status == MATCHED) assertEquals(compare(snapshot, child), expected.groups().get(0));
         else assertTrue(expected.groups().isEmpty());
+    }
+
+    @Test public void twoFeaturesRequireDistinctNodesButNeitherMustBeUnique() {
+        var marker = new ElementConditions(selector(MARKER, null, null), null);
+        var text = new ElementConditions(selector(null, new TextCondition(EXACT, "通知"), null), null);
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of(marker, text));
+        var rule = new ElementRule(hide(null, ACTION).id(), PKG, window, null, ACTION, Target.ELEMENT);
+        var both = node(1, MARKER, "通知", "");
+        var idOnly = node(2, MARKER, "其他", "");
+        var textOnly = node(2, "", "通知", "");
+        assertWindow(rule, NOT_MATCHED, ROOT, both);
+        assertWindow(rule, NOT_MATCHED, ROOT, idOnly);
+        assertWindow(rule, NOT_MATCHED, ROOT, textOnly);
+        assertWindow(rule, MATCHED, ROOT, both, idOnly);
+        assertWindow(rule, MATCHED, ROOT, both, textOnly);
+        assertWindow(rule, MATCHED, ROOT, both, node(2, MARKER, "通知", ""));
+        assertWindow(rule, INCOMPLETE, ROOT, both, node(2, null, "其他", ""));
+        assertWindow(rule, INCOMPLETE, ROOT, both, node(2, "", null, ""));
+        assertWindow(rule, MATCHED, ROOT, both, idOnly, node(3, null, null, ""));
+        assertWindow(rule, NOT_MATCHED, ROOT, node(1, null, "其他", ""));
+    }
+
+    private static void assertWindow(ElementRule rule, ReferenceMatcher.Status expected, Node... nodes) {
+        var snapshot = page(nodes);
+        var result = ReferenceMatcher.evaluate(rule, snapshot);
+        assertEquals(expected, result.window());
+        assertEquals(result, new IndexedMatcher(snapshot).evaluate(rule));
+        assertEquals(result.summary(), ReferenceMatcher.locate(PKG, rule.selector(), snapshot));
     }
 
     @Test public void windowMarkerRequiresLocalEvidenceButDoesNotRequireUniqueOrExhaustiveHits() {
@@ -177,7 +205,7 @@ public class IndexedMatcherTest {
     @Test public void selectorOnlyEntryMatchesTheElementStageWithoutWindowRuleConstruction() {
         WindowSnapshot snapshot = page(ROOT, LABEL, FIRST);
         ElementTargetSelector target = new ElementTargetSelector(
-                new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, new ElementConditions(BANNER, null)),
+                new WindowSelector(Kind.ACTIVITY, HOST, null, List.of(new ElementConditions(BANNER, null))),
                 null, new ElementConditions(ACTION, null), Target.ELEMENT);
         ElementRule fullRule = new ElementRule("00000000-0000-4000-8000-000000000001", PKG,
                 target, new Remove(false));
@@ -193,7 +221,7 @@ public class IndexedMatcherTest {
         assertEquals(new IndexedMatcher(matching).evaluate(rule).summary(),
                 ReferenceMatcher.locate(PKG, rule.selector(), matching));
         assertEquals(List.of(), ReferenceMatcher.locate(PKG, rule.selector(), page(ROOT, FIRST)).targets());
-        var incomplete = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", matching.nodes(), false);
+        var incomplete = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", matching.nodes(), false);
         assertEquals(INCOMPLETE, ReferenceMatcher.evaluate(rule, incomplete).window());
         assertEquals(ReferenceMatcher.evaluate(rule, incomplete).summary(),
                 ReferenceMatcher.locate(PKG, rule.selector(), incomplete));

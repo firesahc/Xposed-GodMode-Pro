@@ -38,6 +38,14 @@ public class EditorPagesTest {
         }
     }
 
+    @Test public void hiddenFeedbackPanelsLeaveReceiptsForToast() {
+        assertTrue(EditorPages.feedbackVisible("windows", MAIN, false));
+        assertFalse(EditorPages.feedbackVisible("windows", WINDOW_DETAILS, true));
+        assertFalse(EditorPages.feedbackVisible("evidence", MAIN, true));
+        assertFalse(EditorPages.feedbackVisible("elements", DETAILS, false));
+        assertTrue(EditorPages.feedbackVisible("elements", DETAILS, true));
+    }
+
     @Test public void elementConditionsDoNotExposeWindowRecognition() {
         pages.open(CONDITIONS);
         assertEquals(EditorPages.Recognition.HIDDEN, EditorPages.recognition("elements", true));

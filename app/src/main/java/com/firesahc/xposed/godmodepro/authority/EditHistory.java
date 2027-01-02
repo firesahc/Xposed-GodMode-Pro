@@ -50,13 +50,13 @@ final class EditHistory {
 
     boolean canUndo() { return !undo.isEmpty(); }
     Mutation prepare(String request, String add) {
-        if (unresolved.contains(request)) throw new IllegalStateException("未确认的请求不可重用");
+        if (unresolved.contains(request)) throw new IllegalStateException("Cannot reuse unconfirmed request");
         Mutation previous = requests.get(request);
         if (previous != null) {
             if (!Objects.equals(previous.add(), add)) throw new IllegalArgumentException();
             return previous;
         }
-        if (add == null && !canUndo()) throw new IllegalStateException("没有可撤销的规则");
+        if (add == null && !canUndo()) throw new IllegalStateException("No undo entry");
         return new Mutation(request, add, add == null ? undo.peek() : null);
     }
     boolean committed(String id) { return requests.containsKey(id); }
@@ -64,7 +64,7 @@ final class EditHistory {
         if (committed(change.request())) return;
         if (change.remove() != null) {
             if (!change.remove().equals(affected) || !affected.equals(undo.peek()))
-                throw new IllegalStateException("撤销目标已变化");
+                throw new IllegalStateException("Undo target changed");
             undo.pop();
         } else undo.push(affected);
         requests.put(change.request(), change);

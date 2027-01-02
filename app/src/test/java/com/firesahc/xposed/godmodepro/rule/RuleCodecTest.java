@@ -17,11 +17,13 @@ import static org.junit.Assert.*;
 public class RuleCodecTest {
     private static final String PKG = "com.example";
     private static final String HOST = PKG + "/.Main";
-    private static final WindowSelector DIALOG = new WindowSelector(Kind.DIALOG, HOST, "Dialog",
-            new TextCondition(Mode.EXACT, " 版本更新 🛰 "), new TextCondition(Mode.PREFIX, "版本"), null);
+    private static final ElementConditions VERSION = new ElementConditions(new ElementSelector(
+            "TextView", null, new TextCondition(Mode.EXACT, " 版本更新 🛰 "), null, null, null), null);
     private static final ElementSelector LABEL = new ElementSelector("TextView", PKG + ":id/label",
             new TextCondition(Mode.CONTAINS, "广告"), new TextCondition(Mode.SUFFIX, "推广"),
             List.of(0, 65535), "FrameLayout");
+    private static final WindowSelector DIALOG = new WindowSelector(Kind.DIALOG, HOST, "Dialog",
+            List.of(VERSION, new ElementConditions(LABEL, null)));
     private static final ItemScope ITEM = new ItemScope(
             new ElementSelector(null, PKG + ":id/list", null, null, null, null), null, 0);
     private static final String PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
@@ -35,7 +37,7 @@ public class RuleCodecTest {
 
     @Test public void roundTripAllActionsScopesAndNullableViewType() {
         List<Rule> rules = List.of(new WindowRule(id(1), PKG, DIALOG),
-                new ElementRule(id(2), PKG, new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, new ElementConditions(LABEL, null)),
+                new ElementRule(id(2), PKG, new WindowSelector(Kind.ACTIVITY, HOST, null, List.of(new ElementConditions(LABEL, null))),
                         null, LABEL, Target.ELEMENT),
                 new ElementRule(id(3), PKG, DIALOG, ITEM, LABEL, Target.ITEM_ROOT),
                 new ElementRule(id(4), PKG, DIALOG, new ItemScope(ITEM.container(), null, null),
@@ -43,7 +45,7 @@ public class RuleCodecTest {
         List<String> rows = new ArrayList<>();
         for (Rule rule : rules) rows.add(encode(rule));
         assertEquals(rules, decodeSnapshot(PKG, rows));
-        assertEquals("版本更新 🛰", DIALOG.title().value());
+        assertEquals("版本更新 🛰", VERSION.self().text().value());
     }
 
     @Test public void schemaSixIsIsolatedEvenWithoutWindowEvidence() {
@@ -54,25 +56,39 @@ public class RuleCodecTest {
     }
 
     @Test public void bothLevelsRoundTripWithImageAndRejectOversize() {
-        var box = new ElementSelector("Box", null, null, null, null, null);
+        var box = new ElementSelector("Box", PKG + ":id/box", null, null, null, null);
         var marker = new ElementConditions(box, LABEL);
-        var dialog = new WindowSelector(Kind.DIALOG, HOST, null, DIALOG.title(), null, marker);
+        var dialog = new WindowSelector(Kind.DIALOG, HOST, null, List.of(VERSION, marker));
         var close = new WindowRule(id(1), PKG, dialog);
         assertEquals(close, ActiveRules.decode(encode(close)));
-        assertTrue(close.label().contains("广告"));
+        assertTrue(close.hasDescendantConditions());
         var image = new Modify(null, null, null, null, null, PNG);
         var locator = new ElementTargetSelector(dialog, null, new ElementConditions(box, LABEL), Target.ELEMENT);
         var rule = new ElementRule(id(2), PKG, locator, image);
         assertEquals(rule, ActiveRules.decode(encode(rule)));
         var huge = large(3, 0);
         var big = new ElementConditions(huge.conditions().self(), huge.conditions().self());
-        var window = new WindowSelector(Kind.POPUP, HOST, null, null, null, big);
+        var window = new WindowSelector(Kind.POPUP, HOST, null, List.of(big));
         var oversized = new ElementTargetSelector(window, huge.item(), big, Target.ELEMENT);
         rejects(Reason.RULE_TOO_LONG, () -> encode(new ElementRule(id(3), PKG, oversized, image)));
     }
 
+    @Test public void swappingIndependentFeaturesPreservesBehaviorAndBytes() {
+        var nested = new ElementConditions(VERSION.self(), LABEL);
+        var first = new WindowSelector(Kind.DIALOG, HOST, "Panel", List.of(VERSION, nested));
+        var second = new WindowSelector(Kind.DIALOG, HOST, "Panel", List.of(nested, VERSION));
+        var a = new WindowRule(id(1), PKG, first);
+        var b = new WindowRule(id(1), PKG, second);
+        assertEquals(nested, first.features().get(1));
+        assertTrue(a.hasDescendantConditions());
+        assertEquals(encode(a), encode(b));
+        assertEquals(a, ActiveRules.decode(encode(b)));
+        var duplicate = new WindowRule(id(2), PKG, second);
+        rejects(Reason.DUPLICATE_BEHAVIOR, () -> decodeSnapshot(PKG, List.of(encode(a), encode(duplicate))));
+    }
+
     @Test public void scopedEvidenceSurvivesRoundTripAndChangesBehavior() {
-        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, new ElementConditions(LABEL, null));
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of(new ElementConditions(LABEL, null)));
         var box = new ElementSelector("FrameLayout", null, null, null, null, null);
         var selector = new ElementTargetSelector(window, null, new ElementConditions(box, LABEL), Target.ELEMENT);
         var rule = new ElementRule(id(1), PKG, selector, new Remove(false));
@@ -85,7 +101,7 @@ public class RuleCodecTest {
             var feed = new ElementRule(id(3), PKG,
                     new ElementTargetSelector(window, scope, rule.conditions(), target), new Remove(false));
             assertEquals(feed, ActiveRules.decode(encode(feed)));
-            assertTrue(feed.label().contains("含「广告」"));
+            assertTrue(feed.hasDescendantConditions());
             assertThrows(IllegalArgumentException.class,
                     () -> ActiveRules.validate(new ElementTargetSelector(window, scope, new ElementConditions(box, null), target)));
             assertThrows(IllegalArgumentException.class,
@@ -120,8 +136,6 @@ public class RuleCodecTest {
                 new Modify(null, null, null, null, "", null));
         assertEquals(new Remove(false), collapse.operation());
         assertTrue(collapse.withOperation(patch).sameBehavior(modify));
-        assertFalse(modify.operationLabel().contains(PNG));
-        assertTrue(modify.operationLabel().contains("图片"));
         List<Rule> rules = List.of(collapse, reserve, modify, clear);
         assertEquals(rules, decodeSnapshot(PKG, rules.stream().map(RuleCodec::encode).toList()));
         rejects(Reason.DUPLICATE_BEHAVIOR, () -> decodeSnapshot(PKG,
@@ -165,10 +179,10 @@ public class RuleCodecTest {
         rejects(Reason.MALFORMED, () -> decode(valid + "="));
         byte[] bytes = Base64.getUrlDecoder().decode(valid);
         Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
-        assertEquals(7, bytes[0]);
-        bytes[0] = 6;
+        assertEquals(8, bytes[0]);
+        bytes[0] = 7;
         rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
-        bytes[0] = 8;
+        bytes[0] = 9;
         rejects(Reason.UNSUPPORTED_VERSION, () -> decode(encoder.encodeToString(bytes)));
         bytes[0] = SCHEMA;
         bytes[1] = 99;
@@ -185,7 +199,7 @@ public class RuleCodecTest {
         TextCondition text = new TextCondition(Mode.EXACT, "z".repeat(256));
         ElementSelector selector = new ElementSelector(name, null, text, text, null, name);
         WindowSelector popup = new WindowSelector(Kind.POPUP, HOST + index + "a".repeat(extra),
-                name, null, null, new ElementConditions(selector, null));
+                name, List.of(new ElementConditions(selector, null)));
         return new ElementRule(id(index), PKG, popup, new ItemScope(selector, name, null),
                 selector, Target.ELEMENT);
     }

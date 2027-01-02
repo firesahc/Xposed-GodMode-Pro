@@ -237,14 +237,14 @@ public class PropertyLedgerTest {
 
     @Test public void ruleOrderDoesNotAffectConflictsOrRestoration() {
         String pkg = "example.app";
-        var window = new WindowSelector(Kind.ACTIVITY, pkg + "/Main", null, null, null, null);
+        var window = new WindowSelector(Kind.ACTIVITY, pkg + "/Main", null, List.of());
         var selector = new ElementSelector("Label", null, null, null, null, null);
         var target = new ElementTargetSelector(window, null, new ElementConditions(selector, null), Target.ELEMENT);
         String first = RuleCodec.encode(new ElementRule("00000000-0000-0000-0000-000000000001", pkg, target,
                 new Modify(null, null, 0.3f, null, "new", null)));
         String second = RuleCodec.encode(new ElementRule("00000000-0000-0000-0000-000000000002", pkg, target,
                 new Modify(null, null, 0.8f, null, null, null)));
-        var snapshot = new WindowSnapshot(pkg, Kind.ACTIVITY, window.host(), "Panel", "", "", List.of(
+        var snapshot = new WindowSnapshot(pkg, Kind.ACTIVITY, window.host(), "Panel", List.of(
                 new WindowSnapshot.Node(-1, -1, "Root", "", "", "", null, false),
                 new WindowSnapshot.Node(0, 0, "Label", "", "host", "", null, false)), true);
         host.put(Key.ALPHA, 1f);

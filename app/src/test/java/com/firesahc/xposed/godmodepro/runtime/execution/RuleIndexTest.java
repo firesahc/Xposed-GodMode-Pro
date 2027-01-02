@@ -28,8 +28,16 @@ public class RuleIndexTest {
     private static final Node ROOT = new Node(-1, -1, "Root", "", "", "", null, false);
     private static final Node BUTTON = new Node(0, 0, "Button", LEFT.resource(), "点击", "", null, false);
 
+    private static Node heading(String text) {
+        return new Node(0, 1, "Heading", "", text, "", null, false);
+    }
+
+    private static ElementConditions headingCondition() {
+        return new ElementConditions(new ElementSelector("Heading", null, UPDATE, null, null, null), null);
+    }
+
     private static WindowSnapshot panel(Kind kind, String title) {
-        return new WindowSnapshot(PKG, kind, HOST, "Panel", title, "", List.of(ROOT, BUTTON), true);
+        return new WindowSnapshot(PKG, kind, HOST, "Panel", List.of(ROOT, BUTTON, heading(title)), true);
     }
 
     private static String id() { return UUID.randomUUID().toString(); }
@@ -37,14 +45,14 @@ public class RuleIndexTest {
     @Test public void windowOnlyDescendantsRequestObservationAndDoNotShareDifferentWindowEvidence() {
         var badge = new ElementSelector("Badge", null, UPDATE, null, null, null);
         var other = new ElementSelector("Badge", null, new TextCondition(Mode.EXACT, "广告"), null, null, null);
-        var a = new WindowSelector(Kind.DIALOG, HOST, "Panel", null, null, new ElementConditions(LEFT, badge));
-        var b = new WindowSelector(Kind.DIALOG, HOST, "Panel", null, null, new ElementConditions(LEFT, other));
+        var a = new WindowSelector(Kind.DIALOG, HOST, "Panel", List.of(new ElementConditions(LEFT, badge), headingCondition()));
+        var b = new WindowSelector(Kind.DIALOG, HOST, "Panel", List.of(new ElementConditions(LEFT, other), headingCondition()));
         var close = new WindowRule(id(), PKG, a);
         var first = hide(a).withOperation(new Remove(true));
         var second = hide(b).withOperation(new Remove(true));
         var marker = new Node(1, 0, "Badge", "", UPDATE.value(), "", null, false);
-        var snapshot = new WindowSnapshot(PKG, Kind.DIALOG, HOST, "Panel", "", "",
-                List.of(ROOT, BUTTON, marker), true);
+        var snapshot = new WindowSnapshot(PKG, Kind.DIALOG, HOST, "Panel",
+                List.of(ROOT, BUTTON, marker, heading(UPDATE.value())), true);
         for (Rule rule : List.of(close, first)) {
             var single = new RuleIndex(PKG, List.of(RuleCodec.encode(rule)));
             assertFalse(single.hasItems());
@@ -63,13 +71,13 @@ public class RuleIndexTest {
         var empty = new RuleIndex(PKG, List.of());
         assertEquals(List.of(1), empty.evaluate(snapshot, first).previewTargets());
         assertFalse(index.evaluate(panel(Kind.DIALOG, ""), first).closeMatched());
-        var pending = new WindowSnapshot(PKG, Kind.DIALOG, HOST, "Panel", null, "", snapshot.nodes(), true);
+        var pending = new WindowSnapshot(PKG, Kind.DIALOG, HOST, "Panel", List.of(ROOT, BUTTON, marker, heading(null)), true);
         assertFalse(index.evaluate(pending, first).closeMatched());
-        assertEquals(List.of(1), index.evaluate(pending, first).previewTargets());
+        assertTrue(index.evaluate(pending, first).previewTargets().isEmpty());
     }
 
     @Test public void distinctDescendantConditionsDoNotShareTargetsOrRequireFeedRules() {
-        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of());
         var badge = new ElementSelector("Badge", null, UPDATE, null, null, null);
         var other = new ElementSelector("Badge", null, new TextCondition(Mode.EXACT, "广告"), null, null, null);
         var first = new ElementRule(id(), PKG,
@@ -81,7 +89,7 @@ public class RuleIndexTest {
         assertTrue(index.hasDescendants());
         assertTrue(index.requiresBindingObservation());
         var marker = new Node(1, 0, "Badge", "", UPDATE.value(), "", null, false);
-        var snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", List.of(ROOT, BUTTON, marker), true);
+        var snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", List.of(ROOT, BUTTON, marker), true);
         var plan = index.evaluate(snapshot, second);
         assertEquals(Map.of(first.id(), List.of(1)), plan.targets());
         assertTrue(plan.previewTargets().isEmpty());
@@ -89,7 +97,7 @@ public class RuleIndexTest {
     }
 
     @Test public void feedEvidenceAndTargetMappingBothParticipateInReuse() {
-        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of());
         var item = new ItemScope(new ElementSelector("List", PKG + ":id/feed", null, null, null, null), "Card", 2);
         var badge = new ElementSelector("Badge", null, UPDATE, null, null, null);
         var conditions = new ElementConditions(LEFT, badge);
@@ -104,7 +112,7 @@ public class RuleIndexTest {
         assertTrue(index.hasItems());
         assertTrue(index.hasDescendants());
         assertEquals(List.of(LEFT), index.collapseAnchors(Kind.ACTIVITY, HOST));
-        var snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", List.of(ROOT,
+        var snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", List.of(ROOT,
                 new Node(0, 0, "List", item.container().resource(), "", "", null, false),
                 new Node(1, 0, "Card", "", "", "", 2, true),
                 new Node(2, 0, "Button", LEFT.resource(), "", "", null, false),
@@ -115,7 +123,7 @@ public class RuleIndexTest {
     }
 
     @Test public void repeatedSelectorsShareOneObservationButKeepRuleOrderAndPreviewEvidence() {
-        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of());
         var preview = hide(window);
         var rules = new ArrayList<ElementRule>();
         for (int i = 0; i < 52; i++)
@@ -126,7 +134,7 @@ public class RuleIndexTest {
             var index = new RuleIndex(PKG, rules.stream().map(RuleCodec::encode).toList());
             for (var nodes : List.of(List.of(ROOT, BUTTON), List.of(ROOT, BUTTON, BUTTON),
                     List.of(ROOT, BUTTON, unreadable))) {
-                var snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", nodes, true);
+                var snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", nodes, true);
                 var detail = index.evaluateDetailed(snapshot, preview);
                 var matcher = new IndexedMatcher(snapshot);
                 int[] calls = {0};
@@ -196,7 +204,7 @@ public class RuleIndexTest {
     }
 
     @Test public void hundredDifferentTargetsShareOnlyTheirCurrentWindowObservation() {
-        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, new ElementConditions(LEFT, null));
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of(new ElementConditions(LEFT, null)));
         var rules = new ArrayList<ElementRule>();
         var nodes = new ArrayList<>(List.of(ROOT, BUTTON));
         for (int i = 0; i < 100; i++) {
@@ -205,24 +213,24 @@ public class RuleIndexTest {
             nodes.add(new Node(0, i + 1, "Label", target.resource(), "", "", null, false));
         }
         var index = new RuleIndex(PKG, rules.stream().map(RuleCodec::encode).toList());
-        var matched = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", nodes, true);
-        var partial = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", nodes, false);
+        var matched = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", nodes, true);
+        var partial = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", nodes, false);
         nodes.remove(1);
-        var missing = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", nodes, true);
+        var missing = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", nodes, true);
         checkAgainstReference(index, rules, matched, rules.get(99), 1, 100);
         checkAgainstReference(index, rules, missing, rules.get(99), 1, 0);
         checkAgainstReference(index, rules, partial, rules.get(99), 1, 0);
         checkAgainstReference(index, rules, matched, hide(window), 2, 101); // New preview, independent check.
     }
 
-    @Test public void interleavedWindowsRespectOwnerTitleMarkerAndStricterCloseChecks() {
-        var a = new WindowSelector(Kind.DIALOG, HOST, "Panel", null, null, new ElementConditions(LEFT, null));
-        var b = new WindowSelector(Kind.DIALOG, HOST, "Panel", UPDATE, null, new ElementConditions(LEFT, null));
-        var other = new WindowSelector(Kind.DIALOG, HOST, "Other", null, null, new ElementConditions(LEFT, null));
+    @Test public void interleavedWindowsRespectOwnerAndDistinctFeatureSets() {
+        var a = new WindowSelector(Kind.DIALOG, HOST, "Panel", List.of(new ElementConditions(LEFT, null)));
+        var b = new WindowSelector(Kind.DIALOG, HOST, "Panel", List.of(headingCondition(), new ElementConditions(LEFT, null)));
+        var other = new WindowSelector(Kind.DIALOG, HOST, "Other", List.of(new ElementConditions(LEFT, null)));
         var right = new ElementSelector("Button", PKG + ":id/right", null, null, null, null);
-        var c = new WindowSelector(Kind.DIALOG, HOST, "Panel", null, null, new ElementConditions(right, null));
+        var c = new WindowSelector(Kind.DIALOG, HOST, "Panel", List.of(new ElementConditions(right, null)));
         var second = new ElementRule(id(), PKG, a, null, right, Target.ELEMENT);
-        var rules = new ArrayList<Rule>(List.of(hide(a), hide(b), new WindowRule(id(), PKG, a), second,
+        var rules = new ArrayList<Rule>(List.of(hide(a), hide(b), new WindowRule(id(), PKG, b), second,
                 hide(other), hide(c), new ElementRule(id(), PKG, second.selector(), new Remove(true)),
                 new ElementRule(id(), PKG, b, null, right, Target.ELEMENT)));
         for (int order = 0; order < 2; order++) {
@@ -235,13 +243,13 @@ public class RuleIndexTest {
     }
 
     @Test public void cardAndElementStayDistinctAcrossInterleavedGroupsAndIncompleteRows() {
-        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of());
         var list = new ElementSelector("List", PKG + ":id/feed", null, null, null, null);
         var item = new ItemScope(list, "Card", 2);
         var card = new ElementRule(id(), PKG, window, item, LEFT, Target.ITEM_ROOT);
         var child = new ElementRule(id(), PKG, window, item, LEFT, Target.ELEMENT);
         var resize = new ElementRule(id(), PKG, card.selector(), new Modify(35, null, null, null, null, null));
-        var snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", List.of(ROOT,
+        var snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", List.of(ROOT,
                 new Node(0, 0, "List", list.resource(), "", "", null, false),
                 new Node(1, 0, "Card", "", "", "", 2, true),
                 new Node(2, 0, "Button", LEFT.resource(), "", "", null, false),
@@ -257,7 +265,7 @@ public class RuleIndexTest {
     }
 
     @Test public void coldStartProtectsCollapsedRowsWithoutChangingUniqueMatching() {
-        WindowSelector window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        WindowSelector window = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of());
         ElementRule collapse = hide(window);
         RuleIndex unique = new RuleIndex(PKG, List.of(RuleCodec.encode(collapse)));
         assertTrue(unique.requiresBindingObservation());
@@ -296,7 +304,7 @@ public class RuleIndexTest {
     }
 
     @Test public void layoutAnchorsTriggerObservationOncePerFilterAndOnlyInTheirScope() {
-        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        var window = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of());
         var rule = hide(window);
         var rows = new ArrayList<String>();
         for (var operation : List.of(new Modify(0, null, null, null, null, null),
@@ -327,10 +335,10 @@ public class RuleIndexTest {
     }
 
     @Test public void detailPreservesPlanAndSeparatesWindowFromElementEvidence() {
-        ElementRule rule = hide(new WindowSelector(Kind.DIALOG, HOST, "Panel", UPDATE, null, null));
+        ElementRule rule = hide(new WindowSelector(Kind.DIALOG, HOST, "Panel", List.of(headingCondition(), new ElementConditions(LEFT, null))));
         RuleIndex index = new RuleIndex(PKG, List.of(RuleCodec.encode(rule)));
-        WindowSnapshot duplicate = new WindowSnapshot(PKG, Kind.DIALOG, HOST, "Panel", UPDATE.value(), "",
-                List.of(ROOT, BUTTON, BUTTON), true);
+        WindowSnapshot duplicate = new WindowSnapshot(PKG, Kind.DIALOG, HOST, "Panel",
+                List.of(ROOT, BUTTON, BUTTON, heading(UPDATE.value())), true);
         var detail = index.evaluateDetailed(duplicate, null);
         assertEquals(index.evaluate(duplicate, null), detail.plan());
         var match = detail.matches().get(0);
@@ -339,7 +347,7 @@ public class RuleIndexTest {
         assertEquals("AMBIGUOUS", match.element().name());
         assertEquals(2, match.candidates());
         var pending = index.evaluateDetailed(panel(Kind.DIALOG, null), null).matches().get(0);
-        assertEquals("TITLE_PENDING", pending.reason().name());
+        assertEquals("INCOMPLETE", pending.window().name());
         assertNull(pending.element());
     }
 
@@ -347,9 +355,9 @@ public class RuleIndexTest {
         return new ElementRule(id(), PKG, window, null, LEFT, Target.ELEMENT);
     }
 
-    @Test public void closeOnlyWhenExpectedTitleAndWindowMatch() {
+    @Test public void closeOnlyWhenBothFeaturesAndWindowMatch() {
         for (Kind kind : List.of(Kind.DIALOG, Kind.POPUP)) {
-            WindowSelector update = new WindowSelector(kind, HOST, "Panel", UPDATE, null, null);
+            WindowSelector update = new WindowSelector(kind, HOST, "Panel", List.of(headingCondition(), new ElementConditions(LEFT, null)));
             String row = RuleCodec.encode(new WindowRule(id(), PKG, update));
             RuleIndex index = new RuleIndex(PKG, List.of(row));
             assertTrue(index.watches(kind, HOST));
@@ -363,21 +371,24 @@ public class RuleIndexTest {
     }
 
     @Test public void delayedDismissalMustConfirmAtLeastOneOriginalRule() {
-        var first = new WindowRule(id(), PKG, new WindowSelector(Kind.DIALOG, HOST, "Panel", UPDATE, null, null));
+        var button = new ElementConditions(LEFT, null);
+        var first = new WindowRule(id(), PKG, new WindowSelector(Kind.DIALOG, HOST, "Panel",
+                List.of(headingCondition(), button)));
+        var other = new ElementSelector("Heading", null, new TextCondition(Mode.EXACT, "OK"), null, null, null);
         var second = new WindowRule(id(), PKG, new WindowSelector(Kind.DIALOG, HOST, "Panel",
-                new TextCondition(Mode.EXACT, "Another window"), null, null));
+                List.of(new ElementConditions(other, null), button)));
         var index = new RuleIndex(PKG, List.of(RuleCodec.encode(first), RuleCodec.encode(second)));
         var before = index.evaluate(panel(Kind.DIALOG, UPDATE.value()), null);
-        var after = index.evaluate(panel(Kind.DIALOG, "Another window"), null);
+        var after = index.evaluate(panel(Kind.DIALOG, "OK"), null);
         assertTrue(before.closeMatched() && after.closeMatched());
         assertFalse(after.confirms(before.closeRuleIds()));
         assertTrue(after.confirms(Set.of(first.id(), second.id())));
     }
 
     @Test public void overlappingSelectorsKeepFallbackAndPreviewContributions() {
-        WindowSelector update = new WindowSelector(Kind.POPUP, HOST, "Panel", UPDATE, null, null);
+        WindowSelector update = new WindowSelector(Kind.POPUP, HOST, "Panel", List.of(headingCondition(), new ElementConditions(LEFT, null)));
         ElementRule a = hide(update);
-        ElementRule b = hide(new WindowSelector(Kind.POPUP, HOST, "Panel", null, null, null));
+        ElementRule b = hide(new WindowSelector(Kind.POPUP, HOST, "Panel", List.of()));
         RuleIndex index = new RuleIndex(PKG, List.of(RuleCodec.encode(a), RuleCodec.encode(b),
                 RuleCodec.encode(new WindowRule(id(), PKG, update))));
         RuleIndex.Plan both = index.evaluate(panel(Kind.POPUP, UPDATE.value()), b);
@@ -389,8 +400,7 @@ public class RuleIndexTest {
         assertFalse(changed.closeMatched());
         assertEquals(Map.of(b.id(), List.of(1)), changed.targets());
         assertTrue(changed.previewTargets().isEmpty());
-        RuleIndex.Plan partial = index.evaluate(new WindowSnapshot(PKG, Kind.POPUP, HOST, "Panel",
-                UPDATE.value(), "", List.of(ROOT, BUTTON), false), a);
+        RuleIndex.Plan partial = index.evaluate(new WindowSnapshot(PKG, Kind.POPUP, HOST, "Panel", List.of(ROOT, BUTTON), false), a);
         assertFalse(partial.closeMatched());
         assertTrue(partial.targets().isEmpty());
         assertEquals(Set.of(a.id(), b.id()), partial.incomplete());
@@ -398,10 +408,10 @@ public class RuleIndexTest {
     }
 
     @Test public void ambiguousOrIncompleteRulesNeverProduceNewEffects() {
-        ElementRule rule = hide(new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null));
+        ElementRule rule = hide(new WindowSelector(Kind.ACTIVITY, HOST, null, List.of()));
         RuleIndex index = new RuleIndex(PKG, List.of(RuleCodec.encode(rule)));
         Node duplicate = new Node(0, 1, "Button", LEFT.resource(), "其他", "", null, false);
-        RuleIndex.Plan result = index.evaluate(new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "",
+        RuleIndex.Plan result = index.evaluate(new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "",
                 List.of(ROOT, BUTTON, duplicate), true), rule);
         assertTrue(result.targets().isEmpty());
         assertTrue(result.previewTargets().isEmpty());
@@ -409,9 +419,9 @@ public class RuleIndexTest {
     }
 
     @Test public void ambiguityAndWindowEvidenceAreIndependentOfRuleOrderAndRequireCompleteObservation() {
-        WindowSelector scope = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        WindowSelector scope = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of());
         ElementSelector marker = new ElementSelector("Label", PKG + ":id/source", null, null, null, null);
-        WindowSelector narrowed = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, new ElementConditions(marker, null));
+        WindowSelector narrowed = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of(new ElementConditions(marker, null)));
         ElementRule ambiguous = new ElementRule(id(), PKG, narrowed, null, LEFT, Target.ELEMENT);
         ElementRule evidence = new ElementRule(id(), PKG, scope, null, marker, Target.ELEMENT);
         List<Node> nodes = List.of(ROOT, BUTTON,
@@ -419,7 +429,7 @@ public class RuleIndexTest {
                 new Node(0, 2, "Label", marker.resource(), "source", "", null, false));
         String first = RuleCodec.encode(ambiguous), second = RuleCodec.encode(evidence);
         RuleIndex index = new RuleIndex(PKG, List.of(first, second));
-        WindowSnapshot snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", nodes, true);
+        WindowSnapshot snapshot = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", nodes, true);
         RuleIndex.Plan plan = index.evaluate(snapshot, ambiguous);
         assertEquals(Map.of(evidence.id(), List.of(3)), plan.targets());
         assertTrue(plan.previewTargets().isEmpty());
@@ -427,7 +437,7 @@ public class RuleIndexTest {
         assertEquals(plan, new RuleIndex(PKG, List.of(second, first)).evaluate(snapshot, ambiguous));
         assertTrue(index.evaluate(panel(Kind.ACTIVITY, ""), ambiguous).targets().isEmpty());
         RuleIndex.Plan partial = index.evaluate(new WindowSnapshot(PKG, Kind.ACTIVITY, HOST,
-                "", "", "", nodes, false), ambiguous);
+                "", nodes, false), ambiguous);
         assertEquals(Set.of(ambiguous.id(), evidence.id()), partial.incomplete());
         assertTrue(partial.targets().isEmpty());
         assertTrue(partial.previewTargets().isEmpty());

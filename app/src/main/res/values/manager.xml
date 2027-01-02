@@ -53,8 +53,6 @@
     <string name="page_kind">页面</string>
     <string name="host_page">所在页面</string>
     <string name="owner_class">窗口所属类</string>
-    <string name="title_match">标题</string>
-    <string name="detail_match">辅助文本</string>
     <string name="element_type">控件类型</string>
     <string name="element_text">文字</string>
     <string name="element_description">描述</string>
@@ -67,7 +65,6 @@
     <string name="feed_anchor">基准元素 · 每张卡片内唯一匹配</string>
     <string name="relative_path">卡片内路径</string>
     <string name="absolute_path">窗口内路径</string>
-    <string name="window_marker">窗口内必须存在的控件</string>
     <string name="window_marker_descendant">窗口特征内的子元素</string>
     <string name="unique_element">唯一匹配 · 目标元素</string>
     <string name="save_previews">保存规则预览图</string>

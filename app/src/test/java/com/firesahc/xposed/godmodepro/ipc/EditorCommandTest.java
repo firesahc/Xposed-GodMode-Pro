@@ -8,9 +8,24 @@ public class EditorCommandTest {
     private final String id = UUID.randomUUID().toString();
 
     @Test public void discoveryAndStorageRejectPreviousGeneration() {
-        assertEquals(11, Discovery.VERSION);
-        assertEquals(Discovery.APP + ".DISCOVER_V11", Discovery.ACTION);
-        assertEquals(Discovery.APP + ".STORAGE_V11", Discovery.STORAGE_ACTION);
+        assertEquals(12, Discovery.VERSION);
+        assertEquals(Discovery.APP + ".DISCOVER_V12", Discovery.ACTION);
+        assertEquals(Discovery.APP + ".STORAGE_V12", Discovery.STORAGE_ACTION);
+    }
+
+    @Test public void windowSlotsAreExplicitAndBounded() {
+        for (String action : new String[]{"beginEvidence", "clearEvidence"}) {
+            for (int i = 0; i < 2; i++) {
+                var command = EditorCommand.parse(action + ":" + i);
+                assertEquals(i, command.position());
+                assertEquals(action, command.action());
+                assertFalse(command.allowedWithoutFocus());
+            }
+            for (String suffix : new String[]{"", ":", ":00", ":2", ":-1", ":1:0"})
+                assertThrows(IllegalArgumentException.class, () -> EditorCommand.parse(action + suffix));
+        }
+        assertEquals(EditorNotice.UNKNOWN, EditorNotice.decode("APPLIED"));
+        assertEquals(EditorNotice.NONE, EditorNotice.decode(null));
     }
 
     @Test public void rangePreviewRequiresAFeedRootTicketAndFocusEvenWithImage() {

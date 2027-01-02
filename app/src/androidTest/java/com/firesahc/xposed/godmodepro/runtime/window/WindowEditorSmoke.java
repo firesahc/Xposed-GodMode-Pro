@@ -7,6 +7,7 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.firesahc.xposed.godmodepro.ipc.EditorNotice;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.rule.RuleCodec;
 import com.firesahc.xposed.godmodepro.runtime.editor.TargetEditor;
@@ -24,7 +25,7 @@ final class WindowEditorSmoke {
         column.setOrientation(LinearLayout.VERTICAL);
         var marker = label(column, android.R.id.text1, "Section X");
         marker.setContentDescription("Section description");
-        label(column, android.R.id.button1, "First target");
+        var firstTarget = label(column, android.R.id.button1, "First target");
         label(column, android.R.id.button2, "Second target");
         content.addView(column, 300, 240);
         try {
@@ -33,7 +34,7 @@ final class WindowEditorSmoke {
             column.layout(0, 0, 300, 240);
             var initial = editor.command("status");
             check(initial.getBoolean("windowReady") && !initial.getBoolean("canClose"), "activity");
-            check("UNUSED".equals(initial.getString("titleState")) && initial.getLong("windowId") != 0, "window identity");
+            check(initial.getBoolean("windowReady") && initial.getLong("windowId") != 0, "window identity");
             pin(editor, "Section X");
             var pinned = editor.command("status");
             check(pinned.getLong("windowId") == initial.getLong("windowId")
@@ -41,14 +42,15 @@ final class WindowEditorSmoke {
                     && marker.getResources().getResourceName(marker.getId()).equals(pinned.getString("evidenceResource"))
                     && "Section X".equals(pinned.getString("evidenceText"))
                     && "Section description".equals(pinned.getString("evidenceDescription")), "window details");
-            var choosing = editor.command("beginEvidence");
+            var choosing = editor.command("beginEvidence:0");
             check(editor.command("cancelEvidence:" + coordinate(choosing)).getBoolean("evidence"), "cancel retains pin");
             var first = capture(editor, editor.command("enterElements"), "First target");
             var next = editor.command("reset"); // save and undo share this success command
             var second = capture(editor, next, "Second target");
             check(!first.id().equals(second.id()) && first.window().equals(second.window()), "inherit");
-            check("Section X".equals(second.window().contains().self().text().value()), "encoded pin");
+            check("Section X".equals(second.window().features().get(0).self().text().value()), "encoded pin");
             check(editor.command("back").getBoolean("evidence"), "back retains pin");
+            verifyTwoFeatures(editor, firstTarget);
             verifyDescendant(editor, column, marker);
             verifyWindowDescendant(editor, column);
             pin(editor, "First target");
@@ -62,7 +64,7 @@ final class WindowEditorSmoke {
             pin(editor, "Section X");
             marker.setText("Changed");
             check(editor.command("status").getBoolean("evidenceInvalid"), "changed pin");
-            check(editor.command("clearEvidence").getBoolean("windowReady"), "explicit clear");
+            check(editor.command("clearEvidence:0").getBoolean("windowReady"), "explicit clear");
             check(!editor.command("status").getBoolean("evidence"), "cleared");
         } finally {
             editor.reset();
@@ -74,8 +76,53 @@ final class WindowEditorSmoke {
         return state.getLong("version") + ":" + state.getInt("position");
     }
 
+    private static void verifyTwoFeatures(TargetEditor editor, TextView firstTarget) {
+        var duplicate = find(editor, editor.command("beginEvidence:1"), "Section X");
+        // Even a different predicate on the same control cannot supply a second anchor.
+        editor.command("evidenceCondition:" + coordinate(duplicate) + ":description:IGNORE:");
+        var refused = editor.command("confirmEvidence:" + coordinate(duplicate));
+        check(EditorNotice.DISTINCT_FEATURES_REQUIRED.name().equals(refused.getString("notice"))
+                && refused.getInt("evidenceCount") == 1, "reject duplicate view");
+        var candidate = find(editor, refused, "First target");
+        var both = editor.command("confirmEvidence:" + coordinate(candidate));
+        check("windows".equals(both.getString("page")) && both.getInt("evidenceCount") == 2
+                && "Section X".equals(both.getString("evidenceText"))
+                && "First target".equals(both.getString("evidence2Text"))
+                && !both.getBoolean("canDismiss"), "two ordered features on an Activity");
+        var changing = find(editor, editor.command("beginEvidence:1"), "Second target");
+        var cancelled = editor.command("cancelEvidence:" + coordinate(changing));
+        check("First target".equals(cancelled.getString("evidence2Text")), "cancel retains second feature");
+
+        var captured = capture(editor, editor.command("enterElements"), "Second target");
+        check(captured.window().features().size() == 2, "capture both features");
+        var pick = editor.preparePick();
+        check(pick != null, "bookmark both features");
+        var restored = editor.resumePick(pick);
+        check(pick.ticket().equals(restored.getString("restoredPick"))
+                && "Section X".equals(restored.getString("evidenceText"))
+                && "First target".equals(restored.getString("evidence2Text"))
+                && captured.equals(RuleCodec.decode(editor.capture())), "restore original slots after canonicalization");
+        firstTarget.setText("Changed");
+        check(editor.capture() == null, "reject save with changed second feature");
+        var invalid = editor.command("back");
+        check(invalid.getBoolean("evidence") && invalid.getBoolean("evidence2Invalid")
+                && !invalid.getBoolean("windowReady"), "only the second slot is invalid");
+        check("windows".equals(editor.command("enterElements").getString("page")), "never narrow to one feature");
+        firstTarget.setText("First target");
+        var clear = editor.command("clearEvidence:1");
+        check(clear.getInt("evidenceCount") == 1 && clear.getBoolean("windowReady")
+                && "Section X".equals(clear.getString("evidenceText")), "clear only invalid feature");
+
+        candidate = find(editor, editor.command("beginEvidence:1"), "First target");
+        editor.command("confirmEvidence:" + coordinate(candidate));
+        var compact = editor.command("clearEvidence:0");
+        check(compact.getInt("evidenceCount") == 1 && "First target".equals(compact.getString("evidenceText"))
+                && !compact.containsKey("evidence2Text"), "remaining feature becomes first slot");
+        pin(editor, "Section X");
+    }
+
     private static void verifyDescendant(TargetEditor editor, LinearLayout column, TextView marker) {
-        var window = find(editor, editor.command("beginEvidence"), "Section X");
+        var window = find(editor, editor.command("beginEvidence:0"), "Section X");
         editor.command("evidenceCondition:" + coordinate(window) + ":text:PREFIX:Section");
         editor.command("evidenceCondition:" + coordinate(window) + ":description:IGNORE:");
         check(editor.command("confirmEvidence:" + coordinate(window)).getBoolean("evidence"), "custom window pin");
@@ -113,8 +160,8 @@ final class WindowEditorSmoke {
         check(editor.command("preview").getBoolean("previewing") && column.getVisibility() != View.VISIBLE,
                 "preview affects parent");
         var saved = (Rule.ElementRule) RuleCodec.decode(editor.capture());
-        check(saved.window().contains().self().text().mode() == Rule.Mode.PREFIX
-                && saved.window().contains().self().description() == null
+        check(saved.window().features().get(0).self().text().mode() == Rule.Mode.PREFIX
+                && saved.window().features().get(0).self().description() == null
                 && saved.conditions().descendant().text().mode() == Rule.Mode.CONTAINS
                 && saved.conditions().descendant().path().equals(java.util.List.of(0)),
                 "capture both predicates while parent hidden");
@@ -130,7 +177,7 @@ final class WindowEditorSmoke {
     }
 
     private static void verifyWindowDescendant(TargetEditor editor, LinearLayout column) {
-        find(editor, editor.command("beginEvidence"), "Section X");
+        find(editor, editor.command("beginEvidence:0"), "Section X");
         var parent = editor.command("prev");
         check("WINDOW_ELEMENT".equals(parent.getString("evidenceRole"))
                 && parent.getBoolean("canChooseDescendant") && !parent.getBoolean("canConfirmEvidence"),
@@ -149,16 +196,16 @@ final class WindowEditorSmoke {
                 && parent.getBoolean("canConfirmEvidence"), "child confirmation returns to parent");
         var pinned = editor.command("confirmEvidence:" + coordinate(parent));
         check("windows".equals(pinned.getString("page")) && pinned.getBoolean("evidence")
-                && !pinned.getString("evidenceDescendantLabel", "").isEmpty(), "window child summary");
+                && "Second target".equals(pinned.getString("evidenceDescendantText")), "window child summary");
         var rule = capture(editor, editor.command("enterElements"), "First target");
-        check(LinearLayout.class.getName().equals(rule.window().contains().self().viewClass())
-                && "Second target".equals(rule.window().contains().descendant().text().value()), "encoded window child");
+        check(LinearLayout.class.getName().equals(rule.window().features().get(0).self().viewClass())
+                && "Second target".equals(rule.window().features().get(0).descendant().text().value()), "encoded window child");
         editor.command("back");
-        parent = editor.command("beginEvidence");
+        parent = editor.command("beginEvidence:0");
         parent = editor.command("clearDescendant:" + coordinate(parent));
         check(!parent.getBoolean("canConfirmEvidence"), "clearing only child cannot broaden the rule");
         pinned = editor.command("cancelEvidence:" + coordinate(parent));
-        check(!pinned.getString("evidenceDescendantLabel", "").isEmpty(), "cancel parent restores pin");
+        check("Second target".equals(pinned.getString("evidenceDescendantText")), "cancel parent restores pin");
         column.removeViewAt(2);
         label(column, android.R.id.button2, "Second target");
         column.measure(View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
@@ -166,7 +213,7 @@ final class WindowEditorSmoke {
         column.layout(0, 0, 300, 240);
         check(editor.command("status").getBoolean("evidenceInvalid"), "replacement cannot inherit child pin");
         check("windows".equals(editor.command("enterElements").getString("page")), "block replaced window child");
-        check(editor.command("clearEvidence").getBoolean("windowReady"), "clear lost window marker");
+        check(editor.command("clearEvidence:0").getBoolean("windowReady"), "clear lost window marker");
     }
 
     private static TextView label(LinearLayout column, int id, String text) {
@@ -188,14 +235,14 @@ final class WindowEditorSmoke {
     }
 
     private static void pin(TargetEditor editor, String text) {
-        var state = find(editor, editor.command("beginEvidence"), text);
+        var state = find(editor, editor.command("beginEvidence:0"), text);
         var reply = editor.command("confirmEvidence:" + state.getLong("version") + ":" + state.getInt("position"));
         check("windows".equals(reply.getString("page")) && reply.getBoolean("evidence"), "confirm");
     }
 
     private static Rule capture(TargetEditor editor, Bundle initial, String text) {
         var selected = find(editor, initial, text);
-        check(editor.command("clearEvidence").getBoolean("evidence"), "reject element-level clear");
+        check(editor.command("clearEvidence:0").getBoolean("evidence"), "reject element-level clear");
         var result = editor.command("op:set:" + selected.getString("selectionId") + ":" + selected.getString("selectionMode") + ":op:gone");
         check(result.getBoolean("canSave"), "select removal");
         return RuleCodec.decode(editor.capture());

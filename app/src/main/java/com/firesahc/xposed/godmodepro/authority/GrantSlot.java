@@ -9,7 +9,7 @@ final class GrantSlot<T> {
     T current() { return current; }
 
     void require(long expected) {
-        if (revision != expected) throw new IllegalStateException("编辑授权已变化");
+        if (revision != expected) throw new IllegalStateException("Grant revision changed");
     }
 
     T replace(long expected, T next) {

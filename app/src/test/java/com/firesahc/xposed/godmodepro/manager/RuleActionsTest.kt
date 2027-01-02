@@ -16,7 +16,7 @@ class RuleActionsTest {
 
     private fun entry(resource: String, host: String = "MainActivity", id: String = UUID.randomUUID().toString(),
                       owner: String = pkg): Entry {
-        val window = Rule.WindowSelector(Rule.Kind.ACTIVITY, "$owner/$host", null, null, null, null)
+        val window = Rule.WindowSelector(Rule.Kind.ACTIVITY, "$owner/$host", null, emptyList())
         val element = Rule.ElementSelector("Button", "$owner:id/$resource", null, null, null, null)
         return Entry(Rule.ElementRule(id, owner, window, null, element, Rule.Target.ELEMENT), true, false)
     }

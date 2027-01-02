@@ -61,8 +61,11 @@ private fun DetailSection(title: Int, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Subheading(title: Int) {
-    Text(stringResource(title), Modifier.padding(top = 6.dp, bottom = 4.dp).semantics { heading() },
+private fun Subheading(title: Int) = Subheading(stringResource(title))
+
+@Composable
+private fun Subheading(title: String) {
+    Text(title, Modifier.padding(top = 6.dp, bottom = 4.dp).semantics { heading() },
         style = MaterialTheme.typography.subtitle2)
 }
 
@@ -71,11 +74,12 @@ private fun WindowConditions(window: Rule.WindowSelector) {
     Property(R.string.window_type, windowKind(window))
     Property(R.string.host_page, window.host().substringAfter('/'))
     window.owner()?.let { Property(R.string.owner_class, it) }
-    window.title()?.let { Condition(R.string.title_match, it) }
-    window.detail()?.let { Condition(R.string.detail_match, it) }
-    window.contains()?.let {
-        Subheading(R.string.window_marker)
-        ElementConditions(it, R.string.absolute_path, R.string.window_marker_descendant)
+    if (window.features().size == 2) Summary(stringResource(R.string.rule_feature_and))
+    if (window.features().isEmpty() && window.kind() != Rule.Kind.ACTIVITY)
+        Summary(stringResource(R.string.rule_all_similar))
+    window.features().forEachIndexed { index, feature ->
+        Subheading(stringResource(R.string.rule_feature_slot, index + 1))
+        ElementConditions(feature, R.string.absolute_path, R.string.window_marker_descendant)
     }
 }
 
@@ -118,12 +122,7 @@ private fun ElementAttributes(selector: Rule.ElementSelector, pathLabel: Int) {
 
 @Composable
 private fun Condition(label: Int, condition: Rule.TextCondition) {
-    val mode = when (condition.mode()) {
-        Rule.Mode.EXACT -> R.string.mode_exact
-        Rule.Mode.CONTAINS -> R.string.mode_contains
-        Rule.Mode.PREFIX -> R.string.mode_prefix
-        Rule.Mode.SUFFIX -> R.string.mode_suffix
-    }
+    val mode = modeLabel(condition.mode())
     Property(stringResource(R.string.condition_label, stringResource(label), stringResource(mode))) {
         Text(condition.value(), style = MaterialTheme.typography.body2)
     }

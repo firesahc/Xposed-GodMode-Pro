@@ -48,6 +48,12 @@ final class EditorPages {
         return scroll();
     }
 
+    static boolean feedbackVisible(String page, Panel panel, boolean warning) {
+        if (panel == Panel.WINDOW_DETAILS) return false;
+        if (panel == Panel.DETAILS) return "elements".equals(page) && warning;
+        return panel != Panel.MAIN || !"evidence".equals(page);
+    }
+
     static Recognition recognition(String page, boolean hasWindow) {
         if (!hasWindow) return Recognition.HIDDEN;
         if ("windows".equals(page)) return Recognition.EDIT;

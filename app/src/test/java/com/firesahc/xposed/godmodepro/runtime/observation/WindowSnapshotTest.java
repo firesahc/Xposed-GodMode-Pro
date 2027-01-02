@@ -40,8 +40,6 @@ public class WindowSnapshotTest {
                 new Item(DETACHED, ""), new Item(MODULE_HIDDEN, "", first), second);
         WindowSnapshot snapshot = capture(root, new Tree());
         assertTrue(snapshot.complete());
-        assertNull(snapshot.title());
-        assertNull(snapshot.detail());
         assertEquals(List.of(
                 new Node(-1, -1, "View", "", "", null, null, false),
                 new Node(0, 4, "View", "", "", null, null, false),
@@ -54,13 +52,9 @@ public class WindowSnapshotTest {
     @Test public void oversizeFieldsStayUnknownAndNeverFallBackToAnotherField() {
         String limit = "a".repeat(256);
         WindowSnapshot snapshot = capture(new Item(VISIBLE, "", new Item(VISIBLE, limit + "b")), new Tree() {
-            @Override public String title() { return " Title "; }
-            @Override public String detail() { return limit + "b"; }
             @Override public String description(Item item) { return limit; }
         });
         assertTrue(snapshot.complete());
-        assertEquals("Title", snapshot.title());
-        assertNull(snapshot.detail());
         assertNull(snapshot.nodes().get(1).text());
         assertEquals(limit, snapshot.nodes().get(1).description());
     }
@@ -110,8 +104,8 @@ public class WindowSnapshotTest {
         Node root = new Node(-1, -1, "View", "", "", "", null, false);
         Node bad = new Node(1, 0, "View", "", "", "", null, false);
         assertThrows(IllegalArgumentException.class, () -> new WindowSnapshot("example.app",
-                Kind.DIALOG, null, null, null, null, List.of(root, bad), true));
+                Kind.DIALOG, null, null, List.of(root, bad), true));
         assertThrows(IllegalArgumentException.class, () -> new WindowSnapshot("example.app",
-                Kind.DIALOG, null, null, null, null, List.of(), true));
+                Kind.DIALOG, null, null, List.of(), true));
     }
 }

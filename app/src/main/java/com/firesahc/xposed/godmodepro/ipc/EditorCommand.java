@@ -3,7 +3,7 @@ package com.firesahc.xposed.godmodepro.ipc;
 import com.firesahc.xposed.godmodepro.rule.Rule;
 import java.util.UUID;
 
-/** V11 target wire format. Parsed identity is evidence, never authorization. */
+/** V12 target wire format. Parsed identity is evidence, never authorization. */
 public record EditorCommand(String action, long version, int position, String selectionId,
                             String mode, String value) {
     public static String coordinate(String action, long version, int position) {
@@ -63,9 +63,15 @@ public record EditorCommand(String action, long version, int position, String se
         String name = colon < 0 ? wire : wire.substring(0, colon);
         switch (name) {
             case "status", "reset", "windowPrev", "windowNext", "back", "prev", "next",
-                    "beginEvidence", "clearEvidence", "whole", "enterElements", "preview",
+                    "whole", "enterElements", "preview",
                     "cancelPreview", "capture", PreviewPixels.PREVIEW, PreviewPixels.CAPTURE -> {
                 if (colon < 0) return new EditorCommand(name, 0, -1, null, null, null);
+            }
+            case "beginEvidence", "clearEvidence" -> {
+                if (colon < 0 || colon + 2 != wire.length()) break;
+                int slot = wire.charAt(colon + 1) - '0';
+                if (slot < 0 || slot >= Rule.WindowSelector.MAX_FEATURES) break;
+                return new EditorCommand(name, 0, slot, null, null, null);
             }
             case "previewRange", PreviewPixels.RANGE -> {
                 String[] parts = wire.split(":", 4);

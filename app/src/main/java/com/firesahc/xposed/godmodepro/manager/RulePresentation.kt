@@ -3,6 +3,8 @@ package com.firesahc.xposed.godmodepro.manager
 import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.res.stringResource
+import com.firesahc.xposed.godmodepro.R
 import com.firesahc.xposed.godmodepro.backup.RuleImportPlanner
 import com.firesahc.xposed.godmodepro.rule.Rule
 
@@ -15,34 +17,60 @@ private fun Rule.ElementSelector.shortName() = text()?.value() ?: description()?
     ?: resource()?.substringAfterLast('/') ?: viewClass()?.substringAfterLast('.')
     ?: parentClass()?.substringAfterLast('.') ?: path().joinToString("/")
 
+internal fun ruleNames(rule: Rule) = (if (rule is Rule.ElementRule) listOf(rule.conditions())
+    else rule.window().features()).map { it.self().shortName() to it.descendant()?.shortName() }
+
+@Composable
 internal fun ruleTitle(rule: Rule): String {
-    val conditions = if (rule is Rule.ElementRule) rule.conditions() else rule.window().contains()
-    val title = if (rule is Rule.WindowRule) rule.window().title()?.value() else null
-    return listOfNotNull(title, conditions?.self()?.shortName(),
-        conditions?.descendant()?.let { "含「${it.shortName()}」" }).joinToString(" · ")
+    val names = ruleNames(rule).map { (name, child) ->
+        if (child == null) name else stringResource(R.string.rule_name_with_child, name, child)
+    }
+    return if (names.size == 1) names.first() else stringResource(R.string.rule_name_pair, names.first(), names.last())
 }
 
-// A single-rule group already shows the rule title. Retain other distinguishing window evidence.
-internal fun transferWindowCaption(rule: Rule, heading: String, hint: String?): String {
-    if (hint == null || rule is Rule.WindowRule && hint == "标题 · " + ruleTitle(rule)) return heading
-    return "$heading · $hint"
+@Composable
+internal fun Rule.label() = stringResource(R.string.condition_label, operationLabel(), ruleTitle(this))
+
+@Composable
+internal fun Rule.operationLabel() = stringResource(when {
+    this is Rule.WindowRule -> R.string.rule_close
+    this is Rule.ElementRule && operation() is Rule.Modify -> R.string.modify_element
+    this is Rule.ElementRule && (operation() as? Rule.Remove)?.invisible() == true -> R.string.rule_remove_keep
+    else -> R.string.remove_element
+})
+
+@Composable
+internal fun transferWindowCaption(rule: Rule, heading: String, hint: WindowHint?): String {
+    if (hint == null || rule is Rule.WindowRule && hint.repeatsName(rule)) return heading
+    return stringResource(R.string.condition_label, heading, hint.render())
 }
 
+internal fun modificationFields(op: Rule.Modify) = listOfNotNull(op.width()?.let { R.string.rule_width },
+    op.height()?.let { R.string.rule_height }, op.alpha()?.let { R.string.op_alpha },
+    op.textSize()?.let { R.string.rule_size }, op.text()?.let { if (it.isEmpty()) R.string.op_clear else R.string.element_text },
+    op.image()?.let { R.string.rule_image })
+
+@Composable
 internal fun ruleActionSummary(rule: Rule): String {
     if (rule !is Rule.ElementRule) return rule.operationLabel()
-    val target = when {
-        rule.item() == null -> "元素"
-        rule.target() == Rule.Target.ITEM_ROOT -> "整个卡片"
-        else -> "对应元素"
-    }
-    val scope = if (rule.item() == null) "" else "信息流 · "
-    return scope + when (val op = rule.operation()) {
-        is Rule.Remove -> "移除$target" + if (op.invisible()) " · 保留占位" else ""
+    val root = rule.target() == Rule.Target.ITEM_ROOT
+    return when (val op = rule.operation()) {
+        is Rule.Remove -> {
+            val action = stringResource(when {
+                root -> R.string.rule_remove_card
+                rule.item() != null -> R.string.rule_remove_item
+                else -> R.string.remove_element
+            })
+            if (op.invisible()) stringResource(R.string.condition_label, action, stringResource(R.string.remove_keep))
+            else action
+        }
         is Rule.Modify -> {
-            val fields = listOfNotNull(op.width()?.let { "宽度" }, op.height()?.let { "高度" },
-                op.alpha()?.let { "透明度" }, op.textSize()?.let { "字号" },
-                op.text()?.let { if (it.isEmpty()) "清空文字" else "文字" }, op.image()?.let { "图片" })
-            "修改$target · " + fields.joinToString("、")
+            val fields = modificationFields(op).map { stringResource(it) }
+            stringResource(when {
+                root -> R.string.rule_modify_card
+                rule.item() != null -> R.string.rule_modify_item
+                else -> R.string.rule_modify
+            }, fields.joinToString(stringResource(R.string.rule_field_separator)))
         }
     }
 }
@@ -80,46 +108,82 @@ internal fun overlappingModifications(enabled: List<Rule>): Set<Rule> {
     return overlaps
 }
 
-private fun Rule.TextCondition.hint() = when (mode()) {
-    Rule.Mode.EXACT -> value()
-    Rule.Mode.CONTAINS -> "包含「${value()}」"
-    Rule.Mode.PREFIX -> "前缀「${value()}」"
-    Rule.Mode.SUFFIX -> "后缀「${value()}」"
+// Compare complete field values, including match mode and source, before translating any labels.
+internal enum class HintField(val label: Int) {
+    TEXT(R.string.element_text),
+    DESCRIPTION(R.string.element_description),
+    RESOURCE(R.string.editor_resource),
+    CHILD_PATH(R.string.editor_descendant_path),
+    PATH(R.string.absolute_path),
+    PARENT(R.string.editor_parent),
+    TYPE(R.string.element_type),
+    OWNER(R.string.owner_class),
+    HOST(R.string.host_page)
 }
 
-private fun Rule.ElementSelector.hints(prefix: String) = listOfNotNull(
-    text()?.let { "$prefix · ${it.hint()}" },
-    description()?.let { "$prefix 描述 · ${it.hint()}" },
-    resource()?.let { "$prefix · ${it.substringAfterLast('/')}" },
-    path()?.let { "$prefix 路径 · ${it.joinToString("/")}" },
-    parentClass()?.let { "$prefix 父容器 · ${it.substringAfterLast('.')}" },
-    viewClass()?.let { "$prefix · ${it.substringAfterLast('.')}" }
+internal data class WindowHint(
+    val slot: Int, val child: Boolean, val field: HintField, val value: String,
+    val mode: Rule.Mode? = null, val group: Int? = null
+) {
+    fun repeatsName(rule: Rule.WindowRule): Boolean {
+        if (group != null || slot < 0 || field != HintField.TEXT || mode != Rule.Mode.EXACT) return false
+        val feature = rule.window().features()[slot]
+        return value == (if (child) feature.descendant() else feature.self())?.text()?.value()
+    }
+
+    @Composable
+    fun render(): String {
+        val source = when {
+            slot < 0 -> ""
+            child -> stringResource(R.string.rule_child_slot, slot + 1)
+            else -> stringResource(R.string.rule_feature_slot, slot + 1)
+        }
+        val line = when {
+            slot < 0 -> value
+            mode != null -> stringResource(R.string.rule_hint_mode, source, stringResource(field.label),
+                stringResource(modeLabel(mode)), value)
+            else -> stringResource(R.string.rule_hint, source, stringResource(field.label), value)
+        }
+        return group?.let { stringResource(R.string.rule_group_hint, it, line) } ?: line
+    }
+}
+
+internal fun modeLabel(mode: Rule.Mode) = when (mode) {
+    Rule.Mode.EXACT -> R.string.mode_exact
+    Rule.Mode.CONTAINS -> R.string.mode_contains
+    Rule.Mode.PREFIX -> R.string.mode_prefix
+    Rule.Mode.SUFFIX -> R.string.mode_suffix
+}
+
+private fun Rule.ElementSelector.hints(slot: Int, child: Boolean) = listOfNotNull(
+    text()?.let { WindowHint(slot, child, HintField.TEXT, it.value(), it.mode()) },
+    description()?.let { WindowHint(slot, child, HintField.DESCRIPTION, it.value(), it.mode()) },
+    resource()?.let { WindowHint(slot, child, HintField.RESOURCE, it) },
+    path()?.let { WindowHint(slot, child, if (child) HintField.CHILD_PATH else HintField.PATH,
+        it.joinToString("/")) },
+    parentClass()?.let { WindowHint(slot, child, HintField.PARENT, it) },
+    viewClass()?.let { WindowHint(slot, child, HintField.TYPE, it) }
 )
 
-// Pick a distinguishing line among windows sharing a heading. Never use it as the group key.
-internal fun windowHints(windows: List<Rule.WindowSelector>): Map<Rule.WindowSelector, String?> {
-    val result = mutableMapOf<Rule.WindowSelector, String?>()
-    windows.groupBy { it.kind() to it.shortHost() }.values.forEach { peers ->
+internal fun windowHints(windows: List<Rule.WindowSelector>): Map<Rule.WindowSelector, WindowHint?> {
+    val result = mutableMapOf<Rule.WindowSelector, WindowHint?>()
+    windows.distinct().groupBy { it.kind() to it.shortHost() }.values.forEach { peers ->
         val hints = peers.map { window ->
             buildList {
-                window.title()?.let { add("标题 · ${it.hint()}") }
-                window.contains()?.let { marker ->
-                    addAll(marker.self().hints("特征"))
-                    marker.descendant()?.let { addAll(it.hints("子元素")) }
+                window.features().forEachIndexed { slot, marker ->
+                    addAll(marker.self().hints(slot, false))
+                    marker.descendant()?.let { addAll(it.hints(slot, true)) }
                 }
-                window.detail()?.let { add("辅助文本 · ${it.hint()}") }
-                window.owner()?.let { add(it) }
+                window.owner()?.let { add(WindowHint(-1, false, HintField.OWNER, it)) }
             }
         }
         val counts = hints.flatten().groupingBy { it }.eachCount()
         peers.forEachIndexed { index, window ->
             val lines = hints[index]
-            val unique = lines.firstOrNull { counts[it] == 1 }
-            result[window] = when {
-                peers.size == 1 -> lines.firstOrNull()
-                unique != null -> unique
-                else -> listOfNotNull("条件组 ${index + 1}", lines.firstOrNull()).joinToString(" · ")
-            }
+            result[window] = if (peers.size == 1) lines.firstOrNull()
+                else lines.firstOrNull { counts[it] == 1 }
+                    ?: (lines.firstOrNull() ?: WindowHint(-1, false, HintField.HOST, window.host()))
+                        .copy(group = index + 1)
         }
     }
     return result

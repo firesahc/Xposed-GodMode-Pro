@@ -1,11 +1,17 @@
 package com.firesahc.xposed.godmodepro.manager.overlay;
 
+import com.firesahc.xposed.godmodepro.manager.control.CommitFeedback;
+import com.firesahc.xposed.godmodepro.ipc.CommitReceipt.Reason;
 import org.junit.Test;
 import com.firesahc.xposed.godmodepro.manager.overlay.EditorCommands.ImageRequest.Recovery;
 
 import static org.junit.Assert.*;
 
 public class EditorCommandsTest {
+    private static final CommitFeedback saved = new CommitFeedback(false, Reason.APPLIED);
+    private static final CommitFeedback conflict = new CommitFeedback(false, Reason.CONFLICT);
+    private static final CommitFeedback undone = new CommitFeedback(true, Reason.APPLIED);
+    private static final CommitFeedback unknown = new CommitFeedback(false, Reason.UNCONFIRMED);
     @Test public void pickerCommandsCarryCoordinatesEvenWhenCancellingAnEmptySequence() {
         assertEquals("beginDescendant:701:3", EditorCommands.candidate("beginDescendant", 701, 3));
         assertEquals("clearDescendant:701:3", EditorCommands.candidate("clearDescendant", 701, 3));
@@ -134,16 +140,16 @@ public class EditorCommandsTest {
 
     @Test public void confirmationSurvivesBlockedResetButIsConsumedOncePerSession() {
         long original = commands.session();
-        commands.received(original, "saved");
+        commands.received(original, saved);
         commands.offer("back");
         assertTrue(commands.hasBarrier());
-        assertEquals("saved", commands.takeReceipt());
+        assertEquals(saved, commands.takeReceipt());
         assertNull(commands.takeReceipt());
-        commands.received(original, "undo");
-        assertEquals("undo", commands.invalidate());
+        commands.received(original, undone);
+        assertEquals(undone, commands.invalidate());
         assertNull(commands.takeReceipt());
-        commands.received(commands.session(), "new");
-        commands.received(original, "late");
-        assertEquals("new", commands.takeReceipt());
+        commands.received(commands.session(), unknown);
+        commands.received(original, conflict);
+        assertEquals(unknown, commands.takeReceipt());
     }
 }

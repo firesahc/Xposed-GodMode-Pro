@@ -6,7 +6,6 @@ import android.text.method.PasswordTransformationMethod;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
 
@@ -46,9 +45,6 @@ final class WindowTree {
                 if (!observeLists || !(v instanceof ViewGroup)) return false;
                 return v instanceof AdapterView<?> || recyclerView(v);
             }
-            private String resource;
-            private String title = "";
-            private boolean headingSeen;
 
             @Override public State state(View v) {
                 if (!v.isAttachedToWindow()) return State.DETACHED;
@@ -66,21 +62,13 @@ final class WindowTree {
             }
 
             @Override public String resource(View v) {
-                resource = resourceName(v);
-                return resource;
+                return resourceName(v);
             }
 
             @Override public String text(View v) {
                 if (!(v instanceof TextView label)) return "";
                 CharSequence value = (CharSequence) properties.original(v, Key.TEXT, label.getText());
-                String text = value == null ? "" : value.length() > 256 ? null : value.toString().trim();
-                if (v != session.root() && !(v instanceof Button) && !(boolean) properties.original(v, Key.CLICKABLE, v.isClickable())
-                        && RuleCapture.heading(resource)) {
-                    // Multiple headings or an unfilled title cannot identify this presentation.
-                    title = headingSeen || text == null || text.isEmpty() ? null : text;
-                    headingSeen = true;
-                }
-                return text;
+                return value == null ? "" : value.length() > 256 ? null : value.toString().trim();
             }
 
             @Override public String description(View v) {
@@ -88,7 +76,6 @@ final class WindowTree {
                 return value == null ? "" : value.length() > 256 ? null : value.toString().trim();
             }
 
-            @Override public String title() { return title; }
             @Override public int childCount(View v) {
                 return v instanceof ViewGroup group ? group.getChildCount() : 0;
             }

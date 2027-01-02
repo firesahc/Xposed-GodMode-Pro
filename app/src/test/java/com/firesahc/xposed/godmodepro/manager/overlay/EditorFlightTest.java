@@ -1,5 +1,7 @@
 package com.firesahc.xposed.godmodepro.manager.overlay;
 
+import com.firesahc.xposed.godmodepro.manager.control.CommitFeedback;
+import com.firesahc.xposed.godmodepro.ipc.CommitReceipt.Reason;
 import org.junit.Test;
 
 import java.util.concurrent.CountDownLatch;
@@ -9,6 +11,8 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.*;
 
 public class EditorFlightTest {
+    private static final CommitFeedback saved = new CommitFeedback(false, Reason.APPLIED);
+    private static final CommitFeedback conflict = new CommitFeedback(false, Reason.CONFLICT);
     private final EditorCommands commands = new EditorCommands();
     private final EditorAccess allowed = new EditorAccess(true, false, 7);
 
@@ -19,7 +23,7 @@ public class EditorFlightTest {
         commands.offer("select");
         assertFalse(commands.current(save, allowed));
         assertTrue(commands.busy());
-        commands.received(save.session(), "late");
+        commands.received(save.session(), conflict);
         assertNull(commands.takeReceipt());
         assertTrue(commands.retire(save));
         var select = commands.begin(commands.poll(), "other", true, 7, 25);
@@ -49,12 +53,12 @@ public class EditorFlightTest {
     @Test public void watchdogUsesDispatchTimeAndCannotEraseAConfirmedReceipt() {
         assertFalse(commands.stalled(10_000));
         var work = commands.begin("save", "target", false, 7, 0);
-        commands.received(work.session(), "confirmed");
+        commands.received(work.session(), saved);
         assertFalse(commands.stalled(6_000));
         assertTrue(commands.stalled(6_001));
-        assertEquals("confirmed", commands.invalidate());
+        assertEquals(saved, commands.invalidate());
         assertFalse(commands.current(work, allowed));
-        commands.received(work.session(), "late");
+        commands.received(work.session(), conflict);
         assertNull(commands.takeReceipt());
         assertTrue(commands.retire(work));
         assertFalse(commands.stalled(6_002));
@@ -66,18 +70,18 @@ public class EditorFlightTest {
             var waiting = new CountDownLatch(1);
             var resume = new CountDownLatch(1);
             var worker = new FutureTask<>(() -> {
-                if (confirmed) commands.received(work.session(), "saved");
+                if (confirmed) commands.received(work.session(), saved);
                 waiting.countDown(); // blocked during capture or after confirmation, before reset
                 assertTrue(resume.await(5, TimeUnit.SECONDS));
                 assertFalse(commands.current(work, allowed));
-                commands.received(work.session(), "late");
+                commands.received(work.session(), conflict);
                 return null;
             });
             new Thread(worker).start();
             try {
                 assertTrue(waiting.await(5, TimeUnit.SECONDS));
                 assertTrue(commands.stalled(6101));
-                assertEquals(confirmed ? "saved" : null, commands.invalidate());
+                assertEquals(confirmed ? saved : null, commands.invalidate());
             } finally {
                 resume.countDown();
             }
@@ -94,10 +98,10 @@ public class EditorFlightTest {
         commands.offer("next");
         commands.offer("seek:2:3");
         commands.offer("seek:2:4");
-        commands.received(save.session(), "confirmed");
+        commands.received(save.session(), saved);
         assertEquals("finish:1:2", commands.poll());
         assertEquals("next", commands.poll());
-        assertEquals("confirmed", commands.invalidate());
+        assertEquals(saved, commands.invalidate());
         assertNull(commands.poll());
         assertTrue(commands.retire(save));
         assertNull(commands.takeReceipt());

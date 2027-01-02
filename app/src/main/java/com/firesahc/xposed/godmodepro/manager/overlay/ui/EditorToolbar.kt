@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.firesahc.xposed.godmodepro.R
+import com.firesahc.xposed.godmodepro.ipc.CommitReceipt
 import com.firesahc.xposed.godmodepro.ipc.EditorCommand
 import com.firesahc.xposed.godmodepro.manager.GodModeTheme
 import com.firesahc.xposed.godmodepro.manager.overlay.EditorPages.Panel
@@ -78,6 +79,14 @@ internal class EditorToolbar(private val context: Context, private val window: E
     fun restoreScroll(y: Int) { scroll = ScrollState(y) }
     fun error() { failed = true }
     fun browse(reply: Bundle) { browsingSummary = elementSummary(context, reply) }
+
+    fun showsReceipt(reply: Bundle, panel: Panel, editing: String?, folded: Boolean, picking: Boolean): Boolean {
+        if (!EditorFeedback.hasReceipt(reply.getString(CommitReceipt.STATUS)) ||
+            reply.getString("message").isNullOrEmpty() || folded || picking || editing != null) return false
+        // render() has already handled live browsing. present() clears failed and browsingSummary.
+        return !reply.getBoolean("recovering") &&
+            EditorPages.feedbackVisible(reply.getString("page"), panel, EditorFeedback.warning(reply))
+    }
 
     fun present(id: String?, reply: Bundle?, panel: Panel, editing: String?, folded: Boolean,
                 busy: Boolean, picking: Boolean, recoverable: Boolean, options: List<String>?, hint: Int) {
@@ -185,7 +194,11 @@ internal class EditorToolbar(private val context: Context, private val window: E
             else -> 0
         }
         val application = s.id?.let { app(it) }
-        val label = if (title == 0) application?.first.orEmpty() else stringResource(title)
+        val label = when (title) {
+            0 -> application?.first.orEmpty()
+            R.string.editor_pick -> stringResource(title, (s.reply?.getInt("evidenceSlot") ?: 0) + 1)
+            else -> stringResource(title)
+        }
         val description = stringResource(R.string.condition_label, label,
             stringResource(if (choose) R.string.editor_switch_hint else R.string.editor_handle))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -287,11 +300,11 @@ internal class EditorToolbar(private val context: Context, private val window: E
             s.recovering -> context.getString(if (state.containsKey("recoveryTicket"))
                 R.string.editor_range_offer else R.string.editor_range_wait) to true
             s.recognition != Recognition.HIDDEN -> windowFeedback(context, state, s.recognition)
-            else -> EditorFeedback.summary(state).ifEmpty {
+            else -> EditorFeedback.summary(context, state).ifEmpty {
                 if (s.panel == Panel.CONDITIONS && s.invalid) context.getString(s.invalidHint) else ""
             } to EditorFeedback.warning(state)
         }
-        if (s.details && !(s.elements && warning) || s.evidence && s.main) return
+        if (!EditorPages.feedbackVisible(s.page, s.panel, warning)) return
         // A shorter browsing hint must not move the slider out from under the pointer.
         val browsing = browsingSummary != null && s.elements
         Box {
@@ -327,7 +340,7 @@ internal class EditorToolbar(private val context: Context, private val window: E
                 }
                 return@Row
             }
-            if (s.windows && s.hasWindow) WindowActions(state, enabled, window::command)
+            if (s.windows && s.hasWindow) key(s.id) { WindowActions(state, enabled, window::command) }
             if (s.evidence) {
                 ToolButton(stringResource(R.string.cancel), Modifier.weight(1f), enabled) { window.candidate("cancelEvidence") }
                 ToolButton(stringResource(R.string.confirm_evidence), Modifier.weight(1f),
@@ -352,11 +365,22 @@ internal class EditorToolbar(private val context: Context, private val window: E
 
 @Composable
 internal fun RowScope.WindowActions(state: Bundle, enabled: Boolean, command: (String) -> Unit) {
-    val ready = enabled && Recognition.EDIT.canEnter(state.getBoolean("windowReady"), state.getBoolean("evidenceInvalid"))
+    val ready = enabled && Recognition.EDIT.canEnter(state.getBoolean("windowReady"), state.invalidWindowFeature())
     val close = state.getBoolean("canClose")
-    if (close) ToolButton(stringResource(R.string.whole), Modifier.weight(1f), ready) { command("whole") }
+    val broad = state.getString("windowKind") != "ACTIVITY" && state.getInt("evidenceCount") == 0
+    var confirming by remember(state.getLong("windowId"), state.getLong("version"), broad, ready) { mutableStateOf(false) }
+    if (confirming) {
+        ToolButton(stringResource(R.string.cancel), Modifier.weight(1f), ready) { confirming = false }
+        ToolButton(stringResource(R.string.editor_confirm_broad), Modifier.weight(2f), ready, true) {
+            confirming = false
+            command("enterElements")
+        }
+        return
+    }
+    if (close) ToolButton(stringResource(R.string.whole), Modifier.weight(1f),
+        ready && state.getBoolean("canDismiss")) { command("whole") }
     ToolButton(stringResource(R.string.enter_elements), Modifier.weight(if (close) 1f else 2f), ready, true) {
-        command("enterElements")
+        if (broad) confirming = true else command("enterElements")
     }
 }
 

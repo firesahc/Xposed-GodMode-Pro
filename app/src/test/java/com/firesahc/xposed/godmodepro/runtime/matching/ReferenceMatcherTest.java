@@ -22,7 +22,7 @@ public class ReferenceMatcherTest {
     private static final String ID = "00000000-0000-4000-8000-000000000001";
     private static final String PKG = "example.app";
     private static final String HOST = PKG + "/.Main";
-    private static final WindowSelector PAGE = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+    private static final WindowSelector PAGE = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of());
     private static final Node ROOT = new Node(-1, -1, "Root", "", "广告", "", null, false);
     private static final ElementSelector AD = new ElementSelector("Label", null, exact("广告"), null, null, null);
     private static final ElementSelector FEED = new ElementSelector("RecyclerView", PKG + ":id/feed", null, null, null, null);
@@ -35,22 +35,26 @@ public class ReferenceMatcherTest {
         return new Node(parent, position, "Label", "", text, "", null, false);
     }
 
-    private static WindowSnapshot panel(Kind kind, String title, boolean complete) {
-        return new WindowSnapshot(PKG, kind, HOST, "Panel", title, "v2",
-                List.of(ROOT, label(0, 0, "检查更新"), label(0, 1, "广告")), complete);
+    private static WindowSnapshot panel(Kind kind, String label, boolean complete) {
+        return new WindowSnapshot(PKG, kind, HOST, "Panel",
+                List.of(ROOT, label(0, 0, "检查更新"), label(0, 1, "广告"), label(0, 2, label)), complete);
     }
 
     private static WindowSnapshot page(Node... nodes) {
-        return new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", List.of(nodes), true);
+        return new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", List.of(nodes), true);
     }
 
     private static ElementRule hide(ElementSelector selector) {
         return new ElementRule(ID, PKG, PAGE, null, selector, ELEMENT);
     }
 
-    @Test public void sameLayoutDoesNotOverrideDialogIdentityOrTitle() {
-        WindowRule close = new WindowRule(ID, PKG,
-                new WindowSelector(Kind.DIALOG, HOST, "Panel", exact("版本更新"), exact("v2"), null));
+    private static ElementConditions feature(String value) {
+        return new ElementConditions(new ElementSelector("Label", null, exact(value), null, null, null), null);
+    }
+
+    @Test public void sameLayoutDoesNotOverrideDialogIdentityOrSelectedContent() {
+        WindowRule close = new WindowRule(ID, PKG, new WindowSelector(Kind.DIALOG, HOST, "Panel",
+                List.of(feature("版本更新"), feature("检查更新"))));
         assertEquals(new Result(MATCHED, List.of()), evaluate(close, panel(Kind.DIALOG, "版本更新", true)));
         assertEquals(NOT_MATCHED, evaluate(close, panel(Kind.DIALOG, "删除确认", true)).window());
         assertEquals(NOT_MATCHED, evaluate(close, panel(Kind.POPUP, "版本更新", true)).window());
@@ -58,19 +62,21 @@ public class ReferenceMatcherTest {
         assertEquals(INCOMPLETE, evaluate(close, panel(Kind.DIALOG, "版本更新", false)).window());
     }
 
-    @Test public void menuEvidenceCanDifferFromHiddenTargetAndLoadingBlocksDismissalOnly() {
-        ElementSelector marker = new ElementSelector(null, null, exact("检查更新"), null, null, null);
-        WindowSelector popup = new WindowSelector(Kind.POPUP, HOST, "Panel", null, null, new ElementConditions(marker, null));
-        WindowRule close = new WindowRule(ID, PKG, popup);
-        assertEquals(MATCHED, evaluate(close, panel(Kind.POPUP, "", true)).window());
-        assertEquals(INCOMPLETE, evaluate(close, panel(Kind.POPUP, null, true)).window());
-        WindowSnapshot loading = panel(Kind.POPUP, "加载中…", true);
-        assertEquals(NOT_MATCHED, evaluate(close, loading).window());
-        ElementRule hide = new ElementRule(ID, PKG, popup, null, AD, ELEMENT);
-        assertEquals(List.of(2), evaluate(hide, loading).groups().get(0).targets());
-        WindowSnapshot other = new WindowSnapshot(PKG, Kind.POPUP, HOST, "Panel", "", "",
-                List.of(ROOT, label(0, 0, "广告")), true);
-        assertEquals(new Result(NOT_MATCHED, List.of()), evaluate(hide, other));
+    @Test public void selectedContentIsIndependentOfLanguageAndHiddenTarget() {
+        for (String value : List.of("加载中…", "Loading...", "確認", "OK", "Chargement", "123")) {
+            var window = new WindowSelector(Kind.POPUP, HOST, "Panel",
+                    List.of(feature("检查更新"), feature(value)));
+            var close = new WindowRule(ID, PKG, window);
+            var snapshot = panel(Kind.POPUP, value, true);
+            assertEquals(MATCHED, evaluate(close, snapshot).window());
+            assertEquals(NOT_MATCHED, evaluate(close, panel(Kind.POPUP, "", true)).window());
+            assertEquals(INCOMPLETE, evaluate(close, panel(Kind.POPUP, null, true)).window());
+            ElementRule hide = new ElementRule(ID, PKG, window, null, AD, ELEMENT);
+            assertEquals(List.of(2), evaluate(hide, snapshot).groups().get(0).targets());
+            var other = new WindowSnapshot(PKG, Kind.POPUP, HOST, "Panel",
+                    List.of(ROOT, label(0, 0, "广告"), label(0, 1, value)), true);
+            assertEquals(new Result(NOT_MATCHED, List.of()), evaluate(hide, other));
+        }
     }
 
     @Test public void uniquenessRequiresCompleteScopeAndDoesNotCountWindowRoot() {
@@ -78,7 +84,7 @@ public class ReferenceMatcherTest {
         assertEquals(List.of(new Group(WINDOW, 0, AMBIGUOUS, 2, List.of())),
                 evaluate(hide(AD), duplicates).groups());
         WindowSnapshot unreadable = page(ROOT, label(0, 1, "广告"), label(0, 3, null));
-        WindowSnapshot truncated = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "",
+        WindowSnapshot truncated = new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "",
                 List.of(ROOT, label(0, 1, "广告")), false);
         assertEquals(new Result(INCOMPLETE, List.of()), evaluate(hide(AD), truncated));
         assertEquals(List.of(new Group(WINDOW, 0, INCOMPLETE, 1, List.of())),

@@ -1,5 +1,6 @@
 package com.firesahc.xposed.godmodepro.backup;
 
+import com.firesahc.xposed.godmodepro.rule.Rule;
 import com.firesahc.xposed.godmodepro.backup.RuleArchive.App;
 import com.firesahc.xposed.godmodepro.backup.RuleArchive.Picture;
 import com.firesahc.xposed.godmodepro.backup.RuleArchive.Row;
@@ -25,7 +26,11 @@ public class RuleArchiveCodecTest {
 
     private static Row row(String pkg, int index, boolean enabled, Picture preview) {
         var window = new WindowSelector(Kind.DIALOG, pkg + "/.Main", null,
-                new TextCondition(Mode.EXACT, "版本更新 " + index), null, null);
+                java.util.List.of(
+                        new Rule.ElementConditions(new Rule.ElementSelector("Label", null,
+                                new Rule.TextCondition(Rule.Mode.EXACT, "版本更新 " + index), null, null, null), null),
+                        new Rule.ElementConditions(new Rule.ElementSelector("Button", null,
+                                new Rule.TextCondition(Rule.Mode.EXACT, "OK"), null, null, null), null)));
         return new Row(new WindowRule(new UUID(0, index).toString(), pkg, window), enabled, preview);
     }
 
@@ -77,15 +82,17 @@ public class RuleArchiveCodecTest {
     }
 
     @Test public void fixedV1FixturePreservesReplacementImageEvenWithoutPreviews() throws Exception {
-        // Hand-written V1 catalog and schema 7 payloads, independent of both production writers.
-        String modify = "BwMAJDAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMQALY29tLmZpeHR1cmUACEFD"
-                + "VElWSVRZABFjb20uZml4dHVyZS8uTWFpbgAAAAAAAQAJSW1hZ2VWaWV3AQATY29tLmZpeHR1cmU6"
-                + "aWQvaWNvbgAAAAAAAAdFTEVNRU5UAAAAAAABAGBpVkJPUncwS0dnb0FBQUFOU1VoRVVnQUFBQUVB"
-                + "QUFBQkNBWUFBQUFmRmNTSkFBQUFEVWxFUVZSNG5HTmdZR0JnQUFBQUJRQUJwZlpGUUFBQUFBQkpSVTVFcmtKZ2dnPT0";
-        String dismiss = "BwEAJDAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMgALY29tLmZpeHR1cmUABkRJ"
-                + "QUxPRwARY29tLmZpeHR1cmUvLk1haW4AAQAFRVhBQ1QAEFVwZGF0ZSBhdmFpbGFibGUAAA";
+        // Hand-written V1 catalog and schema 8 payloads, independent of both production writers.
+        String modify = "CAMAJDAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMQALY29tLmZpeHR1cmUACEFD"
+                + "VElWSVRZABFjb20uZml4dHVyZS8uTWFpbgAAAAEACUltYWdlVmlldwEAE2NvbS5maXh0dXJlOmlk"
+                + "L2ljb24AAAAAAAAHRUxFTUVOVAAAAAAAAQBgaVZCT1J3MEtHZ29BQUFBTlNVaEVVZ0FBQUFFQUFB"
+                + "QUJDQVlBQUFBZkZjU0pBQUFBRFVsRVFWUjRuR05nWUdCZ0FBQUFCUUFCcGZaRlFBQUFBQUJKUlU1"
+                + "RXJrSmdnZz09";
+        String dismiss = "CAEAJDAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMgALY29tLmZpeHR1cmUABkRJ"
+                + "QUxPRwARY29tLmZpeHR1cmUvLk1haW4AAgEABkJ1dHRvbgABAAVFWEFDVAACT0sAAAAAAQAFTGFi"
+                + "ZWwAAQAFRVhBQ1QAEFVwZGF0ZSBhdmFpbGFibGUAAAAA";
         String manifest = """
-                {"format":"godmode-pro-rules","version":1,"schema":7,"includesPreviews":false,
+                {"format":"godmode-pro-rules","version":1,"schema":8,"includesPreviews":false,
                  "apps":[{"packageName":"com.fixture","full":true,"ruleCount":2}]}
                 """;
         String app = """
@@ -99,11 +106,15 @@ public class RuleArchiveCodecTest {
         String pkg = "com.fixture";
         String host = "com.fixture/.Main";
         var icon = new ElementRule(new UUID(0, 1).toString(), pkg,
-                new WindowSelector(Kind.ACTIVITY, host, null, null, null, null), null,
+                new WindowSelector(Kind.ACTIVITY, host, null, java.util.List.of()), null,
                 new ElementSelector("ImageView", "com.fixture:id/icon", null, null, null, null), Target.ELEMENT)
                 .withOperation(new Modify(null, null, null, null, null, png));
         var dialog = new WindowRule(new UUID(0, 2).toString(), pkg, new WindowSelector(Kind.DIALOG, host,
-                null, new TextCondition(Mode.EXACT, "Update available"), null, null));
+                null, java.util.List.of(
+                        new Rule.ElementConditions(new Rule.ElementSelector("Label", null,
+                                new Rule.TextCondition(Rule.Mode.EXACT, "Update available"), null, null, null), null),
+                        new Rule.ElementConditions(new Rule.ElementSelector("Button", null,
+                                new Rule.TextCondition(Rule.Mode.EXACT, "OK"), null, null, null), null))));
         var expected = new RuleArchive(List.of(new App(pkg, List.of(
                 new Row(icon, true, null), new Row(dialog, false, null)))), List.of());
         assertEquals(new RuleArchive(expected.apps(), List.of(), true), imported);
@@ -111,7 +122,7 @@ public class RuleArchiveCodecTest {
         assertEquals(Set.of("manifest.json", "rules/0001.json"), exported.keySet());
         JSONObject header = new JSONObject(new String(exported.get("manifest.json"), UTF_8));
         assertEquals(2, header.getInt("version"));
-        assertEquals(7, header.getInt("schema"));
+        assertEquals(8, header.getInt("schema"));
         assertFalse(header.has("includesPreviews"));
         var descriptor = header.getJSONArray("apps").getJSONObject(0);
         assertEquals(1, descriptor.length());
@@ -142,7 +153,7 @@ public class RuleArchiveCodecTest {
 
     private static void makeV1(Map<String, byte[]> entries) {
         String manifest = """
-                {"format":"godmode-pro-rules","version":1,"schema":7,"includesPreviews":true,
+                {"format":"godmode-pro-rules","version":1,"schema":8,"includesPreviews":true,
                 "apps":[{"packageName":"com.first","full":true,"ruleCount":2},
                         {"packageName":"com.next","full":false,"ruleCount":1}]}
                 """;
@@ -189,7 +200,7 @@ public class RuleArchiveCodecTest {
     @Test public void contextCropAndTargetFallbackRemainDistinct() throws Exception {
         String pkg = "com.first";
         var element = new ElementRule(new UUID(0, 3).toString(), pkg,
-                new WindowSelector(Kind.ACTIVITY, pkg + "/.Main", null, null, null, null), null,
+                new WindowSelector(Kind.ACTIVITY, pkg + "/.Main", null, java.util.List.of()), null,
                 new ElementSelector("ImageView", pkg + ":id/icon", null, null, null, null), Target.ELEMENT);
         var file = picture().file();
         for (var region : List.of(PreviewRegion.TARGET, new PreviewRegion(PreviewRegion.Kind.CONTEXT, .2f, 0, .75f, 1))) {

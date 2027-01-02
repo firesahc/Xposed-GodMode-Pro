@@ -1,0 +1,58 @@
+package com.firesahc.xposed.godmodepro.ipc;
+
+/** Stable V12 observation notices. Never grants an action or acknowledges a write. */
+public enum EditorNotice {
+    NONE,
+    ELEMENT_LOST,
+    INVALID_COMMAND,
+    WINDOW_CHANGED,
+    BINDING_CHANGED,
+    NO_WINDOW,
+    WINDOW_LOST,
+    PREVIEW_CANCELLED,
+    RESELECT_PREVIEW,
+    OFFSCREEN,
+    CARD_CHANGED,
+    EVIDENCE_CHANGED,
+    FINISH_BROWSING,
+    SELECT_EVIDENCE,
+    SELECTION_CHANGED,
+    WINDOW_EVIDENCE_CHANGED,
+    SELECT_IDLE,
+    FINISH_EVIDENCE,
+    WINDOW_PAGE_REQUIRED,
+    WINDOW_SCOPE_CHANGED,
+    DISMISS_UNAVAILABLE,
+    BROWSE_REQUIRED,
+    RESELECT_SCOPE,
+    INVALID_OPERATION,
+    INVALID_SCOPE,
+    CARD_ANCHOR_REQUIRED,
+    SCOPE_RESET,
+    SELECT_ELEMENT,
+    RANGE_EXPIRED,
+    OPERATION_REQUIRED,
+    ADJUST_CONDITIONS,
+    PREVIEW_FAILED,
+    SEQUENCE_CHANGED,
+    NO_DESCENDANTS,
+    NO_ELEMENTS,
+    INVALID_EVIDENCE,
+    DISTINCT_FEATURES_REQUIRED,
+    DESCENDANT_CHANGED,
+    DISMISS_CONFIRM,
+    DISMISS_EVIDENCE_REQUIRED,
+    INVALID_CONDITION,
+    CONDITIONS_CHANGED,
+    UNKNOWN,
+    MODIFIED_CARDS,
+    MODIFIED_ELEMENTS,
+    HIDDEN_CARDS,
+    HIDDEN_ELEMENTS;
+
+    public static EditorNotice decode(String code) {
+        if (code == null) return NONE;
+        try { return valueOf(code); }
+        catch (IllegalArgumentException unknown) { return UNKNOWN; }
+    }
+}

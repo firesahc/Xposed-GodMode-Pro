@@ -14,9 +14,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Schema 7 uses unpadded Base64url. Enum names are wire identifiers, never ordinals. */
+/** Schema 8 uses unpadded Base64url. Enum names are wire identifiers, never ordinals. */
 public final class RuleCodec {
-    public static final int SCHEMA = 7;
+    public static final int SCHEMA = 8;
     public static final int MAX_LENGTH = 8192;
     public static final int MAX_SNAPSHOT_LENGTH = 64_000;
     private static final int WINDOW_DISMISS = 1;
@@ -97,10 +97,8 @@ public final class RuleCodec {
             out.writeUTF(window.kind().name());
             out.writeUTF(window.host());
             writeString(out, window.owner());
-            writeText(out, window.title());
-            writeText(out, window.detail());
-            out.writeBoolean(window.contains() != null);
-            if (window.contains() != null) writeConditions(out, window.contains());
+            out.writeByte(window.features().size());
+            for (ElementConditions feature : window.features()) writeConditions(out, feature);
             if (rule instanceof ElementRule element) {
                 ItemScope item = element.item();
                 out.writeBoolean(item != null);
@@ -132,7 +130,7 @@ public final class RuleCodec {
             String id = in.readUTF();
             String pkg = in.readUTF();
             WindowSelector window = new WindowSelector(Kind.valueOf(in.readUTF()), in.readUTF(),
-                    readString(in), readText(in), readText(in), in.readBoolean() ? readConditions(in) : null);
+                    readString(in), readFeatures(in));
             Rule rule;
             if (action == WINDOW_DISMISS) {
                 rule = new WindowRule(id, pkg, window);
@@ -153,6 +151,14 @@ public final class RuleCodec {
         } catch (IOException | IllegalArgumentException failure) {
             throw new Failure(Reason.MALFORMED, failure);
         }
+    }
+
+    private static List<ElementConditions> readFeatures(DataInputStream in) throws IOException {
+        int count = in.readUnsignedByte();
+        if (count > WindowSelector.MAX_FEATURES) throw new Failure(Reason.MALFORMED);
+        var features = new ArrayList<ElementConditions>(count);
+        for (int i = 0; i < count; i++) features.add(readConditions(in));
+        return features;
     }
 
     private static void writeConditions(DataOutputStream out, ElementConditions conditions) throws IOException {

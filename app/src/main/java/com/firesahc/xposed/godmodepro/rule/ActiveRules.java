@@ -18,20 +18,11 @@ public final class ActiveRules {
     }
 
     public static Rule validate(Rule rule) {
-        WindowSelector w = rule.window();
         if (rule instanceof ElementRule r) validate(r.selector());
-        else {
-            validateWindow(w);
-            if (w.contains() != null
-                    && (loading(w.contains().self()) || loading(w.contains().descendant()))) {
-                throw new IllegalArgumentException("Loading content cannot identify a window");
-            }
-        }
         return rule;
     }
 
     public static void validate(ElementTargetSelector selector) {
-        validateWindow(selector.window());
         ItemScope item = selector.item();
         if (item == null) return;
         ElementSelector list = item.container();
@@ -42,24 +33,5 @@ public final class ActiveRules {
         if (!selector.conditions().identifiesAnchor()) {
             throw new IllegalArgumentException("Missing card anchor");
         }
-    }
-
-    private static void validateWindow(WindowSelector w) {
-        if (!exact(w.title()) || w.detail() != null
-                || (w.title() != null && Rule.placeholder(w.title().value()))) {
-            throw new IllegalArgumentException("Unsupported window conditions");
-        }
-    }
-
-    private static boolean loading(ElementSelector node) {
-        return node != null && (placeholder(node.text()) || placeholder(node.description()));
-    }
-
-    private static boolean placeholder(TextCondition condition) {
-        return condition != null && Rule.placeholder(condition.value());
-    }
-
-    private static boolean exact(TextCondition condition) {
-        return condition == null || condition.mode() == Mode.EXACT;
     }
 }

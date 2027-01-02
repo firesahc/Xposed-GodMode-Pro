@@ -155,7 +155,7 @@ private fun RuleSummary(label: String, entry: Entry) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         RuleThumbnail(rule, rememberRuleThumbnail(entry))
         Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(ruleTitle(rule).ifBlank { rule.label() }, style = MaterialTheme.typography.subtitle1,
+            Text(ruleTitle(rule), style = MaterialTheme.typography.subtitle1,
                 maxLines = 3, overflow = TextOverflow.Ellipsis)
             val window = stringResource(R.string.rule_window_heading, kind(entry), rule.window().shortHost())
             Summary("$label · $window")

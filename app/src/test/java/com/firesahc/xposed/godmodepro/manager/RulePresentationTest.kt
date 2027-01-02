@@ -5,6 +5,7 @@ import com.firesahc.xposed.godmodepro.backup.RuleArchive
 import com.firesahc.xposed.godmodepro.backup.RuleImportPlanner
 import com.firesahc.xposed.godmodepro.storage.RuleManager
 import org.junit.Assert.assertEquals
+import com.firesahc.xposed.godmodepro.R
 import org.junit.Test
 import java.util.UUID
 
@@ -16,39 +17,38 @@ class RulePresentationTest {
     private fun marker(value: String, path: List<Int>? = null) = Rule.ElementConditions(anchor,
         Rule.ElementSelector("TextView", null, Rule.TextCondition(Rule.Mode.EXACT, value), null, path, null))
     private fun page(conditions: Rule.ElementConditions? = null) =
-        Rule.WindowSelector(Rule.Kind.ACTIVITY, host, null, null, null, conditions)
-    private fun dialog(mode: Rule.Mode, owner: String) = Rule.WindowSelector(Rule.Kind.DIALOG, host,
-        owner, Rule.TextCondition(mode, "更新应用"), null, null)
+        Rule.WindowSelector(Rule.Kind.ACTIVITY, host, null, listOfNotNull(conditions))
+    private fun dialog(mode: Rule.Mode, owner: String, value: String = "更新应用") = Rule.WindowSelector(
+        Rule.Kind.DIALOG, host, owner, listOf(
+            Rule.ElementConditions(Rule.ElementSelector("TextView", null, Rule.TextCondition(mode, value),
+                null, null, null), null),
+            Rule.ElementConditions(Rule.ElementSelector("Button", null, Rule.TextCondition(Rule.Mode.EXACT, "安装"),
+                null, null, null), null)))
 
     @Test fun distinguishChildrenAndPathsSharingTheSameHost() {
         val pages = listOf(page(marker("广告")), page(marker("推荐")))
         assertEquals("ui.Home", pages.first().shortHost())
-        assertEquals(listOf("子元素 · 广告", "子元素 · 推荐"), windowHints(pages).values.toList())
+        val hints = windowHints(pages).values.filterNotNull()
+        assertEquals(listOf("广告", "推荐"), hints.map { it.value })
+        assertEquals(true, hints.all { it.child && it.field == HintField.TEXT })
         val paths = listOf(page(marker("广告", listOf(0))), page(marker("广告", listOf(1))))
-        assertEquals(listOf("子元素 路径 · 0", "子元素 路径 · 1"), windowHints(paths).values.toList())
+        assertEquals(listOf("0", "1"), windowHints(paths).values.map { it?.value })
         assertEquals(null, windowHints(listOf(page()))[page()])
     }
 
-    @Test fun distinguishTitleModesAndOwners() {
+    @Test fun distinguishFeatureModesAndOwnersWithoutComparingTranslatedText() {
         val dialog = dialog(Rule.Mode.EXACT, "one.Dialog")
         val other = dialog(Rule.Mode.PREFIX, "one.Dialog")
         assertEquals(2, windowHints(listOf(dialog, other)).values.toSet().size)
+        val collision = listOf(dialog(Rule.Mode.EXACT, "one.Dialog", "包含「A」"),
+            dialog(Rule.Mode.CONTAINS, "one.Dialog", "A"))
+        assertEquals(setOf(Rule.Mode.EXACT, Rule.Mode.CONTAINS), windowHints(collision).values.map { it?.mode }.toSet())
         val owners = listOf(dialog, dialog(Rule.Mode.EXACT, "two.Dialog"))
-        assertEquals(listOf("one.Dialog", "two.Dialog"), windowHints(owners).values.toList())
+        assertEquals(listOf("one.Dialog", "two.Dialog"), windowHints(owners).values.map { it?.value })
         val close = Rule.WindowRule(id, pkg, dialog)
-        assertEquals("更新应用", ruleTitle(close))
-        assertEquals("关闭窗口", ruleActionSummary(close))
-    }
-
-    @Test fun transferCaptionOnlyOmitsRepeatedWindowTitles() {
-        val window = dialog(Rule.Mode.EXACT, "one.Dialog")
-        val close = Rule.WindowRule(id, pkg, window)
-        val heading = "对话框 · ui.Home"
-        assertEquals(heading, transferWindowCaption(close, heading, windowHints(listOf(window))[window]))
-        assertEquals("$heading · one.Dialog", transferWindowCaption(close, heading, "one.Dialog"))
-        val element = Rule.ElementRule(id, pkg, Rule.ElementTargetSelector(
-            window, null, marker("广告"), Rule.Target.ELEMENT), Rule.Remove(false))
-        assertEquals("$heading · 标题 · 更新应用", transferWindowCaption(element, heading, "标题 · 更新应用"))
+        assertEquals(setOf("安装", "更新应用"), ruleNames(close).map { it.first }.toSet())
+        assertEquals(true, windowHints(listOf(dialog)).getValue(dialog)?.repeatsName(close))
+        assertEquals(false, windowHints(owners).getValue(dialog)?.repeatsName(close))
     }
 
     @Test fun actionFollowsTargetButNameFollowsAnchor() {
@@ -56,20 +56,17 @@ class RulePresentationTest {
             page(), Rule.ItemScope(anchor, null, null), marker("广告"), target), Rule.Remove(true))
         val card = feed(Rule.Target.ITEM_ROOT)
         val element = feed(Rule.Target.ELEMENT)
-        assertEquals("FrameLayout · 含「广告」", ruleTitle(card))
-        assertEquals(ruleTitle(card), ruleTitle(element))
-        assertEquals("信息流 · 移除整个卡片 · 保留占位", ruleActionSummary(card))
-        assertEquals("信息流 · 移除对应元素 · 保留占位", ruleActionSummary(element))
-        assertEquals("信息流 · 修改整个卡片 · 宽度、透明度、清空文字",
-            ruleActionSummary(card.withOperation(Rule.Modify(0, null, 0f, null, "", null))))
+        assertEquals(listOf("FrameLayout" to "广告"), ruleNames(card))
+        assertEquals(ruleNames(card), ruleNames(element))
+        assertEquals(listOf(R.string.rule_width, R.string.op_alpha, R.string.op_clear),
+            modificationFields(Rule.Modify(0, null, 0f, null, "", null)))
     }
 
     @Test fun ordinaryElementUsesDescriptionBeforeResourceAndSkipsWindowMarker() {
         val selector = Rule.ElementSelector("Button", "$pkg:id/action", null,
             Rule.TextCondition(Rule.Mode.EXACT, "立即查看"), null, null)
         val rule = Rule.ElementRule(id, pkg, page(marker("广告")), null, selector, Rule.Target.ELEMENT)
-        assertEquals("立即查看", ruleTitle(rule))
-        assertEquals("移除元素", ruleActionSummary(rule))
+        assertEquals("立即查看", ruleNames(rule).single().first)
     }
 
     @Test fun overwriteWarnsOnArchiveKeyWhenKeepingLocalIdentity() {

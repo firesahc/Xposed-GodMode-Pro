@@ -6,6 +6,7 @@ import android.view.Display;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import com.firesahc.xposed.godmodepro.ipc.EditorCommand;
+import com.firesahc.xposed.godmodepro.ipc.EditorNotice;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticCodes.Code;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticLevel;
 import com.firesahc.xposed.godmodepro.diagnostics.api.DiagnosticRole;
@@ -37,6 +38,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     // The owning page stays fixed while the cursor browses a temporary evidence sequence.
     private enum EvidenceRole { WINDOW_ELEMENT, WINDOW_DESCENDANT, ELEMENT_DESCENDANT }
     private EvidenceRole role;
+    private int evidenceSlot;
     private record ParentChoice(ElementSequence.Entry<View> entry, long revision, ElementSelectionOptions options) {}
     private ParentChoice parentChoice;
     private long childRevision;
@@ -87,7 +89,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             break;
         }
         reset();
-        Bundle lost = stale("原控件已失效，请重新选择目标");
+        Bundle lost = stale(EditorNotice.ELEMENT_LOST);
         lost.putString("reselectTicket", pick.ticket());
         return lost;
     }
@@ -118,7 +120,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         try {
             return execute(EditorCommand.parse(action), captureImage);
         } catch (IllegalArgumentException invalid) {
-            return state("指令格式错误");
+            return state(EditorNotice.INVALID_COMMAND);
         }
     }
 
@@ -128,7 +130,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         } catch (RuntimeException error) {
             report(Edit.COMMAND_FAILED);
             reset();
-            return state("窗口已改变，请重新选择");
+            return state(EditorNotice.WINDOW_CHANGED);
         }
     }
 
@@ -140,15 +142,15 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             edit.cancelPreview();
             if (cancelling) report(Edit.PREVIEW_CANCELLED);
         }
-        if (edit.stale()) return stale("列表项或窗口证据已改变，请重新选择");
-        if (action.equals("seek")) return edit.recovering() ? state("") : seek(command, false);
+        if (edit.stale()) return stale(EditorNotice.BINDING_CHANGED);
+        if (action.equals("seek")) return edit.recovering() ? state(EditorNotice.NONE) : seek(command, false);
         List<WindowSession> windows = runtime.windows();
         windows.removeIf(w -> w.root().getDisplay() == null || w.root().getDisplay().getDisplayId() != Display.DEFAULT_DISPLAY
                 || !w.root().isShown() || w.root().getWindowVisibility() != View.VISIBLE
                 || w.kind() == WindowSession.Kind.UNKNOWN);
         if (windows.isEmpty()) {
             reset();
-            return state("暂无可编辑窗口");
+            return state(EditorNotice.NO_WINDOW);
         }
         int index = windows.indexOf(session);
         boolean switchWindow = "windowPrev".equals(action) || "windowNext".equals(action);
@@ -159,10 +161,10 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             attach(windows.get(index));
             windowIndex = index;
             windowCount = windows.size();
-            if (switchWindow) return state("");
+            if (switchWindow) return state(EditorNotice.NONE);
             if (lost || !("status".equals(action) || "reset".equals(action)))
-                return state("原窗口已失效，请重新选择");
-            return state("");
+                return state(EditorNotice.WINDOW_LOST);
+            return state(EditorNotice.NONE);
         }
         windowIndex = index;
         windowCount = windows.size();
@@ -176,79 +178,83 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 return move(Math.min(Math.max(0, old), sequence.size() - 1));
             }
             page = Page.WINDOWS;
-            return state("");
+            return state(EditorNotice.NONE);
         }
-        if ("cancelPreview".equals(action)) return cancelling ? state("已取消预览", "INFO") : state("");
+        if ("cancelPreview".equals(action)) return cancelling ? state(EditorNotice.PREVIEW_CANCELLED) : state(EditorNotice.NONE);
         if ("back".equals(action)) {
-            return windowPage("");
+            return windowPage(EditorNotice.NONE);
         }
         if ("status".equals(action)) {
-            if (browsing) return state("");
-            if (edit.located() && !edit.valid()) return stale("内容或作用范围已变化，请重新选择并预览");
+            if (browsing) return state(EditorNotice.NONE);
+            if (edit.located() && !edit.valid()) return stale(EditorNotice.RESELECT_PREVIEW);
             if (navigating() && !edit.previewing() && !edit.recovering()) {
                 View cursor = current();
                 refreshSequence();
                 position = sequence.position(cursor);
                 if (cursor == null && sequence.size() > 0) return move(0);
-                if (cursor != null && position < 0) return stale("控件已离开可见区域，请重新选择");
+                if (cursor != null && position < 0) return stale(EditorNotice.OFFSCREEN);
                 // A refreshed sequence can retain its coordinates while list eligibility changes.
                 if (!choosingEvidence() && cursor != null && cursor == edit.selected() && edit.selection() != null
                         && sequence.at(position).feedAvailable() != edit.selection().feedAvailable()) {
-                    if (edit.options().item()) return stale("卡片已变化，请重新选择");
+                    if (edit.options().item()) return stale(EditorNotice.CARD_CHANGED);
                     return update(cursor, edit.options());
                 }
             }
             if (page == Page.WHOLE && edit.draft() == null) return prepareClose();
-            return state("");
+            return state(EditorNotice.NONE);
         }
         // Keep the original coordinates until the session completes or abandons rollback.
-        if (edit.recovering() && !command.rangePreview()) return state("");
+        if (edit.recovering() && !command.rangePreview()) return state(EditorNotice.NONE);
         if (action.equals("finish")) return seek(command, true);
         if (action.equals("cancelEvidence"))
-            return coordinates(command) ? closeEvidence(false) : state("识别特征已变化，请重新确认");
-        if (browsing) return state("请先结束快速浏览");
+            return coordinates(command) ? closeEvidence(false) : state(EditorNotice.EVIDENCE_CHANGED);
+        if (browsing) return state(EditorNotice.FINISH_BROWSING);
         if (action.equals("confirmEvidence")) {
             if (!choosingEvidence() || !coordinates(command))
-                return state("识别特征已变化，请重新确认");
+                return state(EditorNotice.EVIDENCE_CHANGED);
             return closeEvidence(true);
         }
         if (action.equals("evidenceCondition")) {
             if (!choosingEvidence() || sequence == null || evidenceOptions == null)
-                return state("请先选择识别特征");
-            if (!coordinates(command)) return state("识别特征已变化，请重新确认");
+                return state(EditorNotice.SELECT_EVIDENCE);
+            if (!coordinates(command)) return state(EditorNotice.EVIDENCE_CHANGED);
             return configure(command.value());
         }
         if (action.equals("beginDescendant") || action.equals("clearDescendant")) {
             boolean clear = action.equals("clearDescendant");
             if (!coordinates(command) || current() == null
-                    || choosingDescendant() || edit.previewing()) return state("选区已变化，请重新选择");
+                    || choosingDescendant() || edit.previewing()) return state(EditorNotice.SELECTION_CHANGED);
             if (role == EvidenceRole.WINDOW_ELEMENT) {
-                if (sequence.bindingRevision() != session.bindingRevision()) return stale("窗口特征已变化，请重新选择");
+                if (sequence.bindingRevision() != session.bindingRevision()) return stale(EditorNotice.WINDOW_EVIDENCE_CHANGED);
                 if (clear) {
                     pendingChild = null;
                     pendingCondition = null;
-                    return state("");
+                    return state(EditorNotice.NONE);
                 }
                 parentChoice = new ParentChoice(sequence.at(position), sequence.bindingRevision(), evidenceOptions);
                 return beginEvidence(EvidenceRole.WINDOW_DESCENDANT, pendingChild);
             }
             if (page != Page.ELEMENTS || edit.selection() == null || current() != edit.selected())
-                return state("请先选择元素并取消预览");
-            if (clear) return edit.clearDescendant() ? state("") : stale("原控件已失效，请重新选择");
+                return state(EditorNotice.SELECT_IDLE);
+            if (clear) return edit.clearDescendant() ? state(EditorNotice.NONE) : stale(EditorNotice.ELEMENT_LOST);
             return beginEvidence(EvidenceRole.ELEMENT_DESCENDANT, edit.descendant());
         }
-        if (choosingEvidence() && !"prev".equals(action) && !"next".equals(action)) return state("请先结束证据选择");
+        if (choosingEvidence() && !"prev".equals(action) && !"next".equals(action)) return state(EditorNotice.FINISH_EVIDENCE);
         if (page != Page.WINDOWS && ("beginEvidence".equals(action) || "clearEvidence".equals(action)
-                || "whole".equals(action) || "enterElements".equals(action))) return state("请先返回窗口页");
-        if ("beginEvidence".equals(action)) return beginEvidence(EvidenceRole.WINDOW_ELEMENT, edit.evidence());
+                || "whole".equals(action) || "enterElements".equals(action))) return state(EditorNotice.WINDOW_PAGE_REQUIRED);
+        if ("beginEvidence".equals(action)) {
+            if (command.position() > edit.markers().size()) return state(EditorNotice.WINDOW_SCOPE_CHANGED);
+            evidenceSlot = command.position();
+            return beginEvidence(EvidenceRole.WINDOW_ELEMENT, edit.evidence(evidenceSlot));
+        }
         if ("clearEvidence".equals(action)) {
-            edit.releaseEvidence();
-            return state("");
+            if (!edit.releaseEvidence(command.position())) return state(EditorNotice.WINDOW_SCOPE_CHANGED);
+            return state(EditorNotice.NONE);
         }
         if (("whole".equals(action) || "enterElements".equals(action)) && edit.windowInfo().selector() == null)
-            return state("窗口条件已变化，请重新确认");
+            return state(EditorNotice.WINDOW_SCOPE_CHANGED);
         if ("whole".equals(action)) {
-            if (!session.canClose()) return state("仅支持关闭独立弹窗");
+            if (!session.canClose()) return state(EditorNotice.DISMISS_UNAVAILABLE);
             edit.clearSelection();
             resetSequence();
             page = Page.WHOLE;
@@ -261,77 +267,78 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             return move(0);
         }
         if ("prev".equals(action) || "next".equals(action)) {
-            if (!navigating()) return state("请先进入控件浏览");
+            if (!navigating()) return state(EditorNotice.BROWSE_REQUIRED);
             edit.cancelPreview();
             View cursor = current();
             refreshSequence();
             int old = sequence.position(cursor);
-            if (cursor != null && old < 0) return stale("控件已离开可见区域，请重新选择");
+            if (cursor != null && old < 0) return stale(EditorNotice.OFFSCREEN);
             int next = sequence.step(old, "next".equals(action) ? 1 : -1);
             if (choosingEvidence() && next == old && old >= 0) {
                 position = old;
-                return state("");
+                return state(EditorNotice.NONE);
             }
             return move(next);
         }
-        if (page != Page.ELEMENTS) return state("请先进入控件浏览");
+        if (page != Page.ELEMENTS) return state(EditorNotice.BROWSE_REQUIRED);
         if (command.selectionId() != null && (page != Page.ELEMENTS || edit.selection() == null
                 || !command.matches(edit.selectionId(), edit.options().mode().name())))
-            return state("选区或范围已变化，请重新选择控件");
+            return state(EditorNotice.SELECTION_CHANGED);
         if (action.equals("op:set")) {
-            if (edit.selection() == null || edit.previewing()) return state("请先选择控件并取消预览");
+            if (edit.selection() == null || edit.previewing()) return state(EditorNotice.SELECT_IDLE);
             try {
-                if (edit.located() && !edit.valid()) return stale("内容或作用范围已变化，请重新选择");
+                if (edit.located() && !edit.valid()) return stale(EditorNotice.RESELECT_SCOPE);
                 String value = command.value();
                 edit.configure("op:clear".equals(value) ? null : OperationCommand.decode(value));
-                Bundle accepted = state("");
+                Bundle accepted = state(EditorNotice.NONE);
                 if (command.matches(accepted.getString("selectionId"), accepted.getString("selectionMode")))
                     accepted.putBoolean("opAccepted", true);
                 return accepted;
             } catch (IllegalArgumentException invalid) {
-                return state("操作参数无效或超出规则限制");
+                return state(EditorNotice.INVALID_OPERATION);
             }
         }
         if (action.equals("scope:set")) {
             if (edit.selection() == null || edit.previewing())
-                return state("选区已变化，请重新选择控件");
+                return state(EditorNotice.SELECTION_CHANGED);
             ElementSelectionOptions.Mode mode;
             try {
                 mode = ElementSelectionOptions.Mode.valueOf(command.value());
             } catch (IllegalArgumentException invalid) {
-                return state("未知匹配范围");
+                return state(EditorNotice.INVALID_SCOPE);
             }
-            if (mode == edit.options().mode()) return state("");
+            if (mode == edit.options().mode()) return state(EditorNotice.NONE);
             if (mode != ElementSelectionOptions.Mode.UNIQUE && !edit.selection().feedAvailable())
-                return state("请先选择可识别的卡片内元素");
+                return state(EditorNotice.CARD_ANCHOR_REQUIRED);
             boolean reset = edit.operation() != null;
-            if (!edit.changeMode(mode)) return stale("卡片或窗口已变化，请重新选择");
-            return state(reset ? "作用范围已更改，请重新选择移除或修改" : "");
+            if (!edit.changeMode(mode)) return stale(EditorNotice.BINDING_CHANGED);
+            return state(reset ? EditorNotice.SCOPE_RESET : EditorNotice.NONE);
         }
         if (action.equals("condition")) {
-            if (edit.selection() == null || edit.previewing()) return state("请先选择可编辑的控件");
+            if (edit.selection() == null || edit.previewing()) return state(EditorNotice.SELECT_ELEMENT);
             return configure(command.value());
         }
         if ("preview".equals(action) || command.rangePreview()) {
             if (command.rangePreview() && !command.value().equals(edit.recoveryTicket()))
-                return state("范围预览已失效，请重新确认");
+                return state(EditorNotice.RANGE_EXPIRED);
             if (edit.previewing()) {
                 edit.cancelPreview();
                 report(Edit.PREVIEW_CANCELLED);
-                return state("已取消预览", "INFO");
+                return state(EditorNotice.PREVIEW_CANCELLED);
             }
-            if (edit.operation() == null) return state("请先选择移除或修改");
-            if (!edit.located()) return state("请先调整匹配条件");
-            if (!edit.valid()) return stale("范围已变化，请重新选择并预览");
+            if (edit.operation() == null) return state(EditorNotice.OPERATION_REQUIRED);
+            if (!edit.located()) return state(EditorNotice.ADJUST_CONDITIONS);
+            if (!edit.valid()) return stale(EditorNotice.RESELECT_PREVIEW);
             CapturedPreview image = captureImage
                     ? PreviewCapture.draw(session.root(), edit.target(), false, outline) : null;
             boolean applied = command.rangePreview() ? edit.previewRange(command.value(), image) : edit.preview(image);
             report(applied ? Edit.PREVIEW_APPLIED : Edit.PREVIEW_FAILED);
-            return state(applied ? (edit.operation() instanceof Rule.Modify ? "预览中 · 已修改 " : "预览中 · 已隐藏 ")
-                    + edit.selection().targetCount()
-                    + (edit.options().itemRoot() ? " 张卡片" : " 个控件") : "预览失败，请检查目标是否支持该操作", applied ? "PREVIEW" : "WARNING");
+            if (!applied) return state(EditorNotice.PREVIEW_FAILED);
+            return state(edit.operation() instanceof Rule.Modify
+                    ? (edit.options().itemRoot() ? EditorNotice.MODIFIED_CARDS : EditorNotice.MODIFIED_ELEMENTS)
+                    : (edit.options().itemRoot() ? EditorNotice.HIDDEN_CARDS : EditorNotice.HIDDEN_ELEMENTS));
         }
-        return state("未知指令");
+        return state(EditorNotice.INVALID_COMMAND);
     }
 
     private boolean navigating() { return choosingEvidence() || page == Page.ELEMENTS; }
@@ -363,14 +370,14 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         resetCoordinates();
     }
 
-    private Bundle stale(String message) {
+    private Bundle stale(EditorNotice message) {
         report(Edit.STALE_SELECTION);
         if (session == null || !session.root().isAttachedToWindow()) reset();
         else return windowPage(message);
         return state(message);
     }
 
-    private Bundle windowPage(String message) {
+    private Bundle windowPage(EditorNotice message) {
         edit.returnToWindow();
         resetSequence();
         page = Page.WINDOWS;
@@ -378,20 +385,20 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
     }
 
     private Bundle seek(EditorCommand command, boolean finish) {
-        if (!navigating() || sequence == null || session == null || edit.previewing()) return state("请重新浏览");
+        if (!navigating() || sequence == null || session == null || edit.previewing()) return state(EditorNotice.BROWSE_REQUIRED);
         long version = command.version();
         int target = command.position();
-        if (version != sequence.version()) return state("控件序列已变化，请重新浏览");
+        if (version != sequence.version()) return state(EditorNotice.SEQUENCE_CHANGED);
         if (finish) refreshSequence();
         var entry = sequence.at(target);
         if (version != sequence.version() || sequence.bindingRevision() != session.bindingRevision()
                 || entry == null || !entry.view().isShown() || entry.view().getRootView() != session.root()
                 || entry.view().getParent() != entry.parent() || !entry.view().getGlobalVisibleRect(rect))
-            return stale("控件序列已变化，请重新浏览");
+            return stale(EditorNotice.SEQUENCE_CHANGED);
         browsing = !finish;
         if (finish) return move(target);
         position = target;
-        return state("");
+        return state(EditorNotice.NONE);
     }
 
     private Bundle move(int target) {
@@ -400,18 +407,18 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             position = -1;
             if (!choosingEvidence()) edit.clearSelection();
             evidenceOptions = null;
-            return state(choosingDescendant() ? "当前元素没有可用的子元素" : "没有可选控件");
+            return state(choosingDescendant() ? EditorNotice.NO_DESCENDANTS : EditorNotice.NO_ELEMENTS);
         }
         if (choosingEvidence()) {
             if (role == EvidenceRole.WINDOW_ELEMENT) {
                 childRevision = sequence.bindingRevision();
-                pendingChild = current() == edit.evidence() ? edit.windowChild() : null;
-                pendingCondition = pendingChild == null ? null : edit.marker().descendant();
+                pendingChild = current() == edit.evidence(evidenceSlot) ? edit.windowChild(evidenceSlot) : null;
+                pendingCondition = pendingChild == null ? null : edit.marker(evidenceSlot).descendant();
             }
             evidenceOptions = role == EvidenceRole.WINDOW_DESCENDANT
                     ? EditSession.evidenceOptions(sequence.at(position), true, pendingChild, pendingCondition)
-                    : edit.evidenceOptions(choosingDescendant(), sequence.at(position));
-            return state("");
+                    : edit.evidenceOptions(evidenceSlot, choosingDescendant(), sequence.at(position));
+            return state(EditorNotice.NONE);
         }
         View view = current();
         return update(view, view == edit.selected() ? edit.options() : null);
@@ -451,42 +458,42 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         position = sequence.position(parent.entry().view());
         if (!sequence.complete() || sequence.bindingRevision() != parent.revision() || position < 0
                 || sequence.at(position).parent() != parent.entry().parent()
-                || !parent.entry().equals(sequence.at(position))) return stale("原窗口特征已变化，请重新选择");
+                || !parent.entry().equals(sequence.at(position))) return stale(EditorNotice.WINDOW_EVIDENCE_CHANGED);
         evidenceOptions = parent.options();
-        return state("");
+        return state(EditorNotice.NONE);
     }
 
     private Bundle closeEvidence(boolean confirm) {
-        if (role == null || confirm && browsing) return state("请先选择证据控件");
+        if (role == null || confirm && browsing) return state(EditorNotice.SELECT_EVIDENCE);
         if (confirm) {
             var candidate = sequence.at(position);
             var condition = candidateCondition();
             long version = sequence.version();
             refreshSequence();
             if (version != sequence.version() || candidate == null || current() != candidate.view())
-                return stale("识别特征已变化，请重新选择");
-            if (condition == null || !condition.equals(candidateCondition())) return state("识别特征已变化或条件不足，请重新确认");
+                return stale(EditorNotice.EVIDENCE_CHANGED);
+            if (condition == null || !condition.equals(candidateCondition())) return state(EditorNotice.INVALID_EVIDENCE);
             if (role == EvidenceRole.WINDOW_DESCENDANT) {
                 childRevision = sequence.bindingRevision();
                 pendingChild = current();
                 pendingCondition = condition;
             } else if (role == EvidenceRole.WINDOW_ELEMENT) {
-                if (!edit.confirmWindowEvidence(current(), condition, pendingChild, pendingCondition))
-                    return state("窗口特征已变化，请重新选择内部特征");
-            } else if (!edit.confirmDescendant(current(), condition)) return state("子元素已变化，请重新选择");
+                if (!edit.confirmWindowEvidence(evidenceSlot, current(), condition, pendingChild, pendingCondition))
+                    return state(EditorNotice.DISTINCT_FEATURES_REQUIRED);
+            } else if (!edit.confirmDescendant(current(), condition)) return state(EditorNotice.DESCENDANT_CHANGED);
         }
         if (role == EvidenceRole.WINDOW_DESCENDANT) return resumeWindowCandidate();
-        if (role == EvidenceRole.WINDOW_ELEMENT) return windowPage("");
+        if (role == EvidenceRole.WINDOW_ELEMENT) return windowPage(EditorNotice.NONE);
         resetSequence();
         refreshSequence();
         position = sequence.position(edit.selected());
-        if (position < 0) return stale("原控件已离开可见区域，请重新选择");
-        return state("");
+        if (position < 0) return stale(EditorNotice.OFFSCREEN);
+        return state(EditorNotice.NONE);
     }
 
     private Bundle prepareClose() {
-        return edit.captureWindow() ? state("确认后将关闭匹配的弹窗", "INFO")
-                : state("缺少可靠标题，请返回窗口页添加识别特征");
+        return edit.captureWindow() ? state(EditorNotice.DISMISS_CONFIRM)
+                : state(EditorNotice.DISMISS_EVIDENCE_REQUIRED);
     }
 
     private void attach(WindowSession next) {
@@ -508,22 +515,22 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 default -> applyOptions(options.condition("text".equals(change.field()), change.text()));
             };
         } catch (IllegalArgumentException invalid) {
-            return state("条件格式错误");
+            return state(EditorNotice.INVALID_CONDITION);
         }
     }
 
     private Bundle applyOptions(ElementSelectionOptions options) {
         if (!choosingEvidence()) return update(edit.selected(), options);
         evidenceOptions = options;
-        return state("");
+        return state(EditorNotice.NONE);
     }
 
     private Bundle update(View view, ElementSelectionOptions requested) {
         if (!edit.select(view, requested)) {
             edit.clearSelection();
-            return state("无法确认窗口或控件条件，请重新选择");
+            return state(EditorNotice.CONDITIONS_CHANGED);
         }
-        return state("");
+        return state(EditorNotice.NONE);
     }
 
     public boolean needsOperation() {
@@ -552,11 +559,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
         return result;
     }
 
-    private Bundle state(String message) {
-        return state(message, "WARNING");
-    }
-
-    private Bundle state(String message, String kind) {
+    private Bundle state(EditorNotice message) {
         if (edit.evidenceInvalid() && page != Page.WINDOWS) return windowPage(message);
         WindowSession owner = session;
         var options = edit.options();
@@ -568,7 +571,7 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
                 sequence == null ? 0 : sequence.version(), position, sequence == null ? 0 : sequence.size(),
                 browsing, role == null ? null : role.name(), choosingDescendant());
         EditorPageReply.window(out, windowIndex, session == null ? 0L : session.id(), windowCount,
-                session != null && session.canClose(), session == null ? "" : session.kind().name(), edit.marker(),
+                session != null && session.canClose(), session == null ? "" : session.kind().name(),
                 session != null && !browsing ? session.host() : null);
         var entry = sequence == null ? null : sequence.at(position);
         boolean candidate = choosingEvidence() && !browsing && entry != null && evidenceOptions != null;
@@ -584,7 +587,9 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             if (whole && edit.evidenceInvalid()) return windowPage(message);
         }
         EditorPageReply.scope(out, info, rule == null ? null : rule.window(),
-                edit.evidence() == null ? null : edit.marker(), edit.evidenceInvalid());
+                edit.markers(), edit.evidenceInvalid(0), edit.evidenceInvalid(1));
+        out.putInt("evidenceSlot", evidenceSlot);
+        out.putBoolean("canDismiss", info != null && edit.permitsDismissal(info.selector()));
         ElementInfo observed = ElementInfo.from(entry == null ? null : entry.node());
         EditorPageReply.element(out, observed, whole, rule, candidate ? evidenceOptions : null, condition);
         if (editing && selection != null) {
@@ -595,11 +600,10 @@ public final class TargetEditor implements View.OnAttachStateChangeListener,
             // Host getters can synchronously detach the selection or rebind its row.
             // An unrelated row's rebind does not invalidate these editing objects.
             if (session != owner || edit.stale() || selection != edit.selection() || options != edit.options())
-                return stale("控件已变化，请重新选择");
+                return stale(EditorNotice.ELEMENT_LOST);
             EditorPageReply.selection(out, observed, selection, options, located, edit.selectionId(), edit.operation());
         }
         boolean complete = sequence == null || sequence.complete();
-        if (!complete || !message.isEmpty()) out.putString("messageKind", complete ? kind : "WARNING");
         EditorPageReply.actions(out, message, complete, whole, editing,
                 selection, edit.previewing(), edit.needsPreview(), edit.draft());
         if (editing && selection != null)

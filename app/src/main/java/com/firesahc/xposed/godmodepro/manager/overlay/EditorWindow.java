@@ -104,6 +104,7 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         boolean evidence = "evidence".equals(current);
         return new EditorCommands.Input(events.session(), id, state.getLong("windowId"), current,
                 state.getString("selectionId"), state.getString("selectionMode"), state.getString("evidenceRole"),
+                evidence ? state.getInt("evidenceSlot") : -1,
                 evidence ? state.getLong("version") : 0, evidence ? state.getInt("position", -1) : -1);
     }
 
@@ -435,7 +436,8 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         disconnected(ids.isEmpty() ? R.string.empty_targets : R.string.selection_hint, true);
     }
 
-    void render(String id, Bundle state) {
+    /** True only if this reply can deliver its receipt in the visible feedback area. */
+    boolean render(String id, Bundle state) {
         String next = state.getString("page", "");
         boolean windows = "windows".equals(next);
         boolean elements = "elements".equals(next);
@@ -443,13 +445,13 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         boolean whole = "whole".equals(next);
         if (!windows && !elements && !evidence && !whole) {
             events.finish(R.string.safety_stop);
-            return;
+            return false;
         }
         if (navigator.tracking() && next.equals(page) && id.equals(target)
                 && latest != null && latest.getLong("version") == state.getLong("version")) {
             // Keep the controls stationary and preserve the touch stream during live browsing.
             ui.browse(state);
-            return;
+            return false;
         }
         busy = false;
         returningFocus = false;
@@ -459,10 +461,12 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         boolean changed = !next.equals(page) || reconnected || !TextUtils.equals(previousRole, nextRole);
         if (!changed && evidence && latest != null && pages.panel() == Panel.CONDITIONS) {
             changed = latest.getLong("version") != state.getLong("version")
+                    || latest.getInt("evidenceSlot") != state.getInt("evidenceSlot")
                     || latest.getInt("position") != state.getInt("position");
         }
         if (!changed && (windows || whole) && latest != null) {
-            boolean lostMarker = state.getBoolean("evidenceInvalid") && !latest.getBoolean("evidenceInvalid");
+            boolean lostMarker = state.getBoolean("evidenceInvalid") && !latest.getBoolean("evidenceInvalid")
+                    || state.getBoolean("evidence2Invalid") && !latest.getBoolean("evidence2Invalid");
             changed = latest.getLong("windowId") != state.getLong("windowId")
                     || pages.panel() == Panel.WINDOW_DETAILS && (state.getInt("windowCount") == 0 || lostMarker);
         }
@@ -482,13 +486,15 @@ final class EditorWindow implements DisplayManager.DisplayListener,
         }
         page = next;
         target = id;
-        latest = state;
         if (!(elements || evidence) || !state.getBoolean("editable")) {
             closeInput();
             if ((elements || evidence) && pages.panel() != Panel.DETAILS) pages.open(Panel.MAIN);
         }
+        boolean delivered = !closed && ui.showsReceipt(state, pages.panel(), editing, folded, picking);
+        latest = delivered ? state : EditorFeedback.withoutReceipt(state);
         drawPage();
         if (changed) ui.restoreScroll(scroll);
+        return delivered;
     }
 
     private void drawPage() {

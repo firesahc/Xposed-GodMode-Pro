@@ -437,7 +437,11 @@ public final class RuleTransferSmoke {
 
     private static Rule rule(String app, String id, String title) {
         return new Rule.WindowRule(id, app, new Rule.WindowSelector(Rule.Kind.DIALOG, app + "/.Main", null,
-                new Rule.TextCondition(Rule.Mode.EXACT, title), null, null));
+                List.of(
+                        new Rule.ElementConditions(new Rule.ElementSelector("Label", null,
+                                new Rule.TextCondition(Rule.Mode.EXACT, title), null, null, null), null),
+                        new Rule.ElementConditions(new Rule.ElementSelector("Button", null,
+                                new Rule.TextCondition(Rule.Mode.EXACT, "OK"), null, null, null), null))));
     }
 
     private static String id() { return UUID.randomUUID().toString(); }

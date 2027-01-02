@@ -31,11 +31,11 @@ public class ItemExecutionTest {
     }
 
     private static WindowSnapshot page(Node... nodes) {
-        return new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", "", "", List.of(nodes), true);
+        return new WindowSnapshot(PKG, Kind.ACTIVITY, HOST, "", List.of(nodes), true);
     }
 
     private static ElementRule rule(Target target) {
-        WindowSelector window = new WindowSelector(Kind.ACTIVITY, HOST, null, null, null, null);
+        WindowSelector window = new WindowSelector(Kind.ACTIVITY, HOST, null, List.of());
         ElementSelector list = new ElementSelector("List", RESOURCE, null, null, null, null);
         ElementSelector marker = new ElementSelector("Label", null, new TextCondition(Mode.EXACT, "Ad"),
                 null, null, null);

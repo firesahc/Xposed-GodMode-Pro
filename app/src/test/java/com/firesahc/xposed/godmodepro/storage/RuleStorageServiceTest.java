@@ -29,7 +29,11 @@ public class RuleStorageServiceTest {
 
     private static WindowRule dialog(String title) {
         return new WindowRule(uuid(), APP, new WindowSelector(Kind.DIALOG, APP + "/Main",
-                "Dialog", new TextCondition(Mode.EXACT, title), null, null));
+                "Dialog", List.of(
+                        new Rule.ElementConditions(new Rule.ElementSelector("Label", null,
+                                new Rule.TextCondition(Rule.Mode.EXACT, title), null, null, null), null),
+                        new Rule.ElementConditions(new Rule.ElementSelector("Button", null,
+                                new Rule.TextCondition(Rule.Mode.EXACT, "OK"), null, null, null), null))));
     }
 
     private static Request add(Rule rule) {

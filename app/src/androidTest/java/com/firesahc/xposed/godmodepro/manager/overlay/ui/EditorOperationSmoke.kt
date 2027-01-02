@@ -61,8 +61,8 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
         fun has(text: String) = nodes.any { it.has(text) }
         fun has(id: Int) = has(activity.getString(id))
         fun contains(fragment: String) = children.any { n -> n.getOrNull(Props.Text)?.any { fragment in it.text } == true }
-        fun node(id: Int): SemanticsConfiguration {
-            val label = activity.getString(id)
+        fun node(id: Int, vararg args: Any): SemanticsConfiguration {
+            val label = activity.getString(id, *args)
             return checkNotNull(nodes.firstOrNull { it.has(label) }) { "Missing $label" }
         }
         fun tag(tag: String) = children.firstOrNull { it.getOrNull(Props.TestTag) == tag }
@@ -161,7 +161,7 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
             check(selected(R.string.feed_element) && !enabled(R.string.feed_element) && !enabled(R.string.match_unique))
             check(!has(R.string.range_all_cards))
         }
-        check(EditorFeedback.summary(state) == "预览中 · 已隐藏 2 个元素 · 跳过 1 张歧义卡片")
+        check(EditorFeedback.summary(activity, state) == "预览中 · 已隐藏 2 个元素 · 跳过 1 张歧义卡片")
     }
 
     private fun verifyWindowPages() {
@@ -183,8 +183,12 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
             putInt("windowCount", 2)
             putBoolean("canClose", true)
             putBoolean("windowReady", true)
-            putString("matchedTitle", "更新应用")
-            putString("titleState", "EXACT")
+            putInt("evidenceCount", 2)
+            putBoolean("canDismiss", true)
+            putBoolean("evidence2", true)
+            putString("evidence2Class", "android.widget.TextView")
+            putString("evidence2Text", "更新应用")
+            putString("evidence2TextMode", "EXACT")
             putBoolean("evidence", true)
             putString("evidenceClass", "android.widget.TextView")
             putString("evidenceResource", "example.app:id/tab")
@@ -196,6 +200,9 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
             putString("messageKind", "INFO")
             putString("message", "规则已保存")
         }
+        val fallback = EditorFeedback.withoutReceipt(Bundle(state).apply { putString("receiptNotice", "窗口变化") })
+        check(!fallback.containsKey(CommitReceipt.STATUS) && fallback.getString("message") == "窗口变化")
+        check(state.containsKey(CommitReceipt.STATUS))
         val commands = mutableListOf<String>()
         fun render(mode: Recognition, checkNodes: Nodes.() -> Unit) = inspect({
             WindowRecognition(state, mode, true, {}, { commands.add(it) })
@@ -203,14 +210,16 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
         }, checkNodes)
         render(Recognition.EDIT) {
             check(!enabled(R.string.previous_window) && enabled(R.string.next_window))
-            check(has("PopupWindow") && has("更新应用") && has("TextView · tab\n推荐"))
-            check(!has(R.string.editor_window_conditions) && has(R.string.unset_evidence))
+            check(has("PopupWindow") && contains("更新应用") && has("TextView · tab\n推荐"))
+            check(!has(R.string.editor_window_conditions) && has(activity.getString(R.string.editor_clear_slot, 2)))
             check(enabled(R.string.whole) && enabled(R.string.enter_elements))
+            click(node(R.string.rule_feature_slot, 2))
+            click(node(R.string.editor_clear_slot, 2))
             click(node(R.string.next_window))
             click(node(R.string.whole))
             click(node(R.string.enter_elements))
         }
-        check(commands == listOf("windowNext", "whole", "enterElements"))
+        check(commands == listOf("beginEvidence:1", "clearEvidence:1", "windowNext", "whole", "enterElements"))
         check(windowFeedback(activity, state, Recognition.EDIT).first == "规则已保存")
         render(Recognition.DETAILS) {
             check(!has("PopupWindow") && !has(R.string.previous_window))
@@ -234,6 +243,23 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
             check(!has(R.string.change_evidence) && !has(R.string.unset_evidence))
             check(has(R.string.editor_window_conditions) && !has("[0, 2]") && !has("[1]") && contains("限时活动"))
         }
+        state.putBoolean("evidence2Invalid", true)
+        render(Recognition.EDIT) {
+            check(!enabled(R.string.whole) && !enabled(R.string.enter_elements))
+        }
+        state.remove("evidence2Invalid")
+        state.putInt("evidenceCount", 0)
+        state.putBoolean("canDismiss", false)
+        state.remove("evidence")
+        state.remove("evidence2")
+        commands.clear()
+        render(Recognition.EDIT) {
+            check(!enabled(R.string.whole) && has(R.string.rule_all_similar))
+            click(node(R.string.enter_elements))
+        }
+        check(commands.isEmpty())
+        state.putInt("evidenceCount", 1)
+        state.putBoolean("evidence", true)
         state.putInt("windowCount", 1)
         state.putBoolean("evidenceInvalid", true)
         state.putBoolean("windowReady", false)
@@ -278,7 +304,7 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
         check(commands.single() == "beginDescendant")
         state.putBoolean("descendant", true)
         state.putString("descendantLabel", "TextView · 广告")
-        render { check(has("TextView · 广告") && has(R.string.unset_evidence)) }
+        render { check(has("TextView · 广告") && has(activity.getString(R.string.editor_clear_slot, 2))) }
         state.apply {
             putString("page", "evidence")
             putString("evidenceRole", "WINDOW_DESCENDANT")
@@ -297,15 +323,15 @@ class EditorOperationSmoke private constructor(private val activity: Activity) {
         check(commands.last() == "path=false")
         state.putBoolean("choosingDescendant", false)
         state.putString("evidenceRole", "WINDOW_ELEMENT")
-        render { check(has(R.string.absolute_path) && has(R.string.change_evidence) && has(R.string.unset_evidence)) }
+        render { check(has(R.string.absolute_path) && has(R.string.change_evidence) && has(activity.getString(R.string.editor_clear_slot, 2))) }
         state.putBoolean("descendant", false)
         render { check(enabled(R.string.set_evidence) && !has(R.string.unset_evidence)) }
         state.putBoolean("descendant", true)
         state.remove("evidenceRole")
         state.putString("page", "elements")
         state.putString("selectionMode", "FEED_ELEMENT")
-        render { check(has(R.string.relative_path) && has(R.string.change_evidence) && has(R.string.unset_evidence)) }
+        render { check(has(R.string.relative_path) && has(R.string.change_evidence) && has(activity.getString(R.string.editor_clear_slot, 2))) }
         state.putString("selectionMode", "FEED_ROOT")
-        render { check(enabled(R.string.change_evidence) && has(R.string.unset_evidence)) }
+        render { check(enabled(R.string.change_evidence) && has(activity.getString(R.string.editor_clear_slot, 2))) }
     }
 }

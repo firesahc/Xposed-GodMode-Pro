@@ -1,0 +1,37 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="zh">
+    <string name="rule_name_with_child">%1$s · 含「%2$s」</string>
+    <string name="rule_name_pair">%1$s ＋ %2$s</string>
+    <string name="rule_close">关闭窗口</string>
+    <string name="rule_remove_keep">移除元素（保留占位）</string>
+    <string name="rule_width">宽度</string>
+    <string name="rule_height">高度</string>
+    <string name="rule_size">字号</string>
+    <string name="rule_image">图片</string>
+    <string name="rule_remove_card">信息流 · 移除整个卡片</string>
+    <string name="rule_remove_item">信息流 · 移除对应元素</string>
+    <string name="rule_modify_card">信息流 · 修改整个卡片 · %1$s</string>
+    <string name="rule_modify_item">信息流 · 修改对应元素 · %1$s</string>
+    <string name="rule_modify">修改元素 · %1$s</string>
+    <string name="rule_field_separator">、</string>
+    <string name="rule_child_slot">特征 %1$d 的子元素</string>
+    <string name="rule_feature_slot">识别特征 %1$d</string>
+    <string name="rule_hint_mode">%1$s · %2$s · %3$s「%4$s」</string>
+    <string name="rule_hint">%1$s · %2$s · %3$s</string>
+    <string name="rule_group_hint">条件组 %1$d · %2$s</string>
+    <string name="rule_feature_and">两个特征须同时匹配不同控件</string>
+    <string name="rule_all_similar">未设置识别特征，将匹配同一宿主下所有同类窗口。</string>
+    <string name="match_unreadable">有 %1$d 张卡片读取不完整 · 请重新选择</string>
+    <string name="match_anchor_missing">未定位基准元素 · 请调整条件</string>
+    <string name="match_many">候选 %1$d 个 · 请限定条件</string>
+    <string name="match_missing">无法定位 · 请调整条件</string>
+    <string name="match_modified">预览中 · 已修改 %1$s</string>
+    <string name="match_hidden">预览中 · 已隐藏 %1$s</string>
+    <string name="match_choose">命中 %1$s · 请选择移除或修改</string>
+    <string name="match_preview">命中 %1$s · 请先预览</string>
+    <string name="match_one">唯一匹配 · 命中 %1$s</string>
+    <string name="match_cards">%1$d 张卡片</string>
+    <string name="match_elements">%1$d 个元素</string>
+    <string name="match_targets">%1$d 个</string>
+    <string name="match_skipped">%1$s · 跳过 %2$d 张歧义卡片</string>
+    <string name="match_incomplete">%1$s · %2$d 张读取不完整</string>
+</resources>

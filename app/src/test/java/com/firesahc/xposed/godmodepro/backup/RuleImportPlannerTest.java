@@ -28,7 +28,11 @@ public class RuleImportPlannerTest {
     private static Rule rule(int id, String text) {
         return new WindowRule(new UUID(0, id).toString(), PKG,
                 new WindowSelector(Rule.Kind.DIALOG, PKG + "/.Main", null,
-                        new TextCondition(Mode.EXACT, text), null, null));
+                        List.of(
+                        new Rule.ElementConditions(new Rule.ElementSelector("Label", null,
+                                new Rule.TextCondition(Rule.Mode.EXACT, text), null, null, null), null),
+                        new Rule.ElementConditions(new Rule.ElementSelector("Button", null,
+                                new Rule.TextCondition(Rule.Mode.EXACT, "OK"), null, null, null), null))));
     }
 
     private static String key(Rule rule) { return rule.packageName() + "/" + rule.id(); }
@@ -41,7 +45,7 @@ public class RuleImportPlannerTest {
 
     @Test public void sameElementDifferentOperationIsAnAdditionInBothModes() {
         var original = new ElementRule(new UUID(0, 1).toString(), PKG,
-                new WindowSelector(Rule.Kind.ACTIVITY, PKG + "/.Main", null, null, null, null), null,
+                new WindowSelector(Rule.Kind.ACTIVITY, PKG + "/.Main", null, List.of()), null,
                 new ElementSelector("TextView", PKG + ":id/title", null, null, null, null), Target.ELEMENT);
         var other = new ElementRule(new UUID(0, 2).toString(), PKG, original.selector(),
                 new Modify(null, null, null, null, "替换", null));
@@ -164,7 +168,11 @@ public class RuleImportPlannerTest {
         Rule first = rule(1, "第一条");
         Rule second = rule(2, "第二条");
         Rule other = new WindowRule(first.id(), "com.other", new WindowSelector(Rule.Kind.DIALOG,
-                "com.other/.Main", null, new TextCondition(Mode.EXACT, "其他应用"), null, null));
+                "com.other/.Main", null, List.of(
+                        new Rule.ElementConditions(new Rule.ElementSelector("Label", null,
+                                new Rule.TextCondition(Rule.Mode.EXACT, "其他应用"), null, null, null), null),
+                        new Rule.ElementConditions(new Rule.ElementSelector("Button", null,
+                                new Rule.TextCondition(Rule.Mode.EXACT, "OK"), null, null, null), null))));
         List<Local> local = List.of(new Existing(first, true, false), new Existing(second, true, false),
                 new Existing(other, true, false));
         var archive = archive(new Row(second, true, null), new Row(first, true, null));

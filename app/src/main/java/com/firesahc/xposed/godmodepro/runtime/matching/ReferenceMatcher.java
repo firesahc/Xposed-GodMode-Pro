@@ -91,7 +91,7 @@ public final class ReferenceMatcher {
     }
 
     static Result evaluate(Rule rule, WindowSnapshot snapshot, ResourceIndex index) {
-        Status window = matchWindow(rule.packageName(), rule.window(), rule instanceof WindowRule, snapshot, index);
+        Status window = matchWindow(rule.packageName(), rule.window(), snapshot, index);
         if (window != Status.MATCHED || !(rule instanceof ElementRule targetRule)) {
             return new Result(window, List.of());
         }
@@ -102,7 +102,7 @@ public final class ReferenceMatcher {
     /** Authoring runs the same admission and scope checks before an operation has been chosen. */
     public static Summary locate(String packageName, ElementTargetSelector selector, WindowSnapshot snapshot) {
         ActiveRules.validate(selector);
-        Status window = matchWindow(packageName, selector.window(), false, snapshot, null);
+        Status window = matchWindow(packageName, selector.window(), snapshot, null);
         if (window != Status.MATCHED) return new Result(window, List.of()).summary();
         return matchElement(selector, snapshot);
     }
@@ -124,26 +124,25 @@ public final class ReferenceMatcher {
         return List.of(scan(nodes, conditions, index).finish(Unit.WINDOW, 0, target));
     }
 
-    private static Status matchWindow(String packageName, WindowSelector window, boolean closing,
+    private static Status matchWindow(String packageName, WindowSelector window,
                                       WindowSnapshot snapshot, ResourceIndex index) {
         if (snapshot.kind() == null) return Status.UNAVAILABLE;
         if (!packageName.equals(snapshot.packageName()) || window.kind() != snapshot.kind()) {
             return Status.NOT_MATCHED;
         }
         Status status = and(same(window.host(), snapshot.host()), same(window.owner(), snapshot.owner()));
-        status = and(status, text(window.title(), snapshot.title()));
-        status = and(status, text(window.detail(), snapshot.detail()));
         if (status == Status.NOT_MATCHED) return status;
         if (!snapshot.complete()) return Status.INCOMPLETE;
-        if (closing) {
-            // An explicitly absent title permits menu evidence. An unreadable one may be loading.
-            String title = snapshot.title();
-            if (title == null) return Status.INCOMPLETE;
-            if (!title.isEmpty() && Rule.placeholder(title)) return Status.NOT_MATCHED;
-        }
-        if (window.contains() != null) {
-            Candidates evidence = scan(snapshot.nodes(), window.contains(), index);
-            status = and(status, evidence.existence());
+        List<ElementConditions> features = window.features();
+        if (features.isEmpty()) return status;
+        Candidates first = scan(snapshot.nodes(), features.get(0), index);
+        status = and(status, first.existence());
+        if (status == Status.NOT_MATCHED || features.size() == 1) return status;
+        Candidates second = scan(snapshot.nodes(), features.get(1), index);
+        status = and(status, second.existence());
+        // Existence is enough, except when the sole known witness for both features is one node.
+        if (status == Status.MATCHED && first.count == 1 && second.count == 1 && first.first == second.first) {
+            return first.incomplete || second.incomplete ? Status.INCOMPLETE : Status.NOT_MATCHED;
         }
         return status;
     }
@@ -332,7 +331,9 @@ public final class ReferenceMatcher {
 
         void add(int index, Status status) {
             if (status == Status.MATCHED) {
-                if (count == 0) first = index;
+                if (count == 0) {
+                    first = index;
+                }
                 count++;
             }
             if (status == Status.INCOMPLETE) incomplete = true;

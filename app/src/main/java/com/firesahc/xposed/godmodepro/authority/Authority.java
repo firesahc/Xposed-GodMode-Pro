@@ -253,13 +253,13 @@ public final class Authority extends IAuthority.Stub {
             grants.require(expected);
             selected = targets.get(key);
             if (selected == null || token == null || original != null && selected.remote.asBinder() != original)
-                throw new IllegalStateException("目标已退出或已更换");
+                throw new IllegalStateException("Target exited or replaced");
         }
         var running = processes();
         synchronized (this) {
             grants.require(expected);
             if (targets.get(key) != selected || !eligible(selected, running, automatic) || !foreground.visible(key)
-                    || automatic && !foreground.accepts(key)) throw new IllegalStateException("前台目标已改变");
+                    || automatic && !foreground.accepts(key)) throw new IllegalStateException("Foreground target changed");
             IBinder.DeathRecipient death = () -> lost(token);
             token.linkToDeath(death, 0);
             Grant next = new Grant(selected, token, death, new EditHistory(), automatic);

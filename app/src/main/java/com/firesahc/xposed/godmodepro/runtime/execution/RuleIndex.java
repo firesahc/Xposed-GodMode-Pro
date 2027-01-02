@@ -154,7 +154,7 @@ public final class RuleIndex {
         return evaluate(snapshot, preview, null);
     }
 
-    public enum Reason { WINDOW_SELECTOR, TREE_INCOMPLETE, TITLE_PENDING, KIND_UNKNOWN }
+    public enum Reason { WINDOW_SELECTOR, TREE_INCOMPLETE, KIND_UNKNOWN }
     public record Match(String id, Status window, Reason reason, Status element, int candidates) {}
     public record Detail(Plan plan, int candidates, List<Match> matches) {}
 
@@ -170,8 +170,6 @@ public final class RuleIndex {
         Reason reason = Reason.WINDOW_SELECTOR;
         if (window == Status.UNAVAILABLE) reason = Reason.KIND_UNKNOWN;
         else if (window == Status.INCOMPLETE && !snapshot.complete()) reason = Reason.TREE_INCOMPLETE;
-        else if (window == Status.INCOMPLETE && snapshot.title() == null
-                && (rule instanceof Rule.WindowRule || rule.window().title() != null)) reason = Reason.TITLE_PENDING;
         if (window != Status.MATCHED || summary == null) return new Match(rule.id(), window, reason, null, 0);
         Status element = !summary.targets().isEmpty() ? Status.MATCHED
                 : summary.incomplete() ? Status.INCOMPLETE

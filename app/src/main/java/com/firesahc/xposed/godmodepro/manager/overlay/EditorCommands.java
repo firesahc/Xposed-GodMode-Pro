@@ -1,5 +1,6 @@
 package com.firesahc.xposed.godmodepro.manager.overlay;
 
+import com.firesahc.xposed.godmodepro.manager.control.CommitFeedback;
 import com.firesahc.xposed.godmodepro.ipc.EditorCommand;
 import java.util.ArrayDeque;
 
@@ -78,14 +79,14 @@ final class EditorCommands {
     private volatile long session;
     // One command is in flight. The worker records its receipt before optional image I/O
     // and page reset. Receipt hand-off and invalidation share the same monitor.
-    private String receipt;
+    private CommitFeedback receipt;
 
-    synchronized void received(long owner, String message) {
+    synchronized void received(long owner, CommitFeedback message) {
         if (owner == session) receipt = message;
     }
 
-    synchronized String takeReceipt() {
-        String message = receipt;
+    synchronized CommitFeedback takeReceipt() {
+        CommitFeedback message = receipt;
         receipt = null;
         return message;
     }
@@ -103,7 +104,7 @@ final class EditorCommands {
     }
 
     record Input(long session, String target, long window, String page, String selection,
-                 String mode, String role, long version, int position) {}
+                 String mode, String role, int evidenceSlot, long version, int position) {}
 
     static String condition(String page, long version, int position, String id, String mode, String options) {
         if ("elements".equals(page))
@@ -112,7 +113,7 @@ final class EditorCommands {
         return candidate("evidenceCondition", version, position) + ":" + options;
     }
 
-    synchronized String invalidate() {
+    synchronized CommitFeedback invalidate() {
         session++;
         pending.clear();
         return takeReceipt();

@@ -107,7 +107,7 @@ private fun AlbumCard(entry: Entry, onClick: () -> Unit, onLongClick: () -> Unit
                         style = MaterialTheme.typography.caption, color = tint.copy(alpha = 0.7f),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(rule.label(), style = MaterialTheme.typography.body2, maxLines = 1,
+                Text(ruleTitle(rule), style = MaterialTheme.typography.body2, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }
         }

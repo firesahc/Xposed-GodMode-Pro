@@ -1,5 +1,6 @@
 package com.firesahc.xposed.godmodepro.manager.overlay;
 
+import com.firesahc.xposed.godmodepro.manager.control.CommitFeedback;
 import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -320,9 +321,7 @@ public final class EditorService extends Service implements EditorWindow.Events 
                         }
                         Toast.makeText(this, R.string.op_target_lost, Toast.LENGTH_SHORT).show();
                     } else if (action.startsWith("op:")) window.operationReply(reply.state);
-                    window.render(target, reply.state);
-                    // A folded toolbar has no feedback surface. Leave its receipt for the toast below.
-                    if (!window.collapsed()) commands.takeReceipt();
+                    if (window.render(target, reply.state)) commands.takeReceipt();
                 }
             }
         }
@@ -332,14 +331,14 @@ public final class EditorService extends Service implements EditorWindow.Events 
         if (next != null) dispatch(next);
     }
 
-    private void showReceipt(String message) {
-        if (message != null) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    private void showReceipt(CommitFeedback message) {
+        if (message != null) Toast.makeText(this, message.text(this), Toast.LENGTH_LONG).show();
     }
 
     @Override public void finish(int reason) {
         if (ending) return;
         ending = true;
-        String message = commands.invalidate();
+        CommitFeedback message = commands.invalidate();
         if (reason != 0) showReceipt(message);
         if (reason != 0) Toast.makeText(this, reason, Toast.LENGTH_SHORT).show();
         stopSelf();
